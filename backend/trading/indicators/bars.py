@@ -35,7 +35,7 @@ class Rows:
         return len(self.column)
 
     def take(self, chosen: Bools | Ints) -> "Rows":
-        return replace(self, **{name: getattr(self, name)[chosen] for name in self.__annotations__})
+        return replace(self, **{name: getattr(self, name)[chosen] for name in vars(self)})
 
     def merge(self, period: Ints) -> "Rows":
         """Combine neighbouring bars that have the same instrument and period."""
