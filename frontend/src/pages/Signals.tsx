@@ -667,25 +667,27 @@ function EventRow({ event, signal }: { event: SignalEvent; signal: FullSignal })
         )}
         {event.results.map((result) => (
           <div key={result.account_id}>
-            {result.account}: <strong>{RESULT[result.state]}.</strong> {result.detail}
-            {result.trade && result.state === "opened" && (
+            {result.account}:{" "}
+            {result.state === "opened" && result.trade?.state === "refused" ? (
+              <>
+                <strong>{RESULT.refused}.</strong>{" "}
+                <span className="bad-text">{result.trade.detail}</span>
+              </>
+            ) : (
+              <>
+                <strong>{RESULT[result.state]}.</strong> {result.detail}
+              </>
+            )}
+            {result.trade && result.state === "opened" && result.trade.state !== "refused" && (
               <>
                 {". "}
-                {result.trade.state === "refused" ? (
-                  <span className="bad-text">
-                    Not opened{result.trade.detail && `: ${result.trade.detail}`}
-                  </span>
-                ) : (
+                {TRADE_STATE[result.trade.state]}
+                {result.trade.pnl !== null && (
                   <>
-                    {TRADE_STATE[result.trade.state]}
-                    {result.trade.pnl !== null && (
-                      <>
-                        {" "}
-                        <span className={gainClass(result.trade.pnl)}>
-                          {formatGain(result.trade.pnl, currencyOf(signal, result.account_id))}
-                        </span>
-                      </>
-                    )}
+                    {" "}
+                    <span className={gainClass(result.trade.pnl)}>
+                      {formatGain(result.trade.pnl, currencyOf(signal, result.account_id))}
+                    </span>
                   </>
                 )}
               </>

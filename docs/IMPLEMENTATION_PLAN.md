@@ -18,7 +18,7 @@ External facts were checked on 22 December 2026. Items marked **[verify]** could
 | 4b Strategy lab with AI | Yes | Delta's real past and live prices; live decisions equal to a test, bar by bar; simulated Fyers; **a simulated AI service** | A real AI key; Fyers' real prices |
 | 5 First live broker | Code only | Simulated Fyers and Delta | Everything real: start with 1 lot |
 | 6 TradingView and other brokers | Yes | TradingView: Delta's live prices on paper, with processes killed. Zerodha and Kotak: simulated brokers | An alert from TradingView itself; a login and a 1-lot order at Zerodha and Kotak |
-| 7 Risk and analysis | Partly | Live loss, margin and drawdown limits, kill switch, scanner | Stress table, daily risk report, open interest and volatility analysis |
+| 7 Risk and analysis | Mostly | Limits, kill switch and scanner. Risk reports: every figure recalculated separately on simulated NSE positions and Delta's live prices | A daily report compared with a real contract note; open interest and volatility analysis |
 | 8 AI co-pilot | Partly | Writing, converting and explaining strategies, in the lab | Morning brief, risk, order and stock help |
 | 9 Hardening | Partly | Daily backup, restored every week as a test | Backup to another machine, monitoring, full recovery on a new server |
 
@@ -37,7 +37,7 @@ External facts were checked on 22 December 2026. Items marked **[verify]** could
 | Fyers needs 2FA every trading day and does not support continuous refresh tokens. Zerodha tokens expire every morning. | A morning "connect brokers" screen. No Indian broker trades until its login is green. |
 | Fyers blocks a user for the **rest of the day** after breaching the per-minute limit more than 3 times. | Rate limiting is a safety feature. Order updates come from WebSockets, not polling. |
 | A third-party platform must be empanelled and hosted on broker infrastructure (Fyers' summary of the rules). Zerodha allows IP sharing only with a spouse, dependent children and dependent parents. | Do not let friends or customers trade through this system without legal advice. |
-| Trading hours differ by contract. In the 22 December 2026 files most F&O runs 09:15–15:45, options expiring that day stop at 15:30, and 224 cash-market symbols run to 15:40. | Hours are read from the daily file for each contract. A fixed 15:30 close would be a bug. |
+| Trading hours differ by contract. In the 22 December 2026 files most F&O runs 09:15–15:45, options expiring that day stop at 15:30, and 224 cash-market symbols run to 15:40. | Hours are read from the daily file for each contract. A fixed 15:30 close would be a bug. The file's 15:40 for shares includes the closing auction, which has other order rules, so shares stop at 15:30. |
 | TradingView cancels a webhook that takes over 3 seconds, uses only ports 80 and 443, needs 2FA, and documents no retry. | Save the alert first, reply at once, process afterwards. Design for alerts that never arrive. |
 
 ### Broker comparison
@@ -357,7 +357,7 @@ Orders that reduce risk skip the exposure and loss limits, so a limit can never 
 
 ### Live risk screen
 
-Built so far: P&L after charges, margin and drawdown by account, and P&L by strategy, saved every 3 minutes. The rest comes in Phases 5 and 7.
+**Built:** everything below, under **Risk** in the menu, with the main figures saved every 3 minutes. The code is in `backend/trading/risk`.
 
 - P&L by account, strategy and underlying, after charges
 - Net delta, gamma, theta and vega
@@ -478,7 +478,7 @@ Each phase ends with something usable and a test it must pass. The dashboard gro
 | 4 | **Backtesting and automatic runs (built, comparisons pending)** | Expired option history, option builder, engine, charges, reports | 10 strategies agree with AlgoTest, with every difference explained; paper and backtest agree for the same day |
 | 5 | **First live broker (code built, nothing real tested)** | Fyers live at 1 lot, reconciliation, live risk screen | 20 trading days with zero unexplained differences |
 | 6 | **TradingView and multi-broker (built, nothing real tested)** | Webhooks, Zerodha, Kotak, Delta live, order fan-out | One alert places correctly in all accounts |
-| 7 | **Risk and analysis** | Stress grid, daily reports, OI and volatility analysis | Daily report matches broker statements |
+| 7 | **Risk and analysis (risk reports built)** | Stress grid, daily reports, OI and volatility analysis | Daily report matches broker statements |
 | 8 | **AI co-pilot (strategy lab built)** | Section 8 | Cannot place an order in any test |
 | 9 | **Hardening** | Disaster recovery, monitoring, scaling size up | Full restore on a new server succeeds |
 

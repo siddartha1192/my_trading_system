@@ -4,6 +4,7 @@ Contracts carry the Fyers name, which the rest of the system uses. These brokers
 own names for the same contracts, so names are translated here, on the way out and back.
 """
 
+import contextlib
 import logging
 import time
 from collections import deque
@@ -17,7 +18,8 @@ import httpx
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session, aliased
 
-from trading.instruments.models import Broker, BrokerSymbol, Instrument, LinkStatus
+from trading.core.config import IST
+from trading.instruments.models import Broker, BrokerSymbol, Instrument, Kind, LinkStatus
 from trading.instruments.service import blocked_reason
 from trading.orders.broker import BrokerDown, Mark, NoPrice, Terms
 from trading.orders.contracts import Contract
@@ -172,16 +174,31 @@ class AccountVenue(FyersVenue):
                 prices = self._broker.last_prices(left)
             except BrokerDown:
                 return marks  # those left out grow old, which the risk monitor reports
-            at = self._clock()
-            marks |= {key: Mark(price, at) for key, price in prices.items()}
+            at, spots = self._clock(), self._own_spots(left)
+            marks |= {
+                contract.id: Mark(prices[contract.id], at, spots.get(contract.underlying))
+                for contract in left
+                if contract.id in prices
+            }
         return marks
+
+    def _own_spots(self, contracts: Sequence[Contract]) -> dict[str, Decimal]:
+        found = {}
+        for contract in {c.underlying: c for c in contracts if c.kind != Kind.EQUITY}.values():
+            index = self._underlying(contract)
+            with contextlib.suppress(BrokerDown):  # then only its risk is not known
+                price = self._broker.underlying_price(contract, index[0] if index else None)
+                if price is not None:
+                    found[contract.underlying] = price
+        return found
 
     def margin(self, legs: Sequence[tuple[Contract, Decimal]]) -> Decimal | None:
         return self._broker.margin(legs)
 
-    def _underlying_price(self, contract: Contract) -> Decimal | None:
-        price = super()._underlying_price(contract)
-        if price is None:
+    def _ended_at(self, contract: Contract) -> Decimal | None:
+        price = super()._ended_at(contract)
+        # The broker only knows the price of now, which is of no use on a later day.
+        if price is None and contract.expiry == self._clock().astimezone(IST).date():
             index = self._underlying(contract)
             try:
                 price = self._broker.underlying_price(contract, index[0] if index else None)

@@ -1,4 +1,4 @@
-"""Runs timed jobs. For now that is the daily instrument refresh."""
+"""Runs timed jobs: the daily instrument refresh, and what the risk reports need."""
 
 import logging
 from datetime import UTC, datetime, time, timedelta
@@ -11,6 +11,7 @@ from trading.core.db import get_engine
 from trading.core.service import run_until_stopped
 from trading.instruments.models import InstrumentSync, Market
 from trading.instruments.sync import SyncAlreadyRunning, sync_market
+from trading.risk import jobs
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +50,7 @@ def run_due_jobs() -> None:
                 sync_market(engine, market)
             except SyncAlreadyRunning:
                 log.info("instrument sync is already running elsewhere")
+    jobs.run_due(engine)
 
 
 def main() -> None:

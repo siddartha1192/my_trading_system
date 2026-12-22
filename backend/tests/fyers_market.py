@@ -180,18 +180,26 @@ class FyersExchange:
         ]
 
 
-def _add_contract(
-    db: Session, key: str, symbol: str, kind: str, strike: int | None, side: str | None
+def add_contract(
+    db: Session,
+    key: str,
+    symbol: str,
+    kind: str,
+    strike: int | None = None,
+    side: str | None = None,
+    *,
+    underlying: str = "NIFTY",
+    expiry: date = EXPIRY,
 ) -> int:
     row = Instrument(
         key=key,
         market="india",
         exchange="NFO",
         kind=kind,
-        underlying="NIFTY",
+        underlying=underlying,
         name=key,
-        expiry=EXPIRY,
-        expires_at=datetime(2026, 12, 29, 10, tzinfo=UTC),
+        expiry=expiry,
+        expires_at=datetime(expiry.year, expiry.month, expiry.day, 10, tzinfo=UTC),
         strike=strike,
         option_type=side,
         trading_session="0915-1545",
@@ -255,9 +263,9 @@ class FyersDesk:
         ).one().symbol = NIFTY
         self.share = add_share(db, "SBIN")
         _add_spec(db, self.share, 1, "0.05")
-        self.future = _add_contract(db, "NFO:NIFTY:FUT", FUTURE, "FUT", None, None)
+        self.future = add_contract(db, "NFO:NIFTY:FUT", FUTURE, "FUT")
         self.options = {
-            (strike, kind): _add_contract(
+            (strike, kind): add_contract(
                 db, f"NFO:NIFTY:{strike}{kind}", option(strike, kind), "OPT", strike, kind
             )
             for strike in STRIKES

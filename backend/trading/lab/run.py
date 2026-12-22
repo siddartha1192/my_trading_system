@@ -9,9 +9,9 @@ from sqlalchemy.orm import Session
 
 from trading.lab import report
 from trading.lab.bars import Bars
-from trading.lab.engine import Outcome, simulate
+from trading.lab.engine import Outcome, begins, simulate
 from trading.lab.market import Instruments, look_up
-from trading.lab.prices import BarStore, Progress, need
+from trading.lab.prices import BarStore, Progress, need, warm_from
 from trading.lab.settings import TestSettings, fit_values
 from trading.sandbox.client import Sandbox, Wishes
 
@@ -32,8 +32,9 @@ def prepare(
 ) -> tuple[Instruments, Bars]:
     with Session(engine) as session:
         item = look_up(session, settings, now)
-    bars = store.load(item, settings.minutes, settings.first, settings.last, progress)
-    need(bars, item)
+    since = warm_from(settings, settings.first, is_india=item.is_india)
+    bars = store.load(item, settings.minutes, since, settings.last, progress)
+    need(bars.part(begins(bars, settings), len(bars)), item)
     return item, bars
 
 
@@ -47,7 +48,12 @@ def uses_later_bars(box: Sandbox, values: dict[str, Any], whole: Wishes, count: 
 
 
 def test(
-    box: Sandbox, item: Instruments, bars: Bars, settings: TestSettings, progress: Progress
+    box: Sandbox,
+    code: str,
+    item: Instruments,
+    bars: Bars,
+    settings: TestSettings,
+    progress: Progress,
 ) -> dict[str, Any]:
     """`box` already has the code and the prices."""
     values = fit_values(box.inputs, settings.values)
@@ -59,5 +65,5 @@ def test(
     outcome = simulate(bars, wishes, item, settings)
     result = report.build(bars, outcome, item, settings, later_bars_used=looks_ahead)
     result["values"] = values
-    result["notes"] = report.notes(item, settings)
+    result["notes"] = report.notes(item, settings, code)
     return result

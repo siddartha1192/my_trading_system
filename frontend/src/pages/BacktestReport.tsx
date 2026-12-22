@@ -586,7 +586,7 @@ function Skipped({ report }: { report: Report }) {
   return (
     <details style={{ marginBottom: "2rem" }} open={report.summary.trades === 0}>
       <summary>
-        {formatCount(report.skipped_count)} days were left out because prices were missing
+        {formatCount(report.skipped_count)} days had no trade: holidays, or prices were missing
       </summary>
       <ul>
         {report.skipped.map((item) => (

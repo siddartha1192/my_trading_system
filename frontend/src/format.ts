@@ -102,11 +102,24 @@ const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 export const WEEKDAYS = "Mon Tue Wed Thu Fri Sat Sun".split(" ");
 export const monthName = (month: number) => MONTHS[month - 1] ?? "";
 
+/** A time of day in India, such as "14:05". */
+export const formatClock = (iso: string) =>
+  new Date(iso).toLocaleTimeString("en-IN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "Asia/Kolkata",
+  });
+
 /** Short money for axes and small cells, such as "₹1.2L" or "$1.2K". */
-export const formatShort = (value: number, currency: "INR" | "USD") =>
+export const formatShort = (
+  value: number,
+  currency: "INR" | "USD",
+  digits = Math.abs(value) < 100 ? 2 : 1,
+) =>
   value.toLocaleString(currency === "INR" ? "en-IN" : "en-US", {
     style: "currency",
     currency,
     notation: "compact",
-    maximumFractionDigits: Math.abs(value) < 100 ? 2 : 1,
+    maximumFractionDigits: digits,
   });

@@ -9,9 +9,10 @@ Closing is always allowed. Opening is refused once the alert is old, because its
 gone.
 """
 
+import json
 import logging
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 
 import httpx
@@ -23,8 +24,10 @@ from trading.autorun.models import UNFINISHED, AutoDay, AutoRun
 from trading.autorun.plan import loss_limit
 from trading.core.config import IST
 from trading.core.service import run_until_stopped
+from trading.instruments.models import Instrument, Kind, Market
 from trading.orders import contracts
 from trading.orders.broker import Broker
+from trading.orders.contracts import BEFORE_DELIVERY
 from trading.orders.models import (
     ACTIVE_GROUPS,
     Account,
@@ -50,6 +53,7 @@ from trading.signals.models import (
     SignalTrade,
     WebhookEvent,
 )
+from trading.signals.receiver import add_event
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +61,8 @@ NAME = "signals"
 SOURCE = "tradingview"
 _REPEATED_WITHIN = timedelta(seconds=10)
 _NO_LIMIT = Decimal(10**15)
+
+ROLL_FROM = time(14, 45)  # on a future's last day
 
 
 class SignalWorker:
@@ -92,6 +98,7 @@ class SignalWorker:
                 waiting.add(signal_id)
                 failed = exc
         self._close_on_time()
+        self._roll()
         self._end_finished()
         with Session(self._engine) as session:
             members = session.execute(
@@ -555,6 +562,53 @@ class SignalWorker:
                     last -= timedelta(days=1)
                 if held.started_at < last:
                     self._close(session, held, f"The daily closing time, {signal.close_at:%H:%M}")
+            session.commit()
+
+    def _roll(self) -> None:
+        """Move from a future that ends today to the next month's, on the same side."""
+        now = self._clock()
+        local = now.astimezone(IST)
+        if not ROLL_FROM <= local.time() < BEFORE_DELIVERY:
+            return
+        with Session(self._engine) as session:
+            ending = session.execute(
+                select(SignalTrade, Instrument)
+                .join(Position, Position.trade_id == SignalTrade.trade_id)
+                .join(Instrument, Instrument.id == Position.instrument_id)
+                .where(
+                    SignalTrade.ended_at.is_(None),
+                    SignalTrade.closing.is_(None),
+                    SignalTrade.side != ORDERS,
+                    Position.quantity != 0,
+                    Instrument.kind == Kind.FUTURE,
+                    Instrument.market == Market.INDIA,
+                    Instrument.expiry == local.date(),
+                )
+            ).tuples()
+            for held, future in ending.all():
+                key = (held.signal_id, held.account_id)
+                signal = session.get_one(Signal, held.signal_id, with_for_update=True)
+                member = session.get(SignalAccount, key, with_for_update=True)
+                account = session.get_one(Account, held.account_id)
+                if member is None or member.next is not None or not signal.is_on:
+                    continue
+                # If the new month cannot be opened, the old one is left to end by itself.
+                try:
+                    later = definition.Contract(instrument_id=future.id, side="buy")
+                    entry.load_contract(session, later, now)
+                except CannotEnter:
+                    continue
+                if entry.not_now(session, signal, account, now) is not None:
+                    continue
+                body = json.dumps({"position": held.side, "sent": now.isoformat()})
+                event = add_event(
+                    session, signal.id, body, sender="Expiry", source="expiry", now=now
+                )
+                event.state, event.handled_at = "handled", now
+                event.meaning = f"{future.underlying}: the next month, still {held.side}"
+                self._close(session, held, f"{future.key} ends today")
+                member.next, member.next_event_id = held.side, event.id
+                self._result(session, event, member, "waiting", "Closing the old month", held)
             session.commit()
 
     def _end_finished(self) -> None:

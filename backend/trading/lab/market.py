@@ -18,6 +18,8 @@ from trading.instruments.models import (
     Market,
 )
 from trading.lab.settings import Market as MarketSettings
+from trading.lab.settings import TestSettings
+from trading.orders.risk import MARGIN_RATES
 
 _GST = 1.18
 
@@ -52,11 +54,7 @@ class Instruments:
     lot_name: str
     costs: Costs
     day_costs: Costs  # when bought and sold on the same day
-
-    @property
-    def no_overnight_shorts(self) -> bool:
-        """India does not let anyone hold borrowed shares overnight in the cash market."""
-        return self.trade_as == "shares"
+    margin: float = 1.0  # the share of a trade's value that has to be in the account
 
 
 def _india_costs(kind: str, *, bse: bool, same_day: bool) -> Costs:
@@ -80,6 +78,21 @@ def _india_costs(kind: str, *, bse: bool, same_day: bool) -> Costs:
     return Costs(
         (shared + buy_tax + stamp) * percent, (shared + sell_tax) * percent, brokerage / 100, 20
     )
+
+
+def cannot_trade(wanted: MarketSettings) -> str | None:
+    """Shares are bought and held for delivery, so they cannot be sold first. A test that did
+    would show trades that the account can never make."""
+    if wanted.trade_as == "shares" and wanted.direction != "long":
+        return "Shares cannot be sold before they are bought. Choose long only, or its future"
+    if (
+        wanted.trade_as == "shares"
+        and isinstance(wanted, TestSettings)
+        and wanted.size_by == "capital"
+        and wanted.size > 100
+    ):
+        return "Shares are paid in full, so a trade can use at most 100% of the capital"
+    return None
 
 
 def look_up(session: Session, wanted: MarketSettings, now: datetime) -> Instruments:
@@ -116,7 +129,7 @@ def look_up(session: Session, wanted: MarketSettings, now: datetime) -> Instrume
         costs = Costs(0.0005 * _GST, 0.0005 * _GST)
         return Instruments(
             row.id, symbol, source, symbol, False, "USD", False, "perpetual", lot, "contracts",
-            costs, costs,
+            costs, costs, float(MARGIN_RATES["crypto"]),
         )  # fmt: skip
     lot = 1.0
     if wanted.trade_as == "futures":
@@ -135,6 +148,9 @@ def look_up(session: Session, wanted: MarketSettings, now: datetime) -> Instrume
         "shares" if wanted.trade_as == "shares" else "lots",
         _india_costs(wanted.trade_as, bse=bse, same_day=False),
         _india_costs(wanted.trade_as, bse=bse, same_day=True),
+        float(MARGIN_RATES["index" if row.kind == Kind.INDEX else "share"])
+        if wanted.trade_as == "futures"
+        else 1.0,
     )
 
 

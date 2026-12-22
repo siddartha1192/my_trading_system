@@ -19,6 +19,9 @@ import { Overview } from "./pages/Overview";
 import { Accounts } from "./pages/Accounts";
 import { OrderHistory } from "./pages/OrderHistory";
 import { OrderTicket } from "./pages/OrderTicket";
+import { PastResults } from "./pages/PastResults";
+import { Risk } from "./pages/Risk";
+import { RiskDay } from "./pages/RiskDay";
 import { ScanEditor } from "./pages/ScanEditor";
 import { Scanner } from "./pages/Scanner";
 import { SignalEditor } from "./pages/SignalEditor";
@@ -56,6 +59,7 @@ export function App() {
             Overview
           </NavLink>
           <NavLink to="/trading">Trading</NavLink>
+          <NavLink to="/risk">Risk</NavLink>
           <NavLink to="/lab">Strategy lab</NavLink>
           <NavLink to="/signals">TradingView</NavLink>
           <NavLink to="/backtests">Backtests</NavLink>
@@ -76,6 +80,9 @@ export function App() {
           <Route path="/trading/new" element={<OrderTicket />} />
           <Route path="/trading/orders" element={<OrderHistory />} />
           <Route path="/trading/accounts" element={<Accounts />} />
+          <Route path="/risk" element={<Risk />} />
+          <Route path="/risk/days" element={<RiskDay />} />
+          <Route path="/risk/history" element={<PastResults />} />
           <Route path="/signals" element={<Signals />} />
           <Route path="/signals/new" element={<SignalEditor key="new" />} />
           <Route path="/signals/:id" element={<SignalPage />} />

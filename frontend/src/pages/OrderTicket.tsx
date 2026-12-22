@@ -257,6 +257,13 @@ function Ticket({ account }: { account: Account }) {
             {checked.worst ? formatMoney(checked.worst, money) : "no limit"}
             {checked.margin && `. Estimated margin: ${formatMoney(checked.margin, money)}`}
           </p>
+          {checked.account_worst !== null && checked.account_worst_after !== null && (
+            <p>
+              If the market jumped by up to 5%, the whole account could lose{" "}
+              {formatMoney(String(-checked.account_worst_after), money)} with this order, and{" "}
+              {formatMoney(String(-checked.account_worst), money)} without it.
+            </p>
+          )}
           <Checks checks={checked.checks} />
           <p className="muted small">The same checks run again when the order is sent.</p>
         </section>

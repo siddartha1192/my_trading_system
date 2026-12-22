@@ -120,7 +120,7 @@ class LabWorker:
         with self._make_box() as box:
             box.load(code)
             box.prices(bars)
-            return test(box, item, bars, settings, watch.report)
+            return test(box, code, item, bars, settings, watch.report)
 
     def _search(
         self, code: str, settings: SearchSettings, store: BarStore, watch: Watch

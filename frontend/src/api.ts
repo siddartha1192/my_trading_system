@@ -522,6 +522,172 @@ export interface OrderPreview {
   margin: string | null;
   risk: string | null;
   worst: string | null;
+  account_worst: number | null;
+  account_worst_after: number | null;
+}
+
+export interface Greeks {
+  delta: number;
+  gamma: number;
+  theta: number;
+  vega: number;
+}
+
+export interface WorstCase {
+  result: number;
+  move: number;
+  volatility_change: number;
+}
+
+export interface RiskReport extends Greeks {
+  at: string;
+  currency: Currency;
+  equity: number;
+  day_pnl: number;
+  unrealised: number;
+  margin: number;
+  gross: number;
+  positions: number;
+  moves: number[];
+  volatility_changes: number[];
+  /** By volatility change, then by market move. */
+  grid: number[][];
+  worst: WorstCase;
+  value_at_risk: {
+    days: number;
+    first: string;
+    last: string;
+    loss_95: number;
+    loss_99: number;
+    beyond_95: number;
+    worst: number;
+    worst_day: string;
+  } | null;
+  no_value_at_risk: string | null;
+  underlyings: (Greeks & {
+    name: string;
+    price: number | null;
+    grid: number[][];
+    worst: WorstCase;
+    gross: number;
+    unrealised: number;
+  })[];
+  accounts: {
+    name: string;
+    kind: Account["kind"];
+    equity: number;
+    day_pnl: number;
+    margin: number;
+    broker_funds: number | null;
+    worst: WorstCase;
+  }[];
+  expiries: (Greeks & { underlying: string; expiry: string; days: number; gross: number })[];
+  holdings: (Greeks & {
+    account_id: number;
+    trade_id: number;
+    trade: string;
+    instrument: string;
+    quantity: number;
+    price: number;
+    volatility: number | null;
+  })[];
+  limits: {
+    account_id: number;
+    account: string;
+    name: string;
+    used: number;
+    limit: number;
+    is_percent: boolean;
+    share: number;
+  }[];
+  stops: { total: number; trades: number; without: string[] };
+  warnings: string[];
+}
+
+export interface LiveRisk {
+  scopes: { id: string; name: string; is_live: boolean }[];
+  scope: string | null;
+  report: RiskReport | null;
+}
+
+export interface CoursePoint {
+  at: string;
+  value: number;
+}
+
+export interface DayReport {
+  day: string;
+  account_id: number;
+  account: string;
+  currency: Currency;
+  is_live: boolean;
+  matched_at: string | null;
+  is_recorded: boolean;
+  is_estimate: boolean;
+  opening_equity: string;
+  closing_equity: string;
+  net: string;
+  charges: string;
+  gross: string;
+  lowest: string;
+  highest: string;
+  most_margin: string;
+  worst_exposure: string | null;
+  most_at_risk: string | null;
+  course: CoursePoint[];
+  strategies: { name: string; net: string; charges: string }[];
+  fills: number;
+  bought: string;
+  sold: string;
+  fill_charges: string;
+  orders: number;
+  orders_filled: number;
+  stops_reached: number;
+  refused: { at: string; trade: string; reason: string }[];
+  slippage: string;
+  trades: {
+    id: number;
+    name: string;
+    strategy: string;
+    opened_at: string;
+    closed_at: string;
+    net: string;
+    charges: string;
+  }[];
+  held: { trade: string; instrument: string; quantity: string }[];
+  stops: { at: string; reason: string; by: string }[];
+}
+
+export interface TradeFigures {
+  count: number;
+  gained: number;
+  average_gain: number | null;
+  average_loss: number | null;
+  profit_factor: number | null;
+}
+
+export interface PastResults {
+  currency: Currency;
+  capital: string;
+  days: { day: string; net: string; charges: string; equity: string }[];
+  summary: {
+    net: string;
+    charges: string;
+    return_pct: number | null;
+    days: number;
+    days_gained: number;
+    average_day: number;
+    best_day: { day: string; net: string } | null;
+    worst_day: { day: string; net: string } | null;
+    deepest_fall: number;
+    deepest_fall_pct: number;
+    fell_from: string | null;
+    fell_until: string | null;
+    sharpe: number | null;
+  } | null;
+  months: { month: string; net: string; days: number }[];
+  strategies: (TradeFigures & { name: string; net: string; charges: string })[];
+  trades: TradeFigures;
 }
 
 export interface OrderGroup {
@@ -1230,4 +1396,14 @@ export const api = {
     send<Halt>("POST", "/halts", halt),
   resume: (id: number) => request<void>(`/halts/${id}`, { method: "DELETE" }),
   candles: (id: number) => request<Candle[]>(`/market-data/candles/${id}`),
+  risk: (scope: string | null) =>
+    request<LiveRisk>(`/risk${scope ? `?scope=${encodeURIComponent(scope)}` : ""}`),
+  riskCourse: (scope: string) =>
+    request<{ day_pnl: CoursePoint[]; worst: CoursePoint[] }>(
+      `/risk/course?scope=${encodeURIComponent(scope)}`,
+    ),
+  dayReport: (account: number, day: string) =>
+    request<DayReport>(`/risk/accounts/${account}/days/${day}`),
+  pastResults: (account: number, days: number) =>
+    request<PastResults>(`/risk/accounts/${account}/history?days=${days}`),
 };

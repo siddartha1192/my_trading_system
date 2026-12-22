@@ -58,7 +58,7 @@ def engine(migrated: Engine) -> Engine:
                 " backtest_runs, backtest_trades, auto_runs, auto_days, auto_legs,"
                 " signals, signal_accounts, webhook_events, signal_trades, signal_results,"
                 " ai_settings, lab_strategies, lab_versions, lab_messages, lab_runs, lab_candles,"
-                " lab_live"
+                " lab_live, exposure_snapshots, underlying_closes"
                 " RESTART IDENTITY"
             )
         )

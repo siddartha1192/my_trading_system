@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from trading.instruments.models import Kind, Market
 from trading.orders import contracts
 from trading.orders.broker import Book, BrokerDown, NoPrice, Terms, Venue
-from trading.orders.contracts import Contract
+from trading.orders.contracts import INDICES, Contract
 from trading.orders.ledger import Figures, summarise
 from trading.orders.models import (
     Account,
@@ -33,10 +33,7 @@ MAX_BOOK_AGE = timedelta(seconds=30)
 _WIDE_SPREAD_PCT = Decimal(10)
 # Rough shares of contract value to set aside where a loss has no fixed limit. Real brokers
 # work this out in more detail, and their own figure is used once orders go to them.
-_MARGIN_RATES = {"crypto": Decimal("0.10"), "index": Decimal("0.15"), "share": Decimal("0.25")}
-_INDICES = frozenset(
-    {"NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50", "SENSEX", "BANKEX"}
-)
+MARGIN_RATES = {"crypto": Decimal("0.10"), "index": Decimal("0.15"), "share": Decimal("0.25")}
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +94,9 @@ def assess(
         contract = replace(contract, tick=terms.tick, multiplier=terms.multiplier)
         signed = wanted.quantity if wanted.side == "buy" else -wanted.quantity
         _check_leg(session, account, contract, terms, signed, limits, result)
+        if contract.is_near_delivery(now):
+            detail = f"{contract.key} ends in delivery of the shares today. Choose a later expiry"
+            result.add("Contract", False, detail)
         price = _check_price(
             contract, terms, book, wanted.side, wanted.limit_price, limits, now, result
         )
@@ -227,9 +227,9 @@ def estimate_margin(legs: Sequence[Leg], worst: Decimal | None) -> Decimal:
             margin += value
             continue
         if contract.market == Market.CRYPTO:
-            rate = _MARGIN_RATES["crypto"]
+            rate = MARGIN_RATES["crypto"]
         else:
-            rate = _MARGIN_RATES["index" if contract.underlying in _INDICES else "share"]
+            rate = MARGIN_RATES["index" if contract.underlying in INDICES else "share"]
         # A sold option carries the risk of the whole contract, not only of its premium.
         margin += rate * (abs(leg.size) * contract.strike if contract.strike else value)
     return margin if worst is None else min(margin, worst)

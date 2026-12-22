@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useDeferredValue, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 
 import {
   api,
@@ -31,6 +31,10 @@ const TIMEFRAMES = [
   ["4h", "4 hours"],
   ["1d", "1 day"],
 ] as const;
+const COMMON = {
+  india: ["Nifty", "Bank Nifty", "Reliance", "HDFC Bank", "SBIN", "TCS"],
+  crypto: ["BTCUSD", "ETHUSD"],
+};
 const METHODS = [
   ["auto", "Automatic: several methods together"],
   ["bayes", "Bayesian (Optuna)"],
@@ -107,6 +111,8 @@ export function LabForm({ version, last }: { version: LabVersion; last: LabRunRo
   const [timeframe, setTimeframe] = useState(before?.timeframe ?? "15m");
   const [tradeAs, setTradeAs] = useState<LabSettings["trade_as"]>(before?.trade_as ?? "shares");
   const [sizeBy, setSizeBy] = useState<LabSettings["size_by"]>(before?.size_by ?? "capital");
+  const [direction, setDirection] = useState<LabSettings["direction"]>(before?.direction ?? "both");
+  const fyers = useQuery({ queryKey: ["fyers"], queryFn: api.fyers });
   const [values, setValues] = useState(() => keep(version.inputs, before?.values));
   const [ranges, setRanges] = useState<Record<string, RangeText>>(() =>
     Object.fromEntries(
@@ -135,10 +141,16 @@ export function LabForm({ version, last }: { version: LabVersion; last: LabRunRo
     },
   });
   const crypto = symbol?.kind === "crypto";
+  const loggedOut = symbol && !crypto && fyers.isSuccess && !fyers.data.connected_until;
+  const trade = (as: LabSettings["trade_as"]) => {
+    setTradeAs(as);
+    // One lot is often worth more than the capital, because a future only needs a margin.
+    setSizeBy(as === "futures" ? "lots" : "capital");
+  };
   const choose = (next: Symbol | null) => {
     setSymbol(next);
     if (!next) return;
-    setTradeAs({ crypto: "perpetual", index: "futures", share: "shares" }[next.kind] as never);
+    trade(({ crypto: "perpetual", index: "futures", share: "shares" } as const)[next.kind]);
   };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -149,7 +161,8 @@ export function LabForm({ version, last }: { version: LabVersion; last: LabRunRo
       instrument_id: symbol.id,
       timeframe,
       values,
-      direction: form.get("direction") as LabSettings["direction"],
+      // Shares cannot be sold before they are bought.
+      direction: tradeAs === "shares" ? "long" : direction,
       trade_as: tradeAs,
       close_at: close && timeframe !== "1d" ? minutesOf(close) : null,
       first: String(form.get("first")),
@@ -219,10 +232,17 @@ export function LabForm({ version, last }: { version: LabVersion; last: LabRunRo
         </label>
         <label>
           Trades
-          <select name="direction" defaultValue={before?.direction ?? "both"}>
-            <option value="both">Long and short</option>
+          <select
+            value={tradeAs === "shares" ? "long" : direction}
+            onChange={(event) => setDirection(event.target.value as LabSettings["direction"])}
+          >
+            <option value="both" disabled={tradeAs === "shares"}>
+              Long and short
+            </option>
             <option value="long">Long only</option>
-            <option value="short">Short only</option>
+            <option value="short" disabled={tradeAs === "shares"}>
+              Short only
+            </option>
           </select>
         </label>
         {symbol?.kind === "share" && (
@@ -230,7 +250,7 @@ export function LabForm({ version, last }: { version: LabVersion; last: LabRunRo
             Trade it as
             <select
               value={tradeAs}
-              onChange={(event) => setTradeAs(event.target.value as LabSettings["trade_as"])}
+              onChange={(event) => trade(event.target.value as LabSettings["trade_as"])}
             >
               <option value="shares">Shares</option>
               <option value="futures">Futures</option>
@@ -297,6 +317,13 @@ export function LabForm({ version, last }: { version: LabVersion; last: LabRunRo
         )}
       </div>
 
+      {tradeAs === "shares" && symbol && (
+        <p className="muted small">
+          Shares are bought first and sold later. To trade the short side too, choose Futures if the
+          share has them.
+        </p>
+      )}
+
       {version.inputs.length > 0 && (
         <>
           <div className="heading">
@@ -333,10 +360,15 @@ export function LabForm({ version, last }: { version: LabVersion; last: LabRunRo
         </>
       )}
       <div className="row" style={{ alignItems: "center" }}>
-        <button disabled={start.isPending || !symbol || nothingToSearch}>
+        <button disabled={start.isPending || !symbol || !!loggedOut || nothingToSearch}>
           {searching ? "Find the best inputs" : "Run the test"}
         </button>
         {!symbol && <span className="muted">Choose a symbol first.</span>}
+        {loggedOut && (
+          <span className="muted">
+            Indian prices need today&apos;s Fyers login. <Link to="/market-data">Connect Fyers</Link>
+          </span>
+        )}
         {nothingToSearch && <span className="muted">Tick at least one input to change.</span>}
       </div>
       {start.isError && <p className="bad-text">Not started. {start.error.message}</p>}
@@ -559,6 +591,22 @@ function SymbolPicker({
           />
         </label>
       </div>
+      {!text && (
+        <p className="muted small">
+          Often used:{" "}
+          {COMMON[market].map((name) => (
+            <button
+              key={name}
+              type="button"
+              className="link"
+              style={{ marginRight: "0.75rem" }}
+              onClick={() => setText(name)}
+            >
+              {name}
+            </button>
+          ))}
+        </p>
+      )}
       {results.isError && <p className="bad-text">Search failed. {results.error.message}</p>}
       {on && results.isSuccess && results.data.length === 0 && (
         <p className="muted">Nothing matches “{query}”.</p>

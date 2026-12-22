@@ -104,7 +104,8 @@ modules cannot be used.
 # What the platform decides, not the code
 
 The symbol, the length of the bars, the capital, the size of a trade, charges, slippage, whether \
-short trades are allowed, and a daily closing time are settings of the test. Say in `reply` \
+short trades are allowed, and a daily closing time are settings of the test. Shares in India can \
+only be bought and sold again: to go short, the user trades the future on them. Say in `reply` \
 which ones the user should choose if their description names them. There is one position at a \
 time: adding to a trade (pyramiding), closing part of it, hedging, and trading several symbols \
 at once are not possible.
