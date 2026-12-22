@@ -283,14 +283,14 @@ def _conversation(session: Session, request: LabMessage) -> list[Turn]:
             .limit(1)
         )
         if run is not None:
-            parts.append(f"<last_{run.kind}>\n{json.dumps(_figures(run))}\n</last_{run.kind}>")
+            parts.append(f"<last_{run.kind}>\n{json.dumps(figures(run))}\n</last_{run.kind}>")
     if request.source:
         parts.append(f"<script>\n{request.source}\n</script>")
     parts.append(f"<request>\n{request.text}\n</request>")
     return [{"role": "user", "content": "\n\n".join(parts)}]
 
 
-def _figures(run: LabRun) -> dict[str, Any]:
+def figures(run: LabRun) -> dict[str, Any]:
     """The parts of a result that help to explain it."""
     if run.result is None:
         return {"error": run.error}

@@ -110,6 +110,26 @@ What we do differently:
 
 What is still better elsewhere: TradingView has far more indicators and shows the strategy on its chart. QuantConnect has more markets and years of data.
 
+## AI co-pilots in detail
+
+Compared in December 2026 from published pages, before building ours. We did not use the products.
+
+| | Zerodha Kite MCP | FYERS MCP | Robinhood Cortex (US) | Interactive Brokers Ask IBKR | **Ours** |
+|---|---|---|---|---|---|
+| Where you ask | In another AI app | In another AI app | In its app | In its portal | On every page |
+| Reads your positions | Yes | Yes | Yes | Yes | Yes, at every broker you connect |
+| Orders | Read-only, except GTT orders | Can place orders | Creates the order; you review and submit it | Found nothing about orders | **Drafts only; you place them** |
+| Knows your backtests, strategies and limits | Not stated | Not stated | Not stated | Not stated | Yes |
+| Checks its figures against your data | Not stated | Asks you to review its actions | Not stated | Not stated | **Yes, and marks what it cannot find** |
+
+What we took from them:
+
+- **From Zerodha:** reading is the useful and safe part. It keeps nearly all orders out of the AI's reach.
+- **From Robinhood:** a filled-in ticket saves the typing and leaves the decision with you.
+- **From FYERS:** it tells users to review every AI action carefully. Here nothing happens until you do.
+
+What is still better elsewhere: Robinhood watches breaking news that may affect your portfolio. Ours has no news source yet.
+
 ## An honest cost check
 
 Hosted products cost a few hundred to a few thousand rupees a month. Building takes far more effort, and you become responsible for keeping it running in market hours. It is worth it if you need several brokers together, crypto with Indian markets, your own data, or full control. If you only want one option strategy on one broker, AlgoTest is the sensible choice.
@@ -127,5 +147,6 @@ Hosted products cost a few hundred to a few thousand rupees a month. Building ta
 - Tradetron: [home](https://tradetron.tech/), [pricing](https://tradetron.tech/pricing), [plans](https://tradetron.tech/community/t/30220)
 - TradingView alerts: [AlgoTest trade signals](https://docs.algotest.in/signals/trade-signals/) and [signal connection](https://docs.algotest.in/signals/signal-connection/), [OpenAlgo with TradingView](https://docs.openalgo.in/trading-platform/tradingview) and [smart orders](https://docs.openalgo.in/api-documentation/v1/orders-api/placesmartorder), [Tradetron with TradingView](https://tradetron.tech/blog/how-to-connect-trading-view-strategies-with-tradetron-integration), [TradersPost webhooks](https://docs.traderspost.io/docs/core-concepts/webhooks), [TradingView webhooks](https://www.tradingview.com/support/solutions/43000529348-how-to-configure-webhook-alerts/) and [strategy alerts](https://www.tradingview.com/support/solutions/43000481368-strategy-alerts/)
 - AI strategy builders: [TradingView AI Copilot](https://www.tradingview.com/support/solutions/43000795135/), [AlgoTest and Tradetron AI tools](https://algotest.in/blog/3-best-ai-trading-tools-in-india/) (written by AlgoTest), [QuantConnect Mia](https://www.quantconnect.com/docs/v2/ai-assistance/predefined-agents/mia.md) and [its launch](https://www.quantconnect.com/announcements/19846/your-ai-quant-developer/), [Composer's AI](https://help.composer.trade/article/217-9-creating-a-new-composer-symphony-with-ai) and [its notes on overfitting](https://www.composer.trade/learn/9-proven-strategies-to-dodge-overfitting-in-algorithmic-trading)
+- AI co-pilots: [Zerodha Kite MCP](https://support.zerodha.com/category/trading-and-markets/kite-web-and-mobile/articles/connect-zerodha-ai-assistant), [FYERS MCP](https://fyers.in/mcp), [Robinhood Cortex](https://robinhood.com/us/en/support/articles/cortex/), [Ask IBKR, by NerdWallet](https://www.nerdwallet.com/investing/learn/ai-trading-brokers), [which Indian brokers' AI connections can order](https://onetradejournal.com/ai-trading/indian-broker-mcp-servers)
 - User experience: [AlgoTest blog review](https://aseemjuneja.in/algotest/), [Techjockey reviews](https://www.techjockey.com/reviews/algotest1)
 - [NautilusTrader](https://pypi.org/project/nautilus_trader/), [Zerodha Kite MCP](https://zerodha.com/products/mcp/)

@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router";
 
 import { api, type PastResults as Results } from "../api";
 import { formatDate, formatGain, formatMoney, formatShort, monthName } from "../format";
+import { Ask } from "./Copilot";
 import { Gain, money, percent, ratio, Tile } from "./BacktestReport";
 import { GainBar, LineChart } from "./charts";
 import { RiskNav } from "./Risk";
@@ -64,6 +65,11 @@ export function PastResults() {
               ))}
             </select>
           </label>
+          <Ask
+            text={`Look for patterns in the last ${days} days of account ${account.id} (${account.name}). What works, and what costs the most?`}
+          >
+            Find patterns
+          </Ask>
         </div>
       )}
       {results.isError && (

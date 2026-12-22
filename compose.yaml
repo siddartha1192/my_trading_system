@@ -37,7 +37,7 @@ services:
 
   migrate:
     <<: *backend
-    command: alembic upgrade head
+    command: trading migrate
     restart: "no"
     depends_on:
       postgres: { condition: service_healthy }
@@ -167,6 +167,19 @@ services:
     healthcheck:
       # Written before each question. One long answer can take several minutes.
       test: test -n "$$(find /tmp/ai-writer-heartbeat -mmin -15)"
+      interval: 60s
+      start_period: 1m
+      start_interval: 2s
+
+  copilot: # answers questions and writes drafts, does nothing until it is switched on
+    <<: *backend
+    command: trading copilot
+    mem_limit: 512m
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      # Written before each question. One long answer can take several minutes.
+      test: test -n "$$(find /tmp/copilot-heartbeat -mmin -15)"
       interval: 60s
       start_period: 1m
       start_interval: 2s

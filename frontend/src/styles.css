@@ -36,6 +36,11 @@ nav { display: flex; gap: 1rem; }
 nav a { color: var(--muted); text-decoration: none; padding: 0.25rem 0; }
 nav a.active { color: var(--text); box-shadow: 0 2px var(--accent); }
 .account { margin-left: auto; }
+header button { padding: 0.25rem 0.6rem; }
+@media (max-width: 1300px) { .account { display: none; } header .account + button { margin-left: auto; } }
+.with-copilot .account { display: none; }
+.with-copilot header { gap: 0.5rem 0.8rem; padding-inline: 1rem; }
+.with-copilot nav { gap: 0.5rem; }
 .page { max-width: 1200px; margin: 0 auto; padding: 1.5rem; }
 
 .card {
@@ -230,3 +235,36 @@ fieldset.card legend { padding: 0 0.35rem; font-weight: 500; }
 .meter span { display: block; height: 100%; background: var(--series); border-radius: 0 4px 4px 0; }
 .meter[data-level="warn"] span { background: var(--warn); }
 .meter[data-level="bad"] span { background: var(--bad); }
+
+/* Co-pilot */
+.copilot {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(100vw, 27rem);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border-left: 1px solid var(--line);
+  z-index: 10;
+}
+@media (min-width: 1100px) { .with-copilot { padding-right: 27rem; } }
+.copilot-head { display: flex; align-items: center; gap: 0.6rem; padding: 0.75rem 1rem; background: var(--surface); border-bottom: 1px solid var(--line); }
+.copilot-head h2 { margin: 0 auto 0 0; }
+.copilot a { color: var(--accent); }
+.copilot-body { flex: 1; overflow-y: auto; padding: 1rem; overflow-wrap: anywhere; }
+.copilot form { display: grid; grid-template-columns: 1fr auto; gap: 0.5rem; align-items: end; padding: 0.75rem 1rem; border-top: 1px solid var(--line); background: var(--surface); }
+.copilot form .bad-text { grid-column: 1 / -1; }
+.copilot textarea { resize: none; min-width: 0; }
+.ideas { display: grid; gap: 0.5rem; margin-top: 0.75rem; justify-items: start; }
+.ideas button { text-align: left; color: var(--text); padding: 0.4rem 0.7rem; }
+.asked { margin: 0 0 0.75rem 2rem; padding: 0.5rem 0.75rem; border-radius: 8px; background: color-mix(in srgb, var(--accent) 12%, transparent); white-space: pre-wrap; }
+.answer { margin-bottom: 1.25rem; }
+.answer ul { margin: 0.4rem 0; padding-left: 1.2rem; }
+.answer li { margin-bottom: 0.2rem; }
+.answer .plain { list-style: none; padding: 0; }
+.notice.warn { border-color: var(--warn); }
+.draft { margin: 0.75rem 0; }
+.earlier { list-style: none; margin: 0; padding: 0; }
+.earlier li { display: flex; justify-content: space-between; align-items: start; gap: 0.75rem; padding: 0.6rem 0; border-bottom: 1px solid var(--line); }
+.earlier li > .quiet { flex: none; }
+.earlier li[aria-current] { font-weight: 600; }

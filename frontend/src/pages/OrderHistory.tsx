@@ -4,6 +4,7 @@ import { Link } from "react-router";
 
 import { api, type Check, type OrderGroup } from "../api";
 import { formatPrice, formatTime, trimNumber } from "../format";
+import { Ask } from "./Copilot";
 
 const STATES: Record<OrderGroup["state"], [label: string, tone: string]> = {
   queued: ["Waiting", "warn"],
@@ -84,6 +85,11 @@ export function OrderHistory() {
                           >
                             {group.cancel_requested ? "Cancelling…" : "Cancel"}
                           </button>
+                        )}
+                        {["rejected", "partial", "expired", "failed"].includes(group.state) && (
+                          <Ask text={`Why did order ${group.id} (${group.trade}) not go through, and what can I do?`}>
+                            Explain
+                          </Ask>
                         )}
                         <button
                           className="quiet"

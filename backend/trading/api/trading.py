@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from trading.api.deps import CurrentUser, Db
+from trading.copilot.models import CopilotDraft
 from trading.core.audit import record
 from trading.core.crypto import encrypt
 from trading.core.db import get_engine
@@ -319,6 +320,7 @@ class OrderIn(BaseModel):
 class PlaceIn(OrderIn):
     # Made by the page when the order is written, so a double click is one order.
     key: Annotated[str, StringConstraints(min_length=8, max_length=80, pattern=r"^[\w-]+$")]
+    draft_id: int | None = None  # the co-pilot's draft that it came from
 
 
 class CheckOut(BaseModel):
@@ -371,8 +373,11 @@ def _entry(body: OrderIn) -> EntryRequest:
 @router.post("/orders/preview")
 def preview(db: Db, body: OrderIn, connect: Annotated[Brokers, Depends(brokers)]) -> PreviewOut:
     """Run the risk checks without placing anything."""
-    account, request = _account(db, body.account_id), _entry(body)
-    now, venue = datetime.now(UTC), connect.make(account).venue
+    return check_order(db, body, connect.make(_account(db, body.account_id)).venue)
+
+
+def check_order(db: Session, body: OrderIn, venue: Venue) -> PreviewOut:
+    account, request, now = _account(db, body.account_id), _entry(body), datetime.now(UTC)
     result = risk.assess(db, account, request, venue, now)
     changed = _effect(db, account, body, result.prices, venue, now)
     return PreviewOut(
@@ -440,7 +445,11 @@ def place(db: Db, user: CurrentUser, body: PlaceIn) -> PlacedOut:
     except BadRequest as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     if is_new:
-        record(db, user.email, "order.requested", group=group.id, name=body.name)
+        draft = db.get(CopilotDraft, body.draft_id) if body.draft_id is not None else None
+        if draft is not None and draft.kind == "order" and draft.group_id is None:
+            draft.group_id = group.id
+        about = {"draft": draft.id} if draft is not None else {}
+        record(db, user.email, "order.requested", group=group.id, name=body.name, **about)
     db.commit()
     return PlacedOut(group_id=group.id, is_new=is_new)
 

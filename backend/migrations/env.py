@@ -4,6 +4,7 @@ import trading.alerts.models
 import trading.auth.models
 import trading.autorun.models
 import trading.backtest.models
+import trading.copilot.models
 import trading.core.audit
 import trading.fyers.models
 import trading.instruments.models

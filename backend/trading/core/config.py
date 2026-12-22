@@ -13,7 +13,7 @@ IST = ZoneInfo("Asia/Kolkata")
 class Settings(BaseSettings):
     """Runtime settings, read from TRADING_* environment variables."""
 
-    model_config = SettingsConfigDict(env_prefix="TRADING_")
+    model_config = SettingsConfigDict(env_prefix="TRADING_", hide_input_in_errors=True)
 
     database_url: SecretStr
     # Encrypts secrets stored in the database. Losing it makes them unreadable.

@@ -1,7 +1,9 @@
 """Talks to Claude. This is the only part of the system that sends anything to an AI service.
 
-What it sends is the user's own description or script, our instructions, the code and the
-figures of the last test. It never sees accounts, keys, orders or balances.
+For the strategy lab it sends the user's own description or script, our instructions, the code
+and the figures of the last test. For the co-pilot, which the user has to switch on, it also
+sends what the tools in `trading.copilot.tools` look up: balances, positions, orders and
+results. It is never given a key, a login, an e-mail address or a broker's account number.
 """
 
 import json
@@ -10,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 import anthropic
+from anthropic.types.beta import BetaMessage
 from sqlalchemy.orm import Session
 
 from trading.core.crypto import decrypt, encrypt
@@ -17,6 +20,7 @@ from trading.lab.models import AiSettings
 
 _CONTEXT = "ai_settings.key"
 _LONGEST_ANSWER = 32_000
+_LONGEST_REPLY = 16_000
 # A request that a safety check declines by mistake is given to another model.
 _BETAS = ["server-side-fallback-2026-07-01"]
 
@@ -40,6 +44,24 @@ class Model:
 @dataclass(frozen=True)
 class Answer:
     data: dict[str, Any]
+    content: Any  # to be sent back unchanged with the next request
+    tokens_in: int
+    tokens_out: int
+
+
+@dataclass(frozen=True)
+class Call:
+    """A look-up that the AI asks for."""
+
+    id: str
+    name: str
+    input: Any
+
+
+@dataclass(frozen=True)
+class Reply:
+    text: str
+    calls: list[Call]
     content: Any  # to be sent back unchanged with the next request
     tokens_in: int
     tokens_out: int
@@ -93,38 +115,13 @@ class Claude:
         return [Model(item.id, item.display_name) for item in found]
 
     def ask(self, system: str, turns: list[Turn], schema: dict[str, Any]) -> Answer:
-        try:
-            return self._ask(system, turns, schema, fallback=True)
-        except anthropic.BadRequestError as exc:
-            if "fallback" not in exc.message.lower():
-                raise _explained(exc) from exc
-        except anthropic.AnthropicError as exc:
-            raise _explained(exc) from exc
-        try:  # not every model has one
-            return self._ask(system, turns, schema, fallback=False)
-        except anthropic.AnthropicError as exc:
-            raise _explained(exc) from exc
-
-    def _ask(
-        self, system: str, turns: list[Turn], schema: dict[str, Any], *, fallback: bool
-    ) -> Answer:
-        more: dict[str, Any] = {"fallbacks": "default", "betas": _BETAS} if fallback else {}
-        with self._client.beta.messages.stream(
-            model=self._model,
+        """One answer, in the form of the schema."""
+        message = self._send(
+            system,
+            turns,
             max_tokens=_LONGEST_ANSWER,
-            # The instructions are the same every time, so they are kept ready for an hour.
-            system=[
-                {
-                    "type": "text",
-                    "text": system,
-                    "cache_control": {"type": "ephemeral", "ttl": "1h"},
-                }
-            ],
-            messages=turns,  # type: ignore[arg-type]
             output_config={"format": {"type": "json_schema", "schema": schema}, "effort": "high"},
-            **more,
-        ) as stream:
-            message = stream.get_final_message()
+        )
         match message.stop_reason:
             case "end_turn":
                 pass
@@ -139,10 +136,66 @@ class Claude:
             data = json.loads(text)
         except ValueError:
             raise AiBusy("The AI gave an answer that could not be read") from None
-        usage = message.usage
-        read = usage.input_tokens + (usage.cache_read_input_tokens or 0)
-        read += usage.cache_creation_input_tokens or 0
-        return Answer(data, message.content, read, usage.output_tokens)
+        return Answer(data, message.content, *_tokens(message))
+
+    def talk(
+        self, system: str, turns: list[Turn], tools: list[dict[str, Any]], *, may_call: bool
+    ) -> Reply:
+        """The next step of a conversation: either look-ups to be made, or the answer."""
+        message = self._send(
+            system,
+            turns,
+            max_tokens=_LONGEST_REPLY,
+            output_config={"effort": "medium"},
+            tools=tools,
+            tool_choice={"type": "auto" if may_call else "none"},
+            # Each step repeats the ones before it, so those are kept ready too.
+            cache_control={"type": "ephemeral"},
+        )
+        calls = [Call(b.id, b.name, b.input) for b in message.content if b.type == "tool_use"]
+        match message.stop_reason:
+            case "tool_use" if calls:
+                pass
+            case "end_turn":
+                calls = []
+            case "refusal":
+                raise AiFailed("The AI declined this question. Try asking it differently")
+            case "max_tokens" | "model_context_window_exceeded":
+                raise AiFailed("The answer became too long. Ask about less at a time")
+            case _:
+                raise AiBusy("The AI gave an answer that could not be used")
+        text = "\n\n".join(b.text for b in message.content if b.type == "text").strip()
+        return Reply(text, calls, message.content, *_tokens(message))
+
+    def _send(self, system: str, turns: list[Turn], **settings: Any) -> BetaMessage:
+        try:
+            return self._stream(system, turns, fallbacks="default", betas=_BETAS, **settings)
+        except anthropic.BadRequestError as exc:
+            if "fallback" not in exc.message.lower():
+                raise _explained(exc) from exc
+        except anthropic.AnthropicError as exc:
+            raise _explained(exc) from exc
+        try:  # not every model has one
+            return self._stream(system, turns, **settings)
+        except anthropic.AnthropicError as exc:
+            raise _explained(exc) from exc
+
+    def _stream(self, system: str, turns: list[Turn], **settings: Any) -> BetaMessage:
+        # The instructions are the same every time, so they are kept ready for an hour.
+        kept = {"type": "ephemeral", "ttl": "1h"}
+        with self._client.beta.messages.stream(
+            model=self._model,
+            system=[{"type": "text", "text": system, "cache_control": kept}],  # type: ignore[typeddict-item]
+            messages=turns,  # type: ignore[arg-type]
+            **settings,
+        ) as stream:
+            return stream.get_final_message()
+
+
+def _tokens(message: BetaMessage) -> tuple[int, int]:
+    usage = message.usage
+    read = usage.input_tokens + (usage.cache_read_input_tokens or 0)
+    return read + (usage.cache_creation_input_tokens or 0), usage.output_tokens
 
 
 def save_key(session: Session, key: str, model: Model, by: str) -> None:

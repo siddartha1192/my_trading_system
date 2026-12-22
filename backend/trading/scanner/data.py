@@ -11,7 +11,7 @@ from trading.indicators.bars import NEVER, Bars, Bools, Ints, Rows
 from trading.indicators.catalog import INTRADAY, MAX_BARS, Timeframe
 from trading.market_data.calendar import LAST_CLOSE, OPEN
 
-_NIFTY = "NSE:NIFTY:INDEX"
+NIFTY = "NSE:NIFTY:INDEX"
 _IST_OFFSET = 19_800
 _OPEN = OPEN.hour * 3600 + OPEN.minute * 60
 _CLOSE = LAST_CLOSE.hour * 3600 + LAST_CLOSE.minute * 60
@@ -68,13 +68,13 @@ def load_shares(engine: Engine) -> Shares:
                 EXISTS (SELECT FROM watched_instruments w WHERE w.instrument_id = i.id) AS watched
             FROM instruments i
             WHERE (i.exchange = 'NSE' AND i.kind = 'EQ') OR i.key = :nifty ORDER BY i.id"""),
-            {"nifty": _NIFTY},
+            {"nifty": NIFTY},
         ).all()
     rows = [
         Share(row.id, row.underlying, row.name, row.is_active, row.has_futures, row.watched)
         for row in found
     ]
-    nifty = next((n for n, row in enumerate(found) if row.key == _NIFTY), None)
+    nifty = next((n for n, row in enumerate(found) if row.key == NIFTY), None)
     return Shares(rows, np.array([row.instrument_id for row in rows], dtype=np.int64), nifty)
 
 
@@ -138,10 +138,15 @@ _DAILY = """
     FROM candles_daily WHERE {where} ORDER BY instrument_id, day"""
 
 
+_FEW = 50
+
+
 def daily_rows(engine: Engine, ids: Ints, *, final: bool) -> Rows:
     where = (
         "is_final" if final else "NOT is_final AND day = (now() AT TIME ZONE 'Asia/Kolkata')::date"
     )
+    if len(ids) < _FEW:  # then the rest of the market need not be read
+        where += f" AND instrument_id IN ({', '.join(str(int(item)) for item in ids) or 'NULL'})"
     rows = _copy(engine, _DAILY.format(where=where), ids)
     # A day that is still trading has no end yet.
     ends = rows.start + _CLOSE if final else np.full(len(rows), NEVER)
@@ -162,7 +167,7 @@ def _intraday_rows(engine: Engine, ids: Ints, minutes: int, since: date, until: 
     # Every value put into this query is a number or date made in this file.
     where = f"""
         ts >= '{first}' AND ts < '{last}' AND instrument_id IN (SELECT id FROM instruments
-            WHERE exchange = 'NSE' AND (kind = 'EQ' OR key = '{_NIFTY}'))"""  # noqa: S608
+            WHERE exchange = 'NSE' AND (kind = 'EQ' OR key = '{NIFTY}'))"""  # noqa: S608
     if minutes == 3:
         query = f"""
             SELECT instrument_id::int8, extract(epoch FROM ts)::int8, open::float8, high::float8,

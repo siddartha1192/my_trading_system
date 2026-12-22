@@ -7,6 +7,8 @@ import { Backtests } from "./pages/Backtests";
 import { AutoRunPage, AutoRuns } from "./pages/AutoRuns";
 import { AutoRunStart } from "./pages/AutoRunStart";
 import { ZerodhaReturn } from "./pages/Brokers";
+import { CopilotProvider, CopilotToggle } from "./pages/Copilot";
+import { CopilotSettings } from "./pages/CopilotSettings";
 import { FyersReturn } from "./pages/FyersReturn";
 import { Instruments } from "./pages/Instruments";
 import { AiSettings, Lab } from "./pages/Lab";
@@ -51,7 +53,7 @@ export function App() {
     );
   }
   return (
-    <>
+    <CopilotProvider>
       <header>
         <strong>Trading System</strong>
         <nav>
@@ -67,6 +69,7 @@ export function App() {
           <NavLink to="/market-data">Market data</NavLink>
           <NavLink to="/instruments">Instruments</NavLink>
         </nav>
+        <CopilotToggle />
         <span className="muted account">{me.data.email}</span>
         <button className="quiet" onClick={() => logout.mutate()} disabled={logout.isPending}>
           Sign out
@@ -104,10 +107,11 @@ export function App() {
           <Route path="/lab/runs/:id" element={<LabRun />} />
           <Route path="/lab/runs/:id/live" element={<GoLive />} />
           <Route path="/lab/live/:id" element={<LabLivePage />} />
+          <Route path="/copilot" element={<CopilotSettings />} />
           <Route path="/instruments" element={<Instruments />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
-    </>
+    </CopilotProvider>
   );
 }

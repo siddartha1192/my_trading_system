@@ -25,11 +25,18 @@ export function ScanEditor() {
     staleTime: Infinity,
   });
   const scans = useQuery({ queryKey: ["scans"], queryFn: api.scans, refetchInterval: 5_000 });
-  const problem = catalog.error ?? scans.error;
-  if (problem && !(catalog.data && scans.data)) {
+  const draftId = Number(search.get("draft")) || null;
+  const draft = useQuery({
+    queryKey: ["draft", draftId],
+    queryFn: () => api.copilotDraft(draftId ?? 0),
+    enabled: draftId !== null,
+    staleTime: Infinity,
+  });
+  const problem = catalog.error ?? scans.error ?? draft.error;
+  if (problem && !(catalog.data && scans.data && !draft.error)) {
     return <p className="notice bad">The scanner is unavailable. {problem.message}</p>;
   }
-  if (!catalog.data || !scans.data) return <p className="muted">Loading…</p>;
+  if (!catalog.data || !scans.data || draft.isLoading) return <p className="muted">Loading…</p>;
 
   const saved = scans.data.find((scan) => String(scan.id) === id);
   if (id !== "new" && !saved) {
@@ -40,15 +47,16 @@ export function ScanEditor() {
     );
   }
   const template = catalog.data.templates[Number(search.get("template") ?? -1)];
+  const written = draft.data?.kind === "scan" ? draft.data.body : undefined;
   const start: ScanDraft = saved ?? {
-    name: template?.name ?? "",
-    definition: template?.definition ?? blank(catalog.data),
+    name: written?.name ?? template?.name ?? "",
+    definition: written?.definition ?? template?.definition ?? blank(catalog.data),
     is_active: true,
     alerts: false,
   };
   return (
     <Editor
-      key={`${id} ${search.get("template")}`}
+      key={`${id} ${search.get("template")} ${draftId}`}
       catalog={catalog.data}
       start={start}
       saved={saved}

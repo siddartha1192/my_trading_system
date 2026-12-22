@@ -10,6 +10,8 @@ from trading import scheduler
 from trading.auth.service import create_user
 from trading.autorun import runner as strategies
 from trading.backtest import service as backtests
+from trading.copilot import service as copilot
+from trading.core import migrate
 from trading.core.db import get_engine
 from trading.instruments.models import Market
 from trading.instruments.sync import SyncAlreadyRunning, sync_market
@@ -62,6 +64,7 @@ def main() -> int:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     parser = argparse.ArgumentParser(prog="trading")
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("migrate", help="bring the database up to date")
     user = commands.add_parser("create-user", help="add someone who can sign in")
     user.add_argument("email")
     sync = commands.add_parser("sync-instruments", help="refresh the instrument master now")
@@ -83,9 +86,12 @@ def main() -> int:
     sandbox.add_argument("socket")
     commands.add_parser("lab", help="test strategies written in code until stopped")
     commands.add_parser("ai-writer", help="let the AI write strategies until stopped")
+    commands.add_parser("copilot", help="answer questions to the co-pilot until stopped")
     commands.add_parser("lab-runner", help="trade strategies written in code until stopped")
 
     args = parser.parse_args()
+    if args.command == "migrate":
+        return migrate.main()
     if args.command == "create-user":
         return _create_user(args.email)
     if args.command == "sync-instruments":
@@ -110,6 +116,8 @@ def main() -> int:
         lab.main(get_engine())
     elif args.command == "ai-writer":
         writer.main(get_engine())
+    elif args.command == "copilot":
+        copilot.main(get_engine())
     elif args.command == "lab-runner":
         lab_live.main(get_engine())
     elif args.command == "strategy-runner":
