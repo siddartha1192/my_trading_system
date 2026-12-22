@@ -3,6 +3,7 @@
 Closing a trade does not come through here: it lowers risk, so no limit may block it.
 """
 
+import contextlib
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -95,7 +96,7 @@ def assess(
         # A testnet can use other sizes than the live exchange our contract list describes.
         contract = replace(contract, tick=terms.tick, multiplier=terms.multiplier)
         signed = wanted.quantity if wanted.side == "buy" else -wanted.quantity
-        _check_leg(session, account, contract, terms, signed, result)
+        _check_leg(session, account, contract, terms, signed, limits, result)
         price = _check_price(
             contract, terms, book, wanted.side, wanted.limit_price, limits, now, result
         )
@@ -103,7 +104,11 @@ def assess(
             result.prices[contract.id] = price
             legs.append(Leg(contract, signed, price))
     if len(legs) == len(request.legs):
-        _check_money(session, account, request, limits, legs, now, result, adds_to)
+        quoted = None
+        if not result.failures:
+            with contextlib.suppress(BrokerDown):  # then our own estimate has to do
+                quoted = venue.margin([(leg.contract, leg.quantity) for leg in legs])
+        _check_money(session, account, request, limits, legs, now, result, adds_to, quoted)
     return result
 
 
@@ -123,7 +128,10 @@ def _check_account(
         select(AccountProblem.message).where(AccountProblem.account_id == account.id)
     ).all()
     ready = account.is_active and not problems
-    result.add("Account", ready, "; ".join(problems) or ("Ready" if ready else "Switched off"))
+    detail = "; ".join(problems) or ("Ready" if ready else "Switched off")
+    if ready and account.is_live and account.matched_at is None:
+        ready, detail = False, "Its positions have not been compared with the broker's yet"
+    result.add("Account", ready, detail)
     recent = (
         session.scalar(
             select(func.count()).where(
@@ -147,12 +155,17 @@ def _check_leg(
     contract: Contract,
     terms: Terms,
     signed: Decimal,
+    limits: RiskLimits,
     result: Assessment,
 ) -> None:
     if terms.blocked:
         result.add("Contract", False, f"{contract.key}: {terms.blocked}")
     if signed % terms.lot != 0:
         result.add("Quantity", False, f"{contract.key} trades in lots of {terms.lot.normalize():f}")
+    lots = abs(signed) / terms.lot
+    if contract.kind != Kind.EQUITY and limits.max_lots is not None and lots > limits.max_lots:
+        detail = f"{contract.key}: {lots:.0f} lots, limit {limits.max_lots}"
+        result.add("Lots per order", False, detail)
     if contract.kind == Kind.EQUITY and signed < 0:
         result.add("Contract", False, "Shares cannot be sold before they are bought")
     if terms.max_position is not None:
@@ -254,6 +267,7 @@ def _check_money(
     now: datetime,
     result: Assessment,
     adds_to: Trade | None,
+    quoted: Decimal | None,
 ) -> None:
     summary = summarise(session, account, now)
     figures = summary.account
@@ -292,15 +306,19 @@ def _check_money(
             f"Could lose {result.risk:,.2f} {money}, limit {allowed:,.2f}{because}",
         )
 
-    result.margin = estimate_margin(legs, worst)
-    used = figures.margin + result.margin - (adds_to.margin if adds_to is not None else 0)
+    before = adds_to.margin if adds_to is not None else Decimal(0)
+    # A broker's figure is for the new legs alone, given everything held already.
+    result.margin = estimate_margin(legs, worst) if quoted is None else before + quoted
+    used = figures.margin + result.margin - before
     ceiling = equity * limits.margin_used_pct / 100
     result.add("Margin", used <= ceiling, f"Would use {used:,.2f} {money}, limit {ceiling:,.2f}")
     if account.broker_funds is not None:
+        needed = result.margin if quoted is None else quoted
+        about = "about " if quoted is None else ""
         result.add(
             "Broker funds",
-            result.margin <= account.broker_funds,
-            f"Needs about {result.margin:,.2f}, {account.broker_funds:,.2f} free",
+            needed <= account.broker_funds,
+            f"Needs {about}{needed:,.2f}, {account.broker_funds:,.2f} free",
         )
 
     day_limit = equity * limits.day_loss_pct / 100

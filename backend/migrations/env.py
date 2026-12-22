@@ -9,7 +9,8 @@ import trading.fyers.models
 import trading.instruments.models
 import trading.market_data.models
 import trading.orders.models
-import trading.scanner.models  # noqa: F401 - imported so every table is registered
+import trading.scanner.models
+import trading.signals.models  # noqa: F401 - imported so every table is registered
 from trading.core.db import Base, get_engine
 
 if context.is_offline_mode():

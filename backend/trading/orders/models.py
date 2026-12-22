@@ -31,6 +31,11 @@ Moment = DateTime(timezone=True)
 class AccountKind(StrEnum):
     PAPER = "paper"
     DELTA_TESTNET = "delta_testnet"
+    DELTA_LIVE = "delta_live"
+    FYERS_LIVE = "fyers_live"
+
+
+LIVE_KINDS = (AccountKind.DELTA_LIVE, AccountKind.FYERS_LIVE)
 
 
 class Purpose(StrEnum):
@@ -69,17 +74,28 @@ _ACTIVE_ORDER_SQL = "state IN ('submitting', 'unknown', 'open', 'partial')"
 
 
 class Account(Base):
-    """One place orders can be sent. Real-money accounts do not exist yet, and the
-    database refuses them until a later migration allows it."""
+    """One place orders can be sent. An account that uses real money starts switched off."""
 
     __tablename__ = "broker_accounts"
     __table_args__ = (
-        CheckConstraint("kind IN ('paper', 'delta_testnet')", name="no_real_money"),
+        CheckConstraint(
+            "(kind = 'paper') OR (kind IN ('delta_testnet', 'delta_live') AND market = 'crypto')"
+            " OR (kind = 'fyers_live' AND market = 'india')",
+            name="kind",
+        ),
         CheckConstraint("capital > 0", name="capital"),
         CheckConstraint(
-            "(kind = 'paper') = (api_key_encrypted IS NULL) AND"
-            " (kind = 'paper') = (api_secret_encrypted IS NULL)",
+            # Fyers accounts use the login made on the Market data page.
+            "(kind IN ('paper', 'fyers_live')) = (api_key_encrypted IS NULL) AND"
+            " (kind IN ('paper', 'fyers_live')) = (api_secret_encrypted IS NULL)",
             name="keys",
+        ),
+        # There is one Fyers login, so there can be one account that trades with it.
+        Index(
+            "uq_broker_accounts_one_fyers",
+            "kind",
+            unique=True,
+            postgresql_where=text("kind = 'fyers_live'"),
         ),
     )
 
@@ -99,6 +115,11 @@ class Account(Base):
     # When our positions last agreed with the broker's.
     matched_at: Mapped[datetime | None] = mapped_column(Moment)
     broker_funds: Mapped[Decimal | None] = mapped_column(Money)
+
+    @property
+    def is_live(self) -> bool:
+        """Does it trade real money?"""
+        return self.kind in LIVE_KINDS
 
 
 class AccountProblem(Base):
@@ -127,6 +148,8 @@ class RiskLimits(Base):
     max_slippage_pct: Mapped[Decimal] = mapped_column(Percent, default=Decimal(2))
     max_entries_per_minute: Mapped[int] = mapped_column(SmallInteger, default=10)
     allow_naked_options: Mapped[bool] = mapped_column(default=False)
+    # The most lots of one future or option in an order. None means no such limit.
+    max_lots: Mapped[int | None]
 
 
 class Trade(Base):

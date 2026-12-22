@@ -94,7 +94,8 @@ function AppForm({ connection, onDone }: { connection: FyersConnection; onDone: 
         <span className="code">{redirectUri}</span>
       </p>
       <p className="muted">
-        For now, allow it only historical data and quotes. It does not need order permissions yet.
+        For prices and paper trading, allow it historical data and quotes. To trade real money, it
+        also needs order permission and the fixed IP address of the server this system runs on.
       </p>
       <form className="form" onSubmit={submit}>
         <label>

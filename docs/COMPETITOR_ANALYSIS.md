@@ -56,6 +56,30 @@ It does several things well, and we should match them: up to 20 legs in one orde
 | Nobody we found publishes how lost orders are handled | Every order shows its full timeline |
 | Cheap products already do simple things well | Do not rebuild for its own sake: the value is in combining brokers, risk and reliability |
 
+## TradingView alerts in detail
+
+Compared on 22 December 2026 from each product's own documentation, before building ours.
+
+| | AlgoTest | OpenAlgo | Tradetron | TradersPost (US) | **Ours** |
+|---|---|---|---|---|---|
+| What an alert says | `ticker buy 1`, or a separate address for entry and exit | An order, or the position to hold | A token with names and values | An order, or the position to hold | The side of the chart, or orders |
+| Starts a multi-leg option strategy | Yes | No, your script names each contract | Yes | Not stated | **Yes, one you have backtested** |
+| That strategy can be backtested first | Yes | Separate engine | **No**, not when driven by alerts | Not stated | **Yes** |
+| Secret | In the address | **API key inside the alert text** | Token inside the alert text | In the address | In the address, replaced with one click, plus a check that TradingView sent it |
+| Old alerts | Not stated | Not stated | Not stated | Refused after an age you set | Open nothing after 60 seconds, but still close |
+| Alerts that arrive twice or in the wrong order | Not stated | Not stated | A value stays set, so an entry can fire again | Not stated | **Recognised and left alone** |
+| Several brokers from one alert | Not confirmed | One per installation | Not confirmed | Not confirmed | **Several accounts, each with its own size** |
+| Checks before an order | Not stated | Not stated | Its own stops only work in one mode | Basic limits | **The same risk checks and kill switch as every other order** |
+
+What we took from them:
+
+- **From OpenAlgo and TradersPost:** an alert says what to hold, not only what to do. If one alert is lost, the next one puts the position right.
+- **From TradersPost:** an age limit, trading hours that never block an exit, and a limit on trades per day.
+- **From AlgoTest:** plain words such as `buy` and `exit`, so any indicator works without a script.
+- **What we do differently:** the old position is closed first, and the new one opens only after that is confirmed. A trade that its stop has closed is not opened again when the chart repeats itself.
+
+What none of us can fix: TradingView [does not promise delivery](https://www.tradingview.com/support/solutions/43000529348-how-to-configure-webhook-alerts/). Every trade therefore has a stop loss of its own in this system, and you can set a daily closing time.
+
 ## An honest cost check
 
 Hosted products cost a few hundred to a few thousand rupees a month. Building takes far more effort, and you become responsible for keeping it running in market hours. It is worth it if you need several brokers together, crypto with Indian markets, your own data, or full control. If you only want one option strategy on one broker, AlgoTest is the sensible choice.
@@ -71,5 +95,6 @@ Hosted products cost a few hundred to a few thousand rupees a month. Building ta
 - OpenAlgo: [brokers](https://docs.openalgo.in/connect-brokers/brokers.md), [one broker at a time](https://docs.openalgo.in/connect-brokers/broker-configuration.md), [order flow](https://docs.openalgo.in/developers/design-documentation/19-placeorder-call-flow.md), [multi-leg orders](https://docs.openalgo.in/api-documentation/v1/orders-api/optionsmultiorder.md), [backtesting](https://docs.openalgo.in/trading-platform/python/backtesting.md), [paper mode](https://docs.openalgo.in/new-features/api-analyzer.md), [database](https://docs.openalgo.in/developers/design-documentation/18-database-structure.md), [licence](https://openalgo.in/licensing)
 - AlgoTest: [pricing](https://algotest.in/blog/detailed-pricing-information-for-algotest/), [platform comparison](https://algotest.in/blog/8-best-algo-trading-platforms-in-india-2026/), [versus Quantiply](https://algotest.in/blog/algotest-vs-quantiply/), [versus Sensibull](https://algotest.in/blog/algotest-vs-sensibull.md), [versus StockMock](https://algotest.in/blog/algotest-vs-stockmock/), [Streak closure](https://algotest.in/blog/best-zerodha-streak-alternatives/)
 - Tradetron: [home](https://tradetron.tech/), [pricing](https://tradetron.tech/pricing), [plans](https://tradetron.tech/community/t/30220)
+- TradingView alerts: [AlgoTest trade signals](https://docs.algotest.in/signals/trade-signals/) and [signal connection](https://docs.algotest.in/signals/signal-connection/), [OpenAlgo with TradingView](https://docs.openalgo.in/trading-platform/tradingview) and [smart orders](https://docs.openalgo.in/api-documentation/v1/orders-api/placesmartorder), [Tradetron with TradingView](https://tradetron.tech/blog/how-to-connect-trading-view-strategies-with-tradetron-integration), [TradersPost webhooks](https://docs.traderspost.io/docs/core-concepts/webhooks), [TradingView webhooks](https://www.tradingview.com/support/solutions/43000529348-how-to-configure-webhook-alerts/) and [strategy alerts](https://www.tradingview.com/support/solutions/43000481368-strategy-alerts/)
 - User experience: [AlgoTest blog review](https://aseemjuneja.in/algotest/), [Techjockey reviews](https://www.techjockey.com/reviews/algotest1)
 - [NautilusTrader](https://pypi.org/project/nautilus_trader/), [Zerodha Kite MCP](https://zerodha.com/products/mcp/)

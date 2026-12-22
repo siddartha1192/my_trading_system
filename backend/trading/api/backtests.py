@@ -17,6 +17,7 @@ from trading.core.audit import record
 from trading.core.config import IST
 from trading.fyers import connection
 from trading.instruments.models import Market
+from trading.signals.models import Signal
 
 router = APIRouter(prefix="/backtests", tags=["backtests"])
 
@@ -231,6 +232,20 @@ def delete_strategy(db: Db, user: CurrentUser, strategy_id: int) -> None:
     ):
         raise HTTPException(
             status.HTTP_409_CONFLICT, "It is trading by itself. Stop that and let its trade end."
+        )
+    wanted = {"type": "strategy", "strategy_id": strategy_id}
+    signal = db.scalar(
+        select(Signal.name)
+        .where(
+            Signal.removed_at.is_(None),
+            Signal.on_long.contains(wanted) | Signal.on_short.contains(wanted),
+        )
+        .limit(1)
+    )
+    if signal is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"The TradingView signal {signal} trades it. Change it first.",
         )
     record(db, user.email, "strategy.deleted", id=strategy_id, name=saved.name)
     db.delete(saved)

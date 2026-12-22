@@ -343,4 +343,5 @@ def halt_for(halts: Sequence[Halt], strategy: str) -> Halt | None:
 def add_account(session: Session, account: Account) -> None:
     session.add(account)
     session.flush()
-    session.add(RiskLimits(account_id=account.id))
+    # Real money starts with the smallest size there is.
+    session.add(RiskLimits(account_id=account.id, max_lots=1 if account.is_live else None))

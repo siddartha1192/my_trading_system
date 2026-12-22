@@ -254,16 +254,18 @@ export interface Limits {
   max_slippage_pct: string;
   max_entries_per_minute: number;
   allow_naked_options: boolean;
+  max_lots: number | null;
 }
 
 export interface Account {
   id: number;
   name: string;
-  kind: "paper" | "delta_testnet";
+  kind: "paper" | "delta_testnet" | "delta_live" | "fyers_live";
   market: Market;
   currency: "INR" | "USD";
   capital: string;
   is_active: boolean;
+  is_live: boolean;
   worker_running: boolean;
   matched_at: string | null;
   broker_funds: string | null;
@@ -291,6 +293,7 @@ export interface AccountChange {
   capital?: string;
   limits?: Limits;
   is_active?: boolean;
+  confirm?: string;
   api_key?: string;
   api_secret?: string;
 }
@@ -345,6 +348,8 @@ export interface AutoRun {
   strategy_id: number;
   account_id: number;
   account: string;
+  is_live: boolean;
+  signal_id: number | null;
   currency: Currency;
   name: string;
   underlying: string;
@@ -367,6 +372,7 @@ export interface AutoRunStart {
   account_id: number;
   max_loss: string;
   slippage_pct: number;
+  real_money: boolean;
 }
 
 export interface AutoPlan {
@@ -376,6 +382,116 @@ export interface AutoPlan {
   days_to_expiry: number | null;
   legs: { symbol: string; side: "buy" | "sell"; lots: number; price: string | null }[];
   checks: Check[];
+}
+
+/** What a TradingView alert trades on one side of the chart. */
+export interface SignalSlot {
+  type: "contract" | "strategy";
+  name: string;
+  side: "buy" | "sell" | null;
+  instrument_id: number | null;
+  strategy_id: number | null;
+}
+
+export interface SignalTrade {
+  id: number;
+  account_id: number;
+  side: "long" | "short" | "orders";
+  name: string;
+  state: "opening" | "open" | "closing" | "closed" | "refused";
+  detail: string | null;
+  pnl: string | null;
+  trade_id: number | null;
+  run_id: number | null;
+  started_at: string;
+  ended_at: string | null;
+}
+
+export interface Signal {
+  id: number;
+  name: string;
+  market: Market;
+  mode: "position" | "orders";
+  on_long: SignalSlot | null;
+  on_short: SignalSlot | null;
+  stop_pct: string | null;
+  entries_from: string;
+  entries_until: string;
+  close_at: string | null;
+  max_age_seconds: number;
+  max_trades_per_day: number;
+  any_sender: boolean;
+  is_on: boolean;
+  chart: "long" | "short" | "flat" | null;
+  accounts: {
+    account_id: number;
+    account: string;
+    kind: Account["kind"];
+    currency: Currency;
+    is_live: boolean;
+    is_active: boolean;
+    size_by: "lots" | "capital" | "risk";
+    size: string;
+  }[];
+  held: SignalTrade[];
+  last_alert_at: string | null;
+}
+
+export interface FullSignal extends Signal {
+  path: string;
+}
+
+type SignalSlotDraft =
+  | { type: "contract"; instrument_id: number; side: "buy" | "sell" }
+  | { type: "strategy"; strategy_id: number }
+  | null;
+
+export interface SignalDraft {
+  name: string;
+  market: Market;
+  mode: Signal["mode"];
+  on_long: SignalSlotDraft;
+  on_short: SignalSlotDraft;
+  stop_pct: string | null;
+  entries_from: string;
+  entries_until: string;
+  close_at: string | null;
+  max_age_seconds: number;
+  max_trades_per_day: number;
+  any_sender: boolean;
+  accounts: { account_id: number; size_by: "lots" | "capital" | "risk"; size: string }[];
+  real_money: boolean;
+}
+
+export interface SignalEvent {
+  id: number;
+  received_at: string;
+  sender: string;
+  source: "webhook" | "dashboard";
+  body: string;
+  state: "new" | "handled" | "ignored" | "refused";
+  meaning: string | null;
+  outcome: string | null;
+  results: {
+    account_id: number;
+    account: string;
+    state: "waiting" | "opened" | "closed" | "nothing" | "refused";
+    detail: string;
+    trade: SignalTrade | null;
+  }[];
+}
+
+export interface SignalTryResult {
+  meaning: string | null;
+  problem: string | null;
+  accounts: {
+    account_id: number;
+    account: string;
+    ok: boolean;
+    detail: string;
+    legs: { symbol: string; side: "buy" | "sell"; lots: string; price: string | null }[];
+    checks: Check[];
+  }[];
 }
 
 export interface OrderDraft {
@@ -749,6 +865,20 @@ export const api = {
   startAutoRun: (body: AutoRunStart) => send<{ id: number }>("POST", "/autoruns", body),
   stopAutoRun: (id: number, close: boolean) =>
     send<void>("POST", `/autoruns/${id}/stop`, { close }),
+  signals: () => request<Signal[]>("/signals"),
+  signal: (id: number) => request<FullSignal>(`/signals/${id}`),
+  signalEvents: (id: number, before: number | null) =>
+    request<SignalEvent[]>(`/signals/${id}/events${before === null ? "" : `?before=${before}`}`),
+  createSignal: (draft: SignalDraft) => send<{ id: number }>("POST", "/signals", draft),
+  changeSignal: (id: number, draft: SignalDraft) => send<void>("PUT", `/signals/${id}`, draft),
+  switchSignal: (id: number, isOn: boolean, close: boolean) =>
+    send<void>("POST", `/signals/${id}/switch`, { is_on: isOn, close }),
+  newSignalAddress: (id: number) => send<void>("POST", `/signals/${id}/new-address`, {}),
+  removeSignal: (id: number) => request<void>(`/signals/${id}`, { method: "DELETE" }),
+  trySignal: (id: number, message: string) =>
+    send<SignalTryResult>("POST", `/signals/${id}/try`, { message }),
+  sendSignal: (id: number, message: string, realMoney: boolean) =>
+    send<{ id: number }>("POST", `/signals/${id}/send`, { message, real_money: realMoney }),
   backtest: (id: number) => request<FullBacktestRun>(`/backtests/runs/${id}`),
   cancelBacktest: (id: number) => request<void>(`/backtests/runs/${id}/cancel`, { method: "POST" }),
   backtestTrades: (id: number, offset: number) =>

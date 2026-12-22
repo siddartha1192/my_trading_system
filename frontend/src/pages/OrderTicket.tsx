@@ -48,6 +48,7 @@ export function OrderTicket() {
               {active.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.name}
+                  {item.is_live && " (real money)"}
                 </option>
               ))}
             </select>
@@ -231,8 +232,16 @@ function Ticket({ account }: { account: Account }) {
               {preview.isPending ? "Checking…" : "Check order"}
             </button>
             {checked?.ok && (
-              <button onClick={() => place.mutate()} disabled={place.isPending || place.isSuccess}>
-                {place.isPending ? "Placing…" : "Place order"}
+              <button
+                className={account.is_live ? "danger" : undefined}
+                onClick={() => place.mutate()}
+                disabled={place.isPending || place.isSuccess}
+              >
+                {place.isPending
+                  ? "Placing…"
+                  : account.is_live
+                    ? "Place order with real money"
+                    : "Place order"}
               </button>
             )}
           </div>

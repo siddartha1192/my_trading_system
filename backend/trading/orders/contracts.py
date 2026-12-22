@@ -40,6 +40,7 @@ class Contract:
     multiplier: Decimal
     trading_session: str | None
     blocked: str | None
+    max_order: Decimal | None = None
 
     @property
     def is_option(self) -> bool:
@@ -100,5 +101,6 @@ def load(session: Session, ids: Iterable[int], now: datetime) -> dict[int, Contr
             multiplier=spec.contract_value if spec else Decimal(1),
             trading_session=instrument.trading_session,
             blocked=blocked,
+            max_order=spec.max_order if spec else None,
         )
     return contracts

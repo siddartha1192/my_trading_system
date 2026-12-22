@@ -20,6 +20,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from trading.core.db import Base
+from trading.signals.models import Signal
 
 Money = Numeric(24, 8)
 Moment = DateTime(timezone=True)
@@ -31,7 +32,10 @@ _UNFINISHED_SQL = "state IN ('entering', 'open', 'leaving')"
 
 
 class AutoRun(Base):
-    """A strategy that trades by itself on one account, from being switched on to off."""
+    """A strategy that trades by itself on one account, from being switched on to off.
+
+    One that an alert started trades once, at the minute the alert came.
+    """
 
     __tablename__ = "auto_runs"
     __table_args__ = (
@@ -40,7 +44,7 @@ class AutoRun(Base):
             "strategy_id",
             "account_id",
             unique=True,
-            postgresql_where=text("is_on"),
+            postgresql_where=text("is_on AND signal_id IS NULL"),
         ),
     )
 
@@ -56,6 +60,7 @@ class AutoRun(Base):
     slippage_pct: Mapped[float]  # assumed by the backtest of the same day
     is_on: Mapped[bool] = mapped_column(default=True)
     considered: Mapped[date | None]  # the last day whose entry was decided, either way
+    signal_id: Mapped[int | None] = mapped_column(ForeignKey(Signal.id))
     started_by: Mapped[str] = mapped_column(String(320))
     started_at: Mapped[datetime] = mapped_column(Moment, server_default=func.now())
     stopped_at: Mapped[datetime | None] = mapped_column(Moment)

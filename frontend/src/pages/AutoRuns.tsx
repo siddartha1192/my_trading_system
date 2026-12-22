@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router";
 import { api, type AutoDay, type AutoLeg, type AutoRun, type Currency } from "../api";
 import { formatDate, formatGain, formatMoney, formatTime, gainClass } from "../format";
 import { reasonName } from "./BacktestReport";
+import { LiveTag } from "./Signals";
 
 const DAY_STATE: Record<AutoDay["state"], string> = {
   entering: "Entering",
@@ -62,13 +63,14 @@ export function AutoRuns() {
       </p>
       <h1>Running strategies</h1>
       <p className="muted">
-        These trade by themselves on paper. Their orders pass the same risk checks and kill switch
-        as yours.
+        These trade by themselves. Their orders pass the same risk checks and kill switch as yours.
+        Strategies that a TradingView alert started are shown with{" "}
+        <Link to="/signals">their signal</Link>.
       </p>
       {runs.data.length === 0 ? (
         <p>
           None yet. Open a saved strategy under <Link to="/backtests">Backtests</Link> and choose
-          “Run it on paper”.
+          “Run it by itself”.
         </p>
       ) : (
         <div className="scroll">
@@ -89,7 +91,9 @@ export function AutoRuns() {
                   <td>
                     <Link to={`/trading/strategies/${run.id}`}>{run.name}</Link>
                   </td>
-                  <td>{run.account}</td>
+                  <td>
+                    {run.account} {run.is_live && <LiveTag />}
+                  </td>
                   <td>
                     <Status run={run} />
                     {run.problem && <div className="bad-text small">{run.problem}</div>}
@@ -144,11 +148,15 @@ export function AutoRunPage() {
   return (
     <>
       <p>
-        <Link to="/trading/strategies">Running strategies</Link>
+        {run.data.signal_id ? (
+          <Link to={`/signals/${run.data.signal_id}`}>The TradingView signal</Link>
+        ) : (
+          <Link to="/trading/strategies">Running strategies</Link>
+        )}
       </p>
       <h1>{run.data.name}</h1>
       <p className="muted">
-        On {run.data.account} since {formatTime(run.data.started_at)}. Each trade may lose at most{" "}
+        {run.data.is_live && <LiveTag />} On {run.data.account} since {formatTime(run.data.started_at)}. Each trade may lose at most{" "}
         {formatMoney(run.data.max_loss, currency)}.{" "}
         <Link to={`/backtests/${run.data.strategy_id}`}>See its rules and tests</Link>
       </p>
@@ -303,11 +311,11 @@ function Comparison({
   const same = both.filter(agrees).length;
   return (
     <section style={{ marginTop: "1.5rem" }}>
-      <h2>Paper against backtest</h2>
+      <h2>Trades against backtest</h2>
       <div className="grid">
         <div className="card">
           <div className="muted small">
-            Paper, {both.length === 1 ? "1 day" : `${both.length} days`}
+            Traded, {both.length === 1 ? "1 day" : `${both.length} days`}
           </div>
           <div className="figure">
             <Gain value={paper} currency={currency} />
@@ -327,8 +335,7 @@ function Comparison({
         </div>
       </div>
       <p className="muted small">
-        Paper orders fill at live offers, checked about once a second. The backtest uses one-minute
-        prices and assumes {slippage}% slippage. Small differences are normal. Different contracts
+        Prices are checked about once a second when trading. The backtest uses one-minute prices and assumes {slippage}% slippage. Small differences are normal. Different contracts
         or many different exits are worth a look.
       </p>
     </section>
@@ -359,7 +366,7 @@ function PastDay({ day, currency }: { day: AutoDay; currency: Currency }) {
       {day.legs.some((leg) => leg.opened_at) && (
         <>
           <p className="muted small">
-            On paper, {clock(day.entered_at)} to {clock(day.exited_at)}. Charges{" "}
+            Traded {clock(day.entered_at)} to {clock(day.exited_at)}. Charges{" "}
             {formatMoney(day.fees, currency)}, lowest point{" "}
             {formatGain(String(day.worst), currency)}.
           </p>

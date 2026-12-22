@@ -4,6 +4,7 @@ import { Link } from "react-router";
 
 import { type Account, api, type Limits, type NewAccount } from "../api";
 import { formatMoney, formatTime, trimNumber } from "../format";
+import { LiveTag } from "./Signals";
 import { ACCOUNT_KINDS, useAccounts } from "./Trading";
 
 export function Accounts() {
@@ -27,16 +28,26 @@ export function Accounts() {
   );
 }
 
-type Choice = "paper-india" | "paper-crypto" | "testnet";
+type Choice = "paper-india" | "paper-crypto" | "testnet" | "delta" | "fyers";
+
+const CHOICES: Record<Choice, Pick<NewAccount, "kind" | "market">> = {
+  "paper-india": { kind: "paper", market: "india" },
+  "paper-crypto": { kind: "paper", market: "crypto" },
+  testnet: { kind: "delta_testnet", market: "crypto" },
+  fyers: { kind: "fyers_live", market: "india" },
+  delta: { kind: "delta_live", market: "crypto" },
+};
 
 function AddAccount() {
   const queryClient = useQueryClient();
-  const [choice, setChoice] = useState<Choice>("paper-crypto");
+  const [choice, setChoice] = useState<Choice>("paper-india");
   const create = useMutation({
     mutationFn: api.createAccount,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["accounts"] }),
   });
-  const testnet = choice === "testnet";
+  const { kind, market } = CHOICES[choice];
+  const keys = kind === "delta_testnet" || kind === "delta_live";
+  const live = kind === "fyers_live" || kind === "delta_live";
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -44,9 +55,9 @@ function AddAccount() {
     const account: NewAccount = {
       name: String(values.get("name")),
       capital: String(values.get("capital")),
-      kind: testnet ? "delta_testnet" : "paper",
-      market: choice === "paper-india" ? "india" : "crypto",
-      ...(testnet && {
+      kind,
+      market,
+      ...(keys && {
         api_key: String(values.get("api_key")),
         api_secret: String(values.get("api_secret")),
       }),
@@ -60,9 +71,11 @@ function AddAccount() {
         <label>
           Type
           <select value={choice} onChange={(event) => setChoice(event.target.value as Choice)}>
-            <option value="paper-crypto">Paper, crypto at Delta&apos;s live prices</option>
             <option value="paper-india">Paper, India at Fyers&apos; live prices</option>
+            <option value="paper-crypto">Paper, crypto at Delta&apos;s live prices</option>
             <option value="testnet">Delta testnet</option>
+            <option value="fyers">Fyers, real money</option>
+            <option value="delta">Delta, real money</option>
           </select>
         </label>
         {choice === "paper-india" && (
@@ -70,20 +83,35 @@ function AddAccount() {
             Connect Fyers on the <Link to="/market-data">Market data</Link> page to get prices.
           </p>
         )}
+        {live && (
+          <p className="notice bad">
+            This account trades real money. It starts switched off and with at most 1 lot per order.
+            Run the same thing on paper first.
+          </p>
+        )}
+        {choice === "fyers" && (
+          <p className="muted small">
+            It uses the login on the <Link to="/market-data">Market data</Link> page, which has to be
+            renewed every trading day. The Fyers app must have order permission and this
+            server&apos;s fixed IP address. Shares you already own there are left alone.
+          </p>
+        )}
         <label>
           Name
           <input name="name" required maxLength={60} autoComplete="off" />
         </label>
         <label>
-          Capital it may use ({choice === "paper-india" ? "INR" : "USD"})
+          Capital it may use ({market === "india" ? "INR" : "USD"})
           <input name="capital" type="number" min="100" step="0.01" required />
         </label>
-        {testnet && (
+        {keys && (
           <>
             <p className="muted small">
-              Open a Demo account with Delta Exchange India and make an API key there with trading
-              permission. Allow the IP address of the computer this system runs on. Delta only
-              accepts Indian addresses, and a key from your real account will not work here.
+              {live
+                ? "Make an API key in your Delta Exchange India account with trading permission and no withdrawal permission."
+                : "Open a Demo account with Delta Exchange India and make an API key there with trading permission. A key from your real account will not work here."}{" "}
+              Allow the IP address of the computer this system runs on. Delta only accepts Indian
+              addresses.
             </p>
             <label>
               API key
@@ -105,7 +133,7 @@ function AddAccount() {
   );
 }
 
-const FIELDS: [key: Exclude<keyof Limits, "allow_naked_options">, label: string][] = [
+const FIELDS: [key: Exclude<keyof Limits, "allow_naked_options" | "max_lots">, label: string][] = [
   ["risk_per_trade_pct", "Most to risk on one trade (%)"],
   ["day_loss_pct", "Daily loss that stops new trades (%)"],
   ["strategy_day_loss_pct", "The same for one strategy (%)"],
@@ -130,6 +158,7 @@ function AccountSettings({ account }: { account: Account }) {
       ...Object.fromEntries(FIELDS.map(([key]) => [key, String(values.get(key))])),
       max_entries_per_minute: Number(values.get("max_entries_per_minute")),
       allow_naked_options: values.has("allow_naked_options"),
+      max_lots: values.get("max_lots") ? Number(values.get("max_lots")) : null,
     } as Limits;
     const key = String(values.get("api_key") ?? "");
     const secret = String(values.get("api_secret") ?? "");
@@ -143,20 +172,43 @@ function AccountSettings({ account }: { account: Account }) {
     <article className="card">
       <div className="heading">
         <div>
-          <h2>{account.name}</h2>
+          <h2>
+            {account.name} {account.is_live && <LiveTag />}
+          </h2>
           <p className="muted small">
             {ACCOUNT_KINDS[account.kind]} · {formatMoney(account.equity, account.currency)} now
             {account.matched_at && ` · matched the broker ${formatTime(account.matched_at)}`}
           </p>
         </div>
-        <button
-          className="quiet"
-          onClick={() => change.mutate({ is_active: !account.is_active })}
-          disabled={change.isPending}
-        >
-          {account.is_active ? "Switch off" : "Switch on"}
-        </button>
+        {(account.is_active || !account.is_live) && (
+          <button
+            className="quiet"
+            onClick={() => change.mutate({ is_active: !account.is_active })}
+            disabled={change.isPending}
+          >
+            {account.is_active ? "Switch off" : "Switch on"}
+          </button>
+        )}
       </div>
+      {account.is_live && !account.is_active && (
+        <form
+          className="row"
+          style={{ marginTop: "0.75rem" }}
+          onSubmit={(event) => {
+            event.preventDefault();
+            const values = new FormData(event.currentTarget);
+            change.mutate({ is_active: true, confirm: String(values.get("confirm")) });
+          }}
+        >
+          <label>
+            Type “{account.name}” to let it trade real money
+            <input name="confirm" required autoComplete="off" />
+          </label>
+          <button className="danger" disabled={change.isPending}>
+            Switch on
+          </button>
+        </form>
+      )}
       {account.is_active && (
         <details>
           <summary>Capital and limits</summary>
@@ -186,7 +238,18 @@ function AccountSettings({ account }: { account: Account }) {
                   />
                 </label>
               ))}
-              {account.kind === "delta_testnet" && (
+              <label>
+                Most lots of a future or option per order
+                <input
+                  name="max_lots"
+                  type="number"
+                  min="1"
+                  step="1"
+                  placeholder="No limit"
+                  defaultValue={account.limits.max_lots ?? ""}
+                />
+              </label>
+              {(account.kind === "delta_testnet" || account.kind === "delta_live") && (
                 <>
                   <label>
                     New API key

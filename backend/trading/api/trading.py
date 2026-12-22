@@ -20,6 +20,7 @@ from trading.orders import risk
 from trading.orders.ledger import summarise, unrealised
 from trading.orders.models import (
     ACTIVE_GROUPS,
+    LIVE_KINDS,
     Account,
     AccountKind,
     AccountProblem,
@@ -48,6 +49,7 @@ from trading.orders.service import Brokers
 router = APIRouter(tags=["trading"])
 
 _WORKER_SILENT_AFTER = timedelta(seconds=60)
+_WITH_KEYS = (AccountKind.DELTA_TESTNET, AccountKind.DELTA_LIVE)
 
 Money = Annotated[Decimal, Field(gt=0, max_digits=20, decimal_places=8)]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
@@ -74,6 +76,7 @@ class LimitsOut(BaseModel):
     max_slippage_pct: Decimal
     max_entries_per_minute: int
     allow_naked_options: bool
+    max_lots: int | None
 
 
 Share = Annotated[Decimal, Field(gt=0, le=100, decimal_places=3)]
@@ -89,6 +92,7 @@ class LimitsIn(BaseModel):
     max_slippage_pct: Annotated[Decimal, Field(gt=0, le=20, decimal_places=3)]
     max_entries_per_minute: Annotated[int, Field(ge=1, le=100)]
     allow_naked_options: bool
+    max_lots: Annotated[int, Field(ge=1, le=10_000)] | None = None
 
 
 class ProblemOut(BaseModel):
@@ -108,6 +112,7 @@ class AccountOut(BaseModel):
     currency: str
     capital: Decimal
     is_active: bool
+    is_live: bool  # it trades real money
     worker_running: bool
     matched_at: datetime | None
     broker_funds: Decimal | None
@@ -135,6 +140,8 @@ class AccountChange(BaseModel):
     capital: Annotated[Decimal, Field(ge=100, le=1_000_000_000, decimal_places=2)] | None = None
     limits: LimitsIn | None = None
     is_active: bool | None = None
+    # The account's name, typed by the user, before it may trade real money.
+    confirm: Annotated[str, StringConstraints(max_length=60)] | None = None
     api_key: SecretStr | None = None
     api_secret: SecretStr | None = None
 
@@ -162,6 +169,7 @@ def _describe(db: Session, account: Account, now: datetime) -> AccountOut:
         currency=account.currency,
         capital=account.capital,
         is_active=account.is_active,
+        is_live=account.is_live,
         worker_running=seen is not None and now - seen < _WORKER_SILENT_AFTER,
         matched_at=account.matched_at,
         broker_funds=account.broker_funds,
@@ -189,8 +197,8 @@ def _set_keys(account: Account, key: SecretStr | None, secret: SecretStr | None)
     secret_text = secret.get_secret_value().strip() if secret else ""
     if not key_text or not secret_text:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Enter both the API key and the secret")
-    account.api_key_encrypted = encrypt(key_text, context="delta_testnet:key")
-    account.api_secret_encrypted = encrypt(secret_text, context="delta_testnet:secret")
+    account.api_key_encrypted = encrypt(key_text, context=f"{account.kind}:key")
+    account.api_secret_encrypted = encrypt(secret_text, context=f"{account.kind}:secret")
 
 
 @router.post("/accounts", status_code=status.HTTP_201_CREATED)
@@ -202,14 +210,21 @@ def create_account(db: Db, user: CurrentUser, body: AccountIn) -> AccountOut:
         currency="USD" if body.market == Market.CRYPTO else "INR",
         capital=body.capital,
         peak_equity=body.capital,
-        is_active=True,
+        is_active=body.kind not in LIVE_KINDS,  # real money needs a second, separate step
     )
-    if body.kind == AccountKind.DELTA_TESTNET:
+    if body.kind in _WITH_KEYS:
         if body.market != Market.CRYPTO:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Delta only trades crypto")
         _set_keys(account, body.api_key, body.api_secret)
     elif body.api_key or body.api_secret:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "A paper account has no API key")
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This kind of account has no API key")
+    if body.kind == AccountKind.FYERS_LIVE:
+        if body.market != Market.INDIA:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Fyers only trades Indian markets")
+        if db.scalar(select(Account.id).where(Account.kind == AccountKind.FYERS_LIVE)):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "There is a Fyers account already, and one Fyers login"
+            )
     try:
         add_account(db, account)
     except IntegrityError:
@@ -244,12 +259,20 @@ def change_account(db: Db, user: CurrentUser, account_id: int, body: AccountChan
             .limit(1)
         ):
             raise HTTPException(status.HTTP_409_CONFLICT, "Close its open trades first")
+        if body.is_active and not account.is_active and account.is_live:
+            if body.confirm != account.name:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "Type the account's name to let it trade real money"
+                )
+            account.matched_at = None  # its positions are compared again before the first trade
         account.is_active = body.is_active
     if body.api_key or body.api_secret:
-        if account.kind == AccountKind.PAPER:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "A paper account has no API key")
+        if account.kind not in _WITH_KEYS:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "This account has no API key")
         _set_keys(account, body.api_key, body.api_secret)
-    changes = body.model_dump(mode="json", exclude_none=True, exclude={"api_key", "api_secret"})
+    changes = body.model_dump(
+        mode="json", exclude_none=True, exclude={"api_key", "api_secret", "confirm"}
+    )
     record(db, user.email, "account.changed", account=account.id, **changes)
     db.commit()
     return _describe(db, account, now)

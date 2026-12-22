@@ -4,8 +4,22 @@ Brokers: Fyers, Zerodha, Kotak Neo, Delta Exchange India.
 Stack: Python, React, Postgres, Docker.
 External facts were checked on 22 December 2026. Items marked **[verify]** could not be confirmed and are Phase 0 tasks.
 
-**Status:** Phases 1, 2, 2b, 3 and 4 are built. No real money can be traded yet. Phase 2 still needs its 5 days with a real Fyers login, Phase 3 its first orders on Delta's testnet, and Phase 4 its comparison with AlgoTest. Tested strategies can run by themselves on paper. See the [README](../README.md) to run it, and the
+**Status:** see the table below. **No part has run with a real Fyers login, and no real order has ever been sent.** See the [README](../README.md) to run it, and the
 [competitor analysis](COMPETITOR_ANALYSIS.md) for why we build rather than buy.
+
+| Phase | Built | Proven so far | Missing |
+|---|---|---|---|
+| 0 Accounts and checks | – | – | Yours to do: Indian server with a fixed IP address, domain, Fyers app with order permission, Delta key |
+| 1 Foundation | Yes | Automatic tests, clean install on GitHub | – |
+| 2 Market data | Yes | Simulated Fyers | 5 trading days with your Fyers login |
+| 2b Stock scanner | Yes | 3,600 simulated shares; formulas against TA-Lib | 20 shares compared with TradingView |
+| 3 Order engine | Yes | Delta's live prices on paper, with processes killed; simulated Fyers | Orders on Delta's testnet |
+| 4 Backtesting and automatic runs | Yes | Delta's real past prices; live paper trades compared with backtests; simulated Fyers | 10 strategies compared with AlgoTest, which needs Fyers Prime |
+| 5 First live broker | Code only | Simulated Fyers and Delta | Everything real: start with 1 lot |
+| 6 TradingView and other brokers | TradingView | Delta's live prices on paper, with processes killed; simulated Fyers | An alert from TradingView itself. **Zerodha and Kotak orders are not built** |
+| 7 Risk and analysis | Partly | Live loss, margin and drawdown limits, kill switch, scanner | Stress table, daily risk report, open interest and volatility analysis |
+| 8 AI co-pilot | **No** | – | All of it |
+| 9 Hardening | Partly | Daily backup, restored every week as a test | Backup to another machine, monitoring, full recovery on a new server |
 
 **Assumption:** this system trades only your own accounts (and possibly immediate family). Offering it to other people is a different regulatory category; see section 1.
 
@@ -75,13 +89,14 @@ flowchart LR
 
 ### Containers
 
-Built so far: `postgres`, `api`, `scheduler`, `scanner`, `backtester`, `strategy-runner`, `order-worker-paper`, `order-worker-delta`, `risk-monitor`, `web`, `backup`, and a one-time `migrate` step. Fyers market data is split into `feed` for live prices and `collector` for option chains and past candles, so a slow download can never delay live prices. The dashboard and HTTPS server share one container, `web`. The others are added in the phase that needs them.
+Built so far: `postgres`, `api`, `scheduler`, `scanner`, `backtester`, `strategy-runner`, `webhook`, `signal-worker`, `order-worker-paper`, `order-worker-delta`, `order-worker-fyers-live`, `order-worker-delta-live`, `risk-monitor`, `web`, `backup`, and a one-time `migrate` step. Fyers market data is split into `feed` for live prices and `collector` for option chains and past candles, so a slow download can never delay live prices. The dashboard and HTTPS server share one container, `web`. The others are added in the phase that needs them.
 
 | Container | Job |
 |---|---|
 | `web` | React dashboard, HTTPS and routing. The only one open to the internet. |
 | `api` | REST and WebSocket for the dashboard |
-| `webhook` | Receives TradingView alerts. Separate, so restarting `api` never loses one. |
+| `webhook` | Saves TradingView alerts and answers. Separate, so restarting `api` never loses one. |
+| `signal-worker` | Turns saved alerts into trades |
 | `market-data` | Broker feeds, candles, option-chain snapshots |
 | `strategy-runner` | Runs live and paper strategies |
 | `order-worker-*` | One per broker, so a Kotak outage cannot delay Zerodha |
@@ -150,17 +165,25 @@ One signal becomes one independent order group per account, sized by fixed lots,
 - **A difference must be seen twice** before it pauses an account, because brokers can take seconds to show a new position. You then choose when to take over the broker's record.
 - **Market orders are sent as limit orders** that cancel at once if not filled. They start at the current price and move up to the slippage limit, over at most 5 tries. Exits never give up: they widen, and warn you after 60 seconds.
 - **Each position belongs to a trade**, so two strategies can hold opposite sides of one contract.
-- **Only two kinds of account exist**, paper and Delta testnet, and the database itself refuses any other. Phase 5 has to change that on purpose.
+- **Accounts for real money** start switched off, with at most 1 lot per order, and need their name typed to switch on. They open nothing until their positions have been compared with the broker's.
 - **Paper trading fills at the live order book**, only up to the size on offer, and charges real fees and taxes. Indian margin is an estimate, and so is Indian expiry settlement.
 - **Checked by killing it:** on Delta's live prices, two rounds of 25 paper trades each, with the worker killed three times and the database restarted once per round. Every order was filled exactly once.
-- **Still open:** orders on Delta's real testnet, which needs your demo API key and an Indian IP address. NSE freeze quantities are not known to the system yet, so it does not split Indian orders; that must come before Phase 5.
+- **Still open:** orders on Delta's real testnet, which needs your demo API key and an Indian IP address. NSE's largest order sizes come from Kotak's contract file, and larger orders are split.
 
 ### TradingView alerts
 
-- A per-strategy secret token in the URL that you can revoke, plus an allowlist of TradingView's four published IPs. Broker credentials never go in an alert.
-- Save raw alert, reply, then process.
-- **Alerts state the target position, not just "buy".** With "be long 2 lots", the next alert corrects a missed one. With "buy 2 lots", a missed alert leaves you wrong indefinitely.
-- An alert can name a multi-leg template, for example "open iron condor, Nifty, weekly".
+Built. How it compares with other products is in the [competitor analysis](COMPETITOR_ANALYSIS.md#tradingview-alerts-in-detail).
+
+- **Each signal has a secret address** that you can replace, and by default only TradingView's four published IP addresses may use it. Broker logins never go in an alert.
+- **Save, answer, then act.** `webhook` only saves, so it answers in time and nothing is lost while other parts restart. Two copies run, so one can fail. While the database is away, alerts are held for up to 2 minutes and saved when it is back.
+- **Checked by killing it** on Delta's live prices: 16 alerts turned a paper account long, short and flat while processes and the database were killed 12 times, and each was carried out exactly once. In a second test each receiver and the database were killed while 42 alerts arrived, and all 42 were saved.
+- **What is left:** if the whole server or its internet connection is down, an alert is lost, because TradingView does not document sending it again. The next alert puts the side right, and your stops and daily closing time limit the damage.
+- **An alert states the side of the chart**, long, short or flat. The next alert corrects a missed one. Alerts can also name contracts to buy and sell.
+- **Each side trades what you choose:** a share, the nearest future, an option, or a saved option strategy, which then runs by the same rules as in its backtest.
+- **One alert, several accounts,** each sized by lots, by share of capital or by risk. One account failing does not hold up the others.
+- **Close first, then open.** The new side is opened only once the old one is confirmed closed.
+- **Repeated, late and swapped alerts** are recognised. An old alert may close but never open.
+- **The same queue, risk checks and kill switch** as every other order.
 
 ---
 
@@ -299,13 +322,13 @@ All of the above, except the Python class, results by volatility and the steps i
 - **Nothing is remembered outside Postgres.** Each decision and its order request are saved together, and a day can only be entered once per strategy, so a crash at any point neither loses nor repeats an order.
 - **Orders go through the normal queue** and its risk checks. One leg can be closed or opened again without touching the others.
 - **The next day** the backtest is run for the same day and stored beside the paper result.
-- **Only paper accounts** are accepted. Real accounts follow "Path to real money".
+- **Real accounts** need a clear yes when a strategy is started. Follow "Path to real money".
 
 ### Path to real money
 
 `Backtest -> Paper -> Live at minimum size -> Scaled up`
 
-The system enforces each step. After going live, a daily report compares actual fills with what the backtest predicts for the same day.
+Each step is your decision: the system asks before real money is used, but does not check that you have been through the earlier steps. The day after each trade, it is compared with a backtest of the same day.
 
 ---
 
@@ -433,9 +456,9 @@ Each phase ends with something usable and a test it must pass. The dashboard gro
 | 2 | **Market data (Fyers built, live test pending)** | Live feed, 1- and 3-minute candles, option-chain snapshots, history import, **daily database backup** | 5 trading days with no unexplained gaps; a backup restores |
 | 2b | **Stock scanner (built, TradingView check pending)** | Section 5, with the shared indicator library | Values match TradingView for 20 stocks; full scan within 10 seconds |
 | 3 | **Order engine (built, real testnet orders pending)** | Order states, queue, risk gate, kill switch, paper broker, Delta testnet | All failure tests in section 10 pass |
-| 4 | **Backtesting and paper runs (built, comparisons pending)** | Expired option history, option builder, engine, charges, reports | 10 strategies agree with AlgoTest, with every difference explained; paper and backtest agree for the same day |
-| 5 | **First live broker** | Fyers live at 1 lot, reconciliation, live risk screen | 20 trading days with zero unexplained differences |
-| 6 | **TradingView and multi-broker** | Webhooks, Zerodha, Kotak, Delta live, order fan-out | One alert places correctly in all accounts |
+| 4 | **Backtesting and automatic runs (built, comparisons pending)** | Expired option history, option builder, engine, charges, reports | 10 strategies agree with AlgoTest, with every difference explained; paper and backtest agree for the same day |
+| 5 | **First live broker (code built, nothing real tested)** | Fyers live at 1 lot, reconciliation, live risk screen | 20 trading days with zero unexplained differences |
+| 6 | **TradingView (built) and multi-broker (Zerodha and Kotak open)** | Webhooks, Zerodha, Kotak, Delta live, order fan-out | One alert places correctly in all accounts |
 | 7 | **Risk and analysis** | Stress grid, daily reports, OI and volatility analysis | Daily report matches broker statements |
 | 8 | **AI co-pilot** | Section 8 | Cannot place an order in any test |
 | 9 | **Hardening** | Disaster recovery, monitoring, scaling size up | Full restore on a new server succeeds |

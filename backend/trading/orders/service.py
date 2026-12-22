@@ -15,12 +15,13 @@ from trading.core.crypto import decrypt
 from trading.core.service import run_until_stopped
 from trading.instruments.models import Market
 from trading.orders.broker import Broker
-from trading.orders.delta import DeltaTestnet
+from trading.orders.delta import DeltaBroker
 from trading.orders.engine import Runner
+from trading.orders.fyers import FyersLive
 from trading.orders.models import Account, AccountKind
 from trading.orders.monitor import Monitor
 from trading.orders.paper import PaperBroker
-from trading.orders.venues import DeltaVenue, FyersVenue
+from trading.orders.venues import DELTA_LIVE, DELTA_TESTNET, DeltaVenue, FyersVenue
 
 log = logging.getLogger(__name__)
 
@@ -41,14 +42,17 @@ class Brokers:
         self._fyers = FyersVenue(engine, client)
 
     def make(self, account: Account) -> Broker:
-        if account.kind == AccountKind.DELTA_TESTNET:
+        if account.kind == AccountKind.FYERS_LIVE:
+            return FyersLive(self._engine, self._client)
+        if account.kind in (AccountKind.DELTA_TESTNET, AccountKind.DELTA_LIVE):
             assert account.api_key_encrypted is not None
             assert account.api_secret_encrypted is not None
-            return DeltaTestnet(
+            return DeltaBroker(
                 account.id,
-                decrypt(account.api_key_encrypted, context="delta_testnet:key"),
-                decrypt(account.api_secret_encrypted, context="delta_testnet:secret"),
+                decrypt(account.api_key_encrypted, context=f"{account.kind}:key"),
+                decrypt(account.api_secret_encrypted, context=f"{account.kind}:secret"),
                 self._client,
+                DELTA_LIVE if account.is_live else DELTA_TESTNET,
             )
         venue = self._delta if account.market == Market.CRYPTO else self._fyers
         return PaperBroker(self._engine, account.id, venue)

@@ -1,4 +1,4 @@
-"""Sends orders to Delta Exchange India's testnet, which uses no real money."""
+"""Sends orders to Delta Exchange India, or to its testnet, which uses no real money."""
 
 import hashlib
 import hmac
@@ -24,7 +24,7 @@ from trading.orders.broker import (
 )
 from trading.orders.contracts import Contract
 from trading.orders.models import OrderState
-from trading.orders.venues import DELTA_TESTNET, DeltaVenue
+from trading.orders.venues import DeltaVenue
 
 log = logging.getLogger(__name__)
 
@@ -42,9 +42,12 @@ _THIN_MARKET = frozenset(
 )
 
 
-class DeltaTestnet:
-    def __init__(self, account_id: int, key: str, secret: str, client: httpx.Client) -> None:
-        self.venue = DeltaVenue(client, DELTA_TESTNET)
+class DeltaBroker:
+    def __init__(
+        self, account_id: int, key: str, secret: str, client: httpx.Client, address: str
+    ) -> None:
+        self.venue = DeltaVenue(client, address)
+        self._address = address
         self._client = client
         self._key = key
         self._secret = secret.encode()
@@ -64,7 +67,7 @@ class DeltaTestnet:
         signed = f"{method}{moment}{path}{text}{content}".encode()
         return self._client.request(
             method,
-            f"{DELTA_TESTNET}{path}{text}",
+            f"{self._address}{path}{text}",
             content=content or None,
             headers={
                 "api-key": self._key,
@@ -94,7 +97,7 @@ class DeltaTestnet:
         try:
             product = self.venue.product(ticket.contract)
             if product is None:
-                raise Refused("Not listed on Delta's testnet")
+                raise Refused("Not listed on this Delta exchange")
             self._set_leverage(ticket.contract, int(product["id"]))
         except BrokerDown as exc:  # the order itself was not sent
             raise Refused(str(exc), can_retry=True) from exc

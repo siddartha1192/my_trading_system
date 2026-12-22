@@ -58,6 +58,7 @@ class Listing:
     option_type: str | None = None
     isin: str | None = None
     trading_session: str | None = None
+    max_order: Decimal | None = None
 
 
 class BadFile(Exception):
@@ -182,7 +183,21 @@ def parse_kotak(content: bytes, exchange: str) -> Iterator[Listing]:
             strike=strike,
             option_type=option_type,
             isin=row["pISIN"] or None,
+            max_order=_largest_order(row) if kind is not Kind.EQUITY else None,
         )
+
+
+def _largest_order(row: dict[str, str]) -> Decimal | None:
+    """Whole lots below the exchange's freeze quantity.
+
+    NSE's figure is the first size it refuses and BSE's the last it takes, so staying below
+    it is right for both.
+    """
+    try:
+        freeze, lot = Decimal(row["lFreezeQty"]), Decimal(row["lLotSize"])
+    except (KeyError, ArithmeticError):
+        return None
+    return (freeze - 1) // lot * lot or None if freeze > 0 and lot > 0 else None
 
 
 def parse_delta(content: bytes) -> Iterator[Listing]:

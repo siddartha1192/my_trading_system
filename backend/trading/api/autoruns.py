@@ -1,4 +1,4 @@
-"""Strategies that trade by themselves on a paper account."""
+"""Strategies that trade by themselves."""
 
 import re
 from collections.abc import Iterator
@@ -88,6 +88,8 @@ class RunOut(BaseModel):
     strategy_id: int
     account_id: int
     account: str
+    is_live: bool  # it trades real money
+    signal_id: int | None  # the TradingView signal that started it
     currency: str
     name: str
     underlying: str
@@ -115,6 +117,7 @@ class StartIn(BaseModel):
     account_id: int
     max_loss: Annotated[Decimal, Field(gt=0, le=1_000_000_000, decimal_places=2)]
     slippage_pct: Annotated[float, Field(ge=0, le=25, allow_inf_nan=False)] = 1.0
+    real_money: bool = False  # the user knows that this account trades it
 
 
 class StopIn(BaseModel):
@@ -221,6 +224,8 @@ def _describe(db: Session, runs: list[AutoRun]) -> list[RunOut]:
             strategy_id=run.strategy_id,
             account_id=run.account_id,
             account=accounts[run.account_id].name,
+            is_live=accounts[run.account_id].is_live,
+            signal_id=run.signal_id,
             currency=accounts[run.account_id].currency,
             name=run.name,
             underlying=run.definition["underlying"],
@@ -244,7 +249,13 @@ def _describe(db: Session, runs: list[AutoRun]) -> list[RunOut]:
 
 @router.get("")
 def list_runs(db: Db, strategy_id: int | None = None) -> list[RunOut]:
-    query = select(AutoRun).order_by(AutoRun.is_on.desc(), AutoRun.id.desc()).limit(100)
+    """Those that an alert started are shown with their signal instead."""
+    query = (
+        select(AutoRun)
+        .where(AutoRun.signal_id.is_(None))
+        .order_by(AutoRun.is_on.desc(), AutoRun.id.desc())
+        .limit(100)
+    )
     if strategy_id is not None:
         query = query.where(AutoRun.strategy_id == strategy_id)
     return _describe(db, list(db.scalars(query)))
@@ -279,8 +290,8 @@ def _check(db: Session, body: StartIn) -> tuple[SavedStrategy, Strategy, Account
     problem = None
     limits = db.get_one(RiskLimits, account.id)
     allowed, _ = risk.trade_limit(summarise(db, account, datetime.now(UTC)).account, limits)
-    if account.kind != AccountKind.PAPER:
-        problem = "Strategies can only run by themselves on a paper account for now"
+    if account.kind == AccountKind.DELTA_TESTNET:
+        problem = "Prices on Delta's testnet are not real, so a strategy would mean nothing there"
     elif not account.is_active:
         problem = "This account is switched off"
     elif account.market != strategy.underlying.market:
@@ -322,7 +333,30 @@ def check(
 ) -> PlanOut:
     """Show what the strategy would trade at this moment, without placing anything."""
     saved, strategy, account = _check(db, body)
-    source: LivePrices = prices(Underlying(strategy.underlying))
+    return preview(
+        db,
+        strategy,
+        account,
+        prices(Underlying(strategy.underlying)),
+        connect,
+        tag=tag_for(db, saved.name, saved.id),
+        name=saved.name,
+        max_loss=body.max_loss,
+    )
+
+
+def preview(
+    db: Session,
+    strategy: Strategy,
+    account: Account,
+    source: LivePrices,
+    connect: Brokers,
+    *,
+    tag: str,
+    name: str,
+    max_loss: Decimal,
+) -> PlanOut:
+    """What a strategy would trade at this moment, and what the risk checks say to it."""
     now = datetime.now(UTC)
     try:
         chosen = plan.make_plan(source, strategy, now)
@@ -332,9 +366,9 @@ def check(
             chosen.choices,
             known,
             account_id=account.id,
-            tag=_tag(db, saved),
-            name=saved.name,
-            max_loss=plan.loss_limit(db, account.id, body.max_loss, now),
+            tag=tag,
+            name=name,
+            max_loss=plan.loss_limit(db, account.id, max_loss, now),
         )
         request.check()
     except UnknownContract as exc:
@@ -360,30 +394,35 @@ def check(
     )
 
 
-def _tag(db: Session, saved: SavedStrategy) -> str:
+def clean_tag(name: str) -> str:
+    return " ".join(re.sub(r"[^\w .-]+", " ", name).split())[:40].strip()
+
+
+def tag_for(db: Session, name: str, strategy_id: int) -> str:
     """The strategy's name as the order engine, its loss limits and its halts know it."""
-    tag = (
-        " ".join(re.sub(r"[^\w .-]+", " ", saved.name).split())[:40].strip()
-        or f"strategy {saved.id}"
+    tag = clean_tag(name) or f"strategy {strategy_id}"
+    others = select(AutoRun.id).where(
+        AutoRun.tag == tag, AutoRun.strategy_id != strategy_id, AutoRun.signal_id.is_(None)
     )
-    taken = db.scalar(
-        select(AutoRun.id).where(AutoRun.tag == tag, AutoRun.strategy_id != saved.id).limit(1)
-    )
-    if taken is None and tag not in ("manual", "outside"):
+    if db.scalar(others.limit(1)) is None and tag not in ("manual", "outside"):
         return tag
-    ending = f" {saved.id}"
+    ending = f" {strategy_id}"
     return tag[: 40 - len(ending)] + ending
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 def start(db: Db, user: CurrentUser, body: StartIn) -> dict[str, int]:
     saved, _, account = _check(db, body)
+    if account.is_live and not body.real_money:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"{account.name} trades real money. Confirm that first"
+        )
     run = AutoRun(
         strategy_id=saved.id,
         account_id=account.id,
         definition=saved.definition,
         name=saved.name,
-        tag=_tag(db, saved),
+        tag=tag_for(db, saved.name, saved.id),
         max_loss=body.max_loss,
         slippage_pct=body.slippage_pct,
         is_on=True,

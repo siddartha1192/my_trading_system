@@ -1,4 +1,4 @@
-"""Trades saved strategies by itself, on paper.
+"""Trades saved strategies by itself.
 
 It decides, and the order engine does the rest: every order goes through the same queue,
 risk checks and kill switch as one placed by hand.
@@ -71,6 +71,7 @@ _ENDED_BY = {
     "stop_loss": "loss limit",
     "kill_switch": "kill switch",
     "unwind": "incomplete",
+    "tradingview": "signal",
 }
 REASONS = {
     "stop": "Stop loss",
@@ -84,6 +85,7 @@ REASONS = {
     "kill switch": "Kill switch",
     "incomplete": "Only part of it could be bought or sold",
     "outside": "Closed outside this system",
+    "signal": "TradingView alert",
 }
 
 
@@ -120,6 +122,7 @@ class StrategyRunner:
             try:
                 self._follow(run_id)
                 self._consider(run_id)
+                self._retire(run_id)
             except Exception as exc:  # one strategy's trouble must not stop the others
                 log.exception("strategy run %d could not be handled", run_id)
                 failed = exc
@@ -197,6 +200,17 @@ class StrategyRunner:
             run.considered, run.problem = today, None
             session.commit()
         log.info("strategy run %d: entry requested for %s", run_id, today)
+
+    def _retire(self, run_id: int) -> None:
+        """A run that an alert started has only one trade, so then it is over."""
+        with Session(self._engine) as session:
+            run = _lock(session, run_id)
+            if run.signal_id is None or not run.is_on or run.considered is None:
+                return
+            open_day = exists().where(AutoDay.run_id == run.id, AutoDay.state.in_(UNFINISHED))
+            if not session.scalar(select(open_day)):
+                run.is_on, run.stopped_at = False, self._clock()
+                session.commit()
 
     def _is_due(
         self, session: Session, run: AutoRun, strategy: Strategy, now: datetime, today: date
@@ -443,6 +457,9 @@ class StrategyRunner:
         ).one()
         day.net, day.fees, day.state = realised - fees, fees, DONE
         day.worst = min(day.worst, float(day.net))
+        if day.reason == "signal":
+            why = "A TradingView alert closed it, which a backtest does not know about"
+            day.comparison = {"status": "failed", "reason": why}
         currency = session.get_one(Account, run.account_id).currency
         raise_alert(
             session,

@@ -192,3 +192,12 @@ progress { width: 100%; accent-color: var(--accent); }
 fieldset.leg { margin: 0; min-width: 0; }
 .leg input { width: 7rem; }
 details ul { padding-left: 1.25rem; }
+
+/* TradingView */
+.copy { display: flex; flex-wrap: wrap; align-items: start; gap: 0.5rem; margin: 0.5rem 0; }
+.copy input, .copy textarea { flex: 1 1 14rem; min-width: 0; max-width: 46rem; }
+.row > .copy input { flex: 0 1 5rem; width: 5rem; }
+.steps { padding-left: 1.25rem; }
+.steps li { margin-bottom: 1rem; }
+fieldset.card legend { padding: 0 0.35rem; font-weight: 500; }
+.stack > .check.notice { max-width: none; }

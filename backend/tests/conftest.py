@@ -39,6 +39,8 @@ def migrated() -> Engine:
 @pytest.fixture
 def engine(migrated: Engine) -> Engine:
     with migrated.begin() as connection:
+        # A failed test can leave a transaction open. Then this should fail, not wait forever.
+        connection.execute(text("SET LOCAL lock_timeout = '10s'"))
         connection.execute(text("ALTER TABLE audit_log DISABLE TRIGGER USER"))
         connection.execute(text("ALTER TABLE order_events DISABLE TRIGGER USER"))
         connection.execute(
@@ -50,7 +52,8 @@ def engine(migrated: Engine) -> Engine:
                 " alerts, telegram_link, broker_accounts, account_problems, risk_limits, trades,"
                 " order_groups, order_legs, orders, order_events, fills, positions, halts,"
                 " risk_snapshots, paper_orders, past_prices, past_lists, strategies,"
-                " backtest_runs, backtest_trades, auto_runs, auto_days, auto_legs"
+                " backtest_runs, backtest_trades, auto_runs, auto_days, auto_legs,"
+                " signals, signal_accounts, webhook_events, signal_trades, signal_results"
                 " RESTART IDENTITY"
             )
         )

@@ -213,7 +213,7 @@ def _store(
             key text PRIMARY KEY, exchange text, kind text, underlying text, name text,
             expiry date, expires_at timestamptz, strike numeric, option_type text, isin text,
             trading_session text, search_text text,
-            lot_size numeric, tick_size numeric, contract_value numeric
+            lot_size numeric, tick_size numeric, contract_value numeric, max_order numeric
         ) ON COMMIT DROP""")
     )
     session.execute(
@@ -223,11 +223,17 @@ def _store(
             PRIMARY KEY (broker, key)
         ) ON COMMIT DROP""")
     )
+    # Only Kotak's file has the exchanges' largest order.
+    largest = {
+        item.key: item.listing.max_order
+        for item in linked.get(Broker.KOTAK, [])
+        if not item.conflict
+    }
     _copy(
         session,
         "stage_instruments",
         "key, exchange, kind, underlying, name, expiry, expires_at, strike, option_type, isin,"
-        " trading_session, search_text, lot_size, tick_size, contract_value",
+        " trading_session, search_text, lot_size, tick_size, contract_value, max_order",
         (
             (
                 key,
@@ -245,6 +251,7 @@ def _store(
                 item.lot_size,
                 item.tick_size,
                 item.contract_value,
+                largest.get(key),
             )
             for key, item in reference.instruments.items()
         ),
@@ -318,12 +325,22 @@ def _store(
     )
     session.execute(
         text("""
-        INSERT INTO contract_specs (instrument_id, valid_from, lot_size, tick_size, contract_value)
-        SELECT i.id, :today, s.lot_size, s.tick_size, s.contract_value
+        INSERT INTO contract_specs
+            (instrument_id, valid_from, lot_size, tick_size, contract_value, max_order)
+        SELECT i.id, :today, s.lot_size, s.tick_size, s.contract_value, s.max_order
         FROM stage_instruments s JOIN instruments i USING (key)
         WHERE NOT EXISTS (SELECT 1 FROM contract_specs c
                           WHERE c.instrument_id = i.id AND c.valid_to IS NULL)"""),
         {"today": today},
+    )
+
+    # Not part of a contract's terms, so a change does not start a new row.
+    session.execute(
+        text("""
+        UPDATE contract_specs c SET max_order = s.max_order
+        FROM instruments i JOIN stage_instruments s USING (key)
+        WHERE c.instrument_id = i.id AND c.valid_to IS NULL AND s.max_order IS NOT NULL
+          AND c.max_order IS DISTINCT FROM s.max_order""")
     )
 
     # Retire old links first, so a symbol the broker reused is free for its new contract.

@@ -14,6 +14,16 @@
 		reverse_proxy api:8000
 	}
 
+	# TradingView's alerts. The address of each is secret, so nothing here writes it to a log.
+	handle /hooks/* {
+		request_body {
+			max_size 16KB
+		}
+		reverse_proxy webhook:8001 {
+			lb_try_duration 2s
+		}
+	}
+
 	handle {
 		root * /srv
 		try_files {path} /index.html

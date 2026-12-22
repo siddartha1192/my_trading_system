@@ -17,7 +17,7 @@ from tests.exchange import START, Desk
 from trading.orders import contracts
 from trading.orders.broker import BrokerDown, Refused, Ticket, Unclear
 from trading.orders.contracts import Contract
-from trading.orders.delta import DeltaTestnet
+from trading.orders.delta import DeltaBroker
 from trading.orders.engine import AccountWorker
 from trading.orders.models import OrderGroup, OrderState, Position
 from trading.orders.venues import DELTA_LIVE, DELTA_TESTNET, DeltaVenue
@@ -135,8 +135,8 @@ def server() -> DeltaServer:
 
 
 @pytest.fixture
-def broker(server: DeltaServer) -> DeltaTestnet:
-    return DeltaTestnet(1, "key", "secret", server.client)
+def broker(server: DeltaServer) -> DeltaBroker:
+    return DeltaBroker(1, "key", "secret", server.client, DELTA_TESTNET)
 
 
 @pytest.fixture
@@ -150,7 +150,7 @@ def ticket(contract: Contract, *, size: int = 10, price: str = "88000", rests=Fa
 
 
 def test_an_order_is_sent_as_documented(
-    broker: DeltaTestnet, server: DeltaServer, contract: Contract
+    broker: DeltaBroker, server: DeltaServer, contract: Contract
 ) -> None:
     news = broker.place(ticket(contract, price="88000.50"))
     assert (news.state, news.filled, news.average_price) == (OrderState.FILLED, 10, 88000)
@@ -161,7 +161,7 @@ def test_an_order_is_sent_as_documented(
 
 
 def test_part_filled_and_waiting_orders(
-    broker: DeltaTestnet, server: DeltaServer, contract: Contract
+    broker: DeltaBroker, server: DeltaServer, contract: Contract
 ) -> None:
     server.available = 4
     news = broker.place(ticket(contract))
@@ -176,7 +176,7 @@ def test_part_filled_and_waiting_orders(
     ("failure", "can_retry"), [("refuse", False), ("thin", True), ("blocked", True)]
 )
 def test_refusals(
-    broker: DeltaTestnet, server: DeltaServer, contract: Contract, failure: str, can_retry: bool
+    broker: DeltaBroker, server: DeltaServer, contract: Contract, failure: str, can_retry: bool
 ) -> None:
     server.fail = failure
     with pytest.raises(Refused) as caught:
@@ -186,7 +186,7 @@ def test_refusals(
 
 @pytest.mark.parametrize("failure", ["answer lost", "bad gateway"])
 def test_a_lost_answer_is_never_called_a_refusal(
-    broker: DeltaTestnet, server: DeltaServer, contract: Contract, failure: str
+    broker: DeltaBroker, server: DeltaServer, contract: Contract, failure: str
 ) -> None:
     server.fail = failure
     with pytest.raises(Unclear):
@@ -202,10 +202,10 @@ def test_no_answer_is_not_an_absent_order(contract: Contract) -> None:
 
     client = httpx.Client(transport=httpx.MockTransport(broken))
     with pytest.raises(BrokerDown):
-        DeltaTestnet(1, "key", "secret", client).find("tabc123", contract, START)
+        DeltaBroker(1, "key", "secret", client, DELTA_TESTNET).find("tabc123", contract, START)
 
 
-def test_the_safety_switch_is_kept_alive(broker: DeltaTestnet, server: DeltaServer) -> None:
+def test_the_safety_switch_is_kept_alive(broker: DeltaBroker, server: DeltaServer) -> None:
     for seconds in range(0, 25, 5):
         broker.keep_alive(START + timedelta(seconds=seconds))
     assert server.calls == [
@@ -217,7 +217,7 @@ def test_the_safety_switch_is_kept_alive(broker: DeltaTestnet, server: DeltaServ
 
 
 def test_the_engine_trades_through_delta(
-    engine: Engine, db: Session, broker: DeltaTestnet, server: DeltaServer
+    engine: Engine, db: Session, broker: DeltaBroker, server: DeltaServer
 ) -> None:
     """A timeout after Delta accepted the order must leave exactly one order."""
     desk = Desk(engine, db)

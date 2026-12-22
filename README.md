@@ -2,14 +2,16 @@
 
 One system for trading and analysis across Fyers, Zerodha, Kotak Neo and Delta Exchange.
 
-**It cannot trade real money yet.** Six parts of the [plan](docs/IMPLEMENTATION_PLAN.md) are built:
+**No real order has been sent with it yet.** It can trade real money at Fyers and Delta, but that has only been tested against simulated brokers, so start on paper and then with 1 lot. The [plan](docs/IMPLEMENTATION_PLAN.md) shows what is built, what is proven and what is missing. Built so far:
 
 - **Foundation:** sign-in with two-factor authentication, the database, and a daily contract list checked across all four brokers.
 - **Fyers market data:** live prices saved as 1- and 3-minute candles, option chains every 3 minutes, past candles, and daily backups. It is tested against a simulated Fyers feed, **not yet with a real Fyers login**.
 - **Stock scanner:** technical filters over every NSE share, with alerts and a test on past prices.
 - **Order engine:** paper trading at live prices and Delta's testnet, with multi-leg orders, a queue that survives crashes, risk limits and a kill switch. Paper trading is tested on Delta's live prices. **Real testnet orders and Indian prices are not tested yet**, because both need your logins.
 - **Option backtesting:** a strategy builder, minute-by-minute replay with charges and slippage, and reports. BTC and ETH use Delta's real past prices. **Indian options are tested only against a simulated Fyers**, and need your login.
-- **Running strategies on paper:** a tested strategy enters, stops, re-enters and exits by itself at live prices, and each day is compared with a backtest of the same day. It is tested on Delta's live prices, **not yet with real Fyers prices**.
+- **TradingView alerts:** an alert opens, turns or closes a share, future, option or saved option strategy on one or more accounts. Tested through the web address on Delta's live prices, and against a simulated Fyers. **No alert from TradingView itself has been received yet.**
+- **Real accounts:** Fyers and Delta. They start switched off, with at most 1 lot per order.
+- **Strategies that run by themselves:** a tested strategy enters, stops, re-enters and exits by itself at live prices, and each day is compared with a backtest of the same day. It is tested on Delta's live prices, **not yet with real Fyers prices**.
 
 ## Start it
 
@@ -38,7 +40,7 @@ Keep a copy of `.env` somewhere safe. Without `TRADING_MASTER_KEY`, stored secre
 ## Connect Fyers
 
 1. Open **Market data** in the dashboard. It shows a redirect address.
-2. Create an app at <https://myapi.fyers.in> with that redirect address. Allow historical data and quotes only; it does not need order permissions yet.
+2. Create an app at <https://myapi.fyers.in> with that redirect address. For prices and paper trading, allow historical data and quotes. For real orders, also allow orders and enter the fixed IP address of your server.
 3. Enter the app ID and secret in the dashboard, and choose your plan.
 4. Click **Connect Fyers** and log in. Fyers requires this once every day, so do it before 09:15.
 
@@ -79,6 +81,8 @@ Open **Trading**, then **Accounts and limits**, and add an account:
 | Paper, crypto | Delta's live order book | Nothing |
 | Paper, India | Fyers' live order book | Today's Fyers login |
 | Delta testnet | Delta's own test exchange | A demo API key that allows this server's Indian IP address |
+| Fyers, real money | Fyers | An app with order permission and this server's fixed IP address, and today's login |
+| Delta, real money | Delta Exchange India | An API key with trading permission, without withdrawals, that allows this server's Indian IP address |
 
 Then choose **New order**, add up to 8 contracts and press **Check order**. It shows every risk check and the most the trade can lose. Nothing is sent until you press **Place order**.
 
@@ -108,10 +112,10 @@ Prices are downloaded the first time and then kept. A year of a two-leg BTC stra
 
 Every order pays 1% slippage unless you change it. Indian tests use the lot sizes and taxes of each day. Days with missing prices are left out and listed.
 
-## Let a strategy run on paper
+## Let a strategy run by itself
 
 1. Add a paper account under **Trading → Accounts and limits**. If the strategy sells options without buying others as cover, allow that in the account's limits.
-2. Open the saved strategy under **Backtests** and press **Run it on paper**.
+2. Open the saved strategy under **Backtests** and press **Run it by itself**.
 3. Choose the account and the most one trade may lose. **Check what it would do now** shows the options it would pick and every risk check.
 4. Press **Start**.
 
@@ -124,7 +128,39 @@ It then trades every day at its entry time. Follow it under **Trading → Runnin
 - **Stop** takes no new trades and lets the open one finish by its rules. **Stop and close the open trade** ends both.
 - **Editing the strategy** does not change one that is running. Stop it and start it again.
 
-After midnight India time, each day is backtested with the real prices of that day and shown beside the paper result.
+After midnight India time, each day is backtested with the real prices of that day and shown beside the result.
+
+## Trade TradingView alerts
+
+1. Open **TradingView** in the dashboard and press **New signal**.
+2. Choose what to trade when the chart is long and when it is short. For example, buy the nearest Nifty future, or start a saved option strategy.
+3. Choose the accounts and a size for each. Start with a paper account.
+4. On the signal's page, press **Check** under **Try an alert** to see what it would do, or **Send now** to do it.
+5. Copy the address and the message into a TradingView alert. The page has both, and an example script.
+
+TradingView only sends alerts to a public address with `https`, and only on paid plans with two-factor sign-in. On a server with a domain name, uncomment the last three lines in `.env`, put your domain in them, and start the system again. The certificate is made by itself. This also makes the dashboard's sign-in page public.
+
+- **Long, short, flat.** When the chart turns, what is held is closed first. The new side opens once that is confirmed.
+- **Missed, late or repeated alerts.** An alert is lost if your server is down when it is sent. The next alert puts the position right. An alert older than 60 seconds closes but never opens. The same alert twice does nothing.
+- **After a stop loss,** it stays out until the chart changes side.
+- **Every order passes the risk checks,** and the kill switch stops alerts too.
+- **If every alert is refused with 403,** your server hides the sender's address, as Docker on Windows and Mac does. Allow alerts from any address in the signal's limits, and then keep its address secret.
+
+## Trade real money
+
+Do this only after the same thing has worked on paper for some weeks.
+
+1. Run the system on a server in India with a fixed IP address. Fyers and Delta refuse orders from anywhere else.
+2. Add a **real money** account under **Trading → Accounts and limits**, with the capital it may use.
+3. Type its name to switch it on. It opens nothing until its positions have been compared with the broker's.
+4. Place one small order by hand with **New order**, and compare it with the broker's own app.
+5. Then add the account to a signal or a strategy. You are asked to confirm that it trades real money.
+
+- **One lot at first.** Raise **Most lots per order** in the account's limits when you trust it.
+- **Keep the server running.** Stop losses are watched by this system and are not placed at the broker.
+- **Fyers needs a login every trading day.** Without it, nothing can be opened or closed there.
+- **Shares you already own** at Fyers are left alone. Selling delivery shares may need your CDSL authorisation (DDPI or TPIN).
+- **Positions you open in the broker's app** in futures or options pause the account until you accept them.
 
 ## Backups
 
@@ -179,10 +215,10 @@ uv run pytest
 - Margin for Indian trades is an estimate, and paper trades on Indian options settle at an estimated price on expiry day.
 - Paper orders fill at the price on offer, but real orders also move the market and wait in line, so real results will be somewhat worse.
 - Shares are charged as delivery trades, even when sold the same day.
-- Orders above an exchange's freeze quantity are not split for Indian contracts yet.
+- Fyers does not report its charges per order, so they are calculated from its published rates.
+- Orders at Zerodha and Kotak are not built yet.
 - Stop losses are watched by this system, not placed at the broker.
 - Backtests are not yet compared with AlgoTest.
-- Strategies run by themselves on paper accounts only.
 - Backtests cover options on indices, BTC and ETH only. There are no share options, futures legs or entries based on indicators.
 - BTC and ETH backtests use Delta's calculated mark price, not trades. Its exact fee at expiry could not be confirmed, so the usual fee is charged.
 - Lot sizes of Fin Nifty, Midcap Nifty and Sensex in their first months could not be confirmed. The report says so when a test uses Nifty, Bank Nifty or Fin Nifty before March 2021, Midcap Nifty before April 2023, or Sensex before October 2024.

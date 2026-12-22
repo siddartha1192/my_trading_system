@@ -439,7 +439,7 @@ function Editor({
           <button value="save" className="quiet" disabled={save.isPending}>
             Save only
           </button>
-          {saved && <Link to={`/backtests/${saved.id}/start`}>Run it on paper</Link>}
+          {saved && <Link to={`/backtests/${saved.id}/start`}>Run it by itself</Link>}
           {saved && (
             <button
               type="button"

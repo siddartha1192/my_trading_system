@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { type Account, api, type AutoPlan, type SavedStrategy } from "../api";
 import { formatMoney, formatPrice } from "../format";
 import { useBacktestOptions } from "./Backtests";
+import { LiveTag } from "./Signals";
 import { useAccounts } from "./Trading";
 
 /** Choose an account and a loss limit, look at what it would do now, and start it. */
@@ -26,18 +27,18 @@ export function AutoRunStart() {
   const { underlying } = saved.data.definition;
   const market = options.data.underlyings.find((item) => item.key === underlying)?.market;
   const usable = accounts.data.filter(
-    (account) => account.kind === "paper" && account.is_active && account.market === market,
+    (account) => account.kind !== "delta_testnet" && account.is_active && account.market === market,
   );
   return (
     <>
       <p>
         <Link to={`/backtests/${id}`}>{saved.data.name}</Link>
       </p>
-      <h1>Run it on paper</h1>
+      <h1>Run it by itself</h1>
       <p className="muted">
         It enters at {saved.data.definition.enter_at.slice(0, 5)} India time by itself and follows
-        the same rules as the backtest, with live prices and no real money. The next day, its result
-        is shown beside a backtest of the same day.
+        the same rules as the backtest, at live prices. On a paper account no real money is used. The
+        next day, its result is shown beside a backtest of the same day.
       </p>
       {usable.length === 0 ? (
         <p className="notice">
@@ -68,12 +69,14 @@ function StartForm({
   const [accountId, setAccountId] = useState(accounts[0]?.id ?? 0);
   const account = accounts.find((item) => item.id === accountId) ?? accounts[0];
   const [loss, setLoss] = useState(() => (account ? String(allowedLoss(account)) : ""));
+  const [sure, setSure] = useState(false);
   const [slippage, setSlippage] = useState(String(strategy.last_run?.period.slippage_pct ?? 1));
   const body = {
     strategy_id: strategy.id,
     account_id: accountId,
     max_loss: loss,
     slippage_pct: Number(slippage),
+    real_money: sure,
   };
   const check = useMutation({ mutationFn: () => api.checkAutoRun(body) });
   const start = useMutation({
@@ -105,12 +108,14 @@ function StartForm({
               if (!next) return;
               setAccountId(next.id);
               setLoss(String(allowedLoss(next)));
+              setSure(false);
               check.reset();
             }}
           >
             {accounts.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.name}
+                {item.is_live && " (real money)"}
               </option>
             ))}
           </select>
@@ -145,9 +150,27 @@ function StartForm({
         {formatMoney(String(allowedLoss(account)), account.currency)} per trade, which you can
         change under <Link to="/trading/accounts">Accounts and limits</Link>.
       </p>
+      {account.is_live && (
+        <label className="check notice bad" style={{ marginTop: "0.75rem" }}>
+          <input
+            type="checkbox"
+            checked={sure}
+            onChange={(event) => setSure(event.target.checked)}
+          />
+          <span>
+            <LiveTag /> It will trade real money on {account.name} by itself, every day it is due,
+            until I stop it.
+          </span>
+        </label>
+      )}
       {problem && <p className="bad-text">That did not work. {problem.message}.</p>}
       <div className="row" style={{ marginTop: "1rem" }}>
-        <button disabled={start.isPending || check.isPending}>Start</button>
+        <button
+          className={account.is_live ? "danger" : undefined}
+          disabled={start.isPending || check.isPending || (account.is_live && !sure)}
+        >
+          {account.is_live ? "Start with real money" : "Start"}
+        </button>
         <button value="check" className="quiet" disabled={start.isPending || check.isPending}>
           {check.isPending ? "Checking…" : "Check what it would do now"}
         </button>

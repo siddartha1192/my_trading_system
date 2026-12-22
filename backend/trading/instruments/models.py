@@ -107,6 +107,8 @@ class ContractSpec(Base):
     tick_size: Mapped[Decimal] = mapped_column(Numeric(20, 8))
     # Units of the underlying in one contract: 1 in India, e.g. 0.001 BTC on Delta.
     contract_value: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+    # The largest order the exchange takes, in whole lots. Larger ones are sent in parts.
+    max_order: Mapped[Decimal | None] = mapped_column(Numeric(20, 8))
 
 
 class BrokerSymbol(Base):

@@ -17,6 +17,7 @@ from trading.market_data import collector, feed
 from trading.orders import service as orders
 from trading.orders.models import AccountKind
 from trading.scanner import service as scanner
+from trading.signals import worker as signals
 
 
 def _create_user(email: str) -> int:
@@ -71,7 +72,8 @@ def main() -> int:
     commands.add_parser("risk-monitor", help="watch open trades and enforce limits until stopped")
 
     commands.add_parser("backtester", help="run backtests until stopped")
-    commands.add_parser("strategy-runner", help="trade strategies on paper until stopped")
+    commands.add_parser("strategy-runner", help="trade strategies until stopped")
+    commands.add_parser("signal-worker", help="act on TradingView alerts until stopped")
 
     args = parser.parse_args()
     if args.command == "create-user":
@@ -90,6 +92,8 @@ def main() -> int:
         scanner.main(get_engine())
     elif args.command == "backtester":
         backtests.main(get_engine())
+    elif args.command == "signal-worker":
+        signals.main(get_engine())
     elif args.command == "strategy-runner":
         strategies.main(get_engine())
     else:

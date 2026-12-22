@@ -123,6 +123,9 @@ class DeltaVenue:
                 marks[contract.id] = Mark(price, book.at)
         return marks
 
+    def margin(self, legs: Sequence[tuple[Contract, Decimal]]) -> Decimal | None:
+        return None  # it has no such question to ask
+
     def settlement_price(self, contract: Contract) -> Decimal | None:
         product = self._get(f"/v2/products/{contract.symbol}")
         price = (product or {}).get("settlement_price")
@@ -188,6 +191,7 @@ class FyersVenue:
             contract.lot,
             contract.tick,
             contract.multiplier,
+            max_order=contract.max_order,
             lowest_price=Decimal(str(low)) if low else None,
             highest_price=Decimal(str(high)) if high else None,
         )
@@ -223,8 +227,12 @@ class FyersVenue:
             pass  # those left out grow old, which the risk monitor reports
         return marks
 
+    def margin(self, legs: Sequence[tuple[Contract, Decimal]]) -> Decimal | None:
+        return None  # Fyers would count the real positions, which a paper account does not have
+
     def settlement_price(self, contract: Contract) -> Decimal | None:
-        """Estimate it from the underlying's close, which paper trading can live with."""
+        """Estimate it from the underlying's last price. The exchange uses an average of the
+        last half hour, so the broker's statement can differ a little."""
         if contract.expires_at is None or self._clock() < contract.expires_at + timedelta(
             minutes=10
         ):

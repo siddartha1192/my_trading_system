@@ -8,6 +8,8 @@ import { formatGain, formatMoney, formatPrice, formatTime, gainClass, trimNumber
 export const ACCOUNT_KINDS: Record<Account["kind"], string> = {
   paper: "Paper",
   delta_testnet: "Delta testnet",
+  delta_live: "Delta, real money",
+  fyers_live: "Fyers, real money",
 };
 
 export const useAccounts = () =>
@@ -25,20 +27,29 @@ export function Trading() {
     queryFn: () => api.trades(true),
     refetchInterval: 15_000,
   });
+  const live = accounts.data?.filter((account) => account.is_live && account.is_active) ?? [];
   return (
     <>
       <div className="heading">
         <h1>Trading</h1>
         <nav className="subnav" aria-label="Trading">
           <Link to="/trading/new">New order</Link>
+          <Link to="/signals">TradingView</Link>
           <Link to="/trading/strategies">Running strategies</Link>
           <Link to="/trading/orders">Orders</Link>
           <Link to="/trading/accounts">Accounts and limits</Link>
         </nav>
       </div>
-      <p className="muted">
-        No real money is used here. Orders go to a paper account or to Delta&apos;s testnet.
-      </p>
+      {accounts.data &&
+        (live.length === 0 ? (
+          <p className="muted">
+            No real money is used here. Orders go to paper accounts or to Delta&apos;s testnet.
+          </p>
+        ) : (
+          <p className="notice bad">
+            Real money is traded on {live.map((account) => account.name).join(", ")}.
+          </p>
+        ))}
       {accounts.isError && (
         <p className="notice bad">Accounts are unavailable. {accounts.error.message}</p>
       )}
@@ -185,7 +196,9 @@ function AccountCard({ account }: { account: Account }) {
           <span className="tag warn">Starting</span>
         )}
       </div>
-      <p className="muted small">{ACCOUNT_KINDS[account.kind]}</p>
+      <p className={`small ${account.is_live ? "bad-text" : "muted"}`}>
+        {ACCOUNT_KINDS[account.kind]}
+      </p>
       <div className="figure">{formatMoney(account.equity, money)}</div>
       <p>
         <span className={gainClass(account.day_pnl)}>{formatGain(account.day_pnl, money)}</span>{" "}

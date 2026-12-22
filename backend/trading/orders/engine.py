@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from trading.alerts.service import raise_alert
 from trading.instruments.models import Broker as BrokerName
-from trading.instruments.models import BrokerSymbol, Instrument, Market
+from trading.instruments.models import BrokerSymbol, Instrument, Kind, Market
 from trading.orders import contracts, ledger, risk
 from trading.orders.broker import (
     Broker,
@@ -231,7 +231,9 @@ class AccountWorker:
                 self._apply(order, leg, group, contract, found)
                 if order.state not in LIVE_ORDERS and leg.filled < leg.quantity:
                     reason = order.reason or "Nothing was filled"
-                    if order.rests and not group.cancel_requested and not too_long:
+                    if order.state == OrderState.REJECTED and group.purpose == Purpose.ENTRY:
+                        leg.failure = f"{contract.key}: {reason}"
+                    elif order.rests and not group.cancel_requested and not too_long:
                         leg.failure = f"The broker cancelled it: {reason}"
                     elif not order.filled:
                         trade = session.get_one(Trade, group.trade_id)
@@ -748,6 +750,17 @@ class AccountWorker:
             for symbol in ours.keys() | held.keys()
             if (change := held.get(symbol, ZERO) - ours.get(symbol, ZERO)) != 0
         }
+        if differences:
+            for symbol, kind, expires_at in session.execute(
+                select(BrokerSymbol.symbol, Instrument.kind, Instrument.expires_at)
+                .join(Instrument, Instrument.id == BrokerSymbol.instrument_id)
+                .where(BrokerSymbol.broker == name, BrokerSymbol.symbol.in_(differences))
+            ).tuples():
+                # More shares than we bought are the user's own investments, which this system
+                # must not touch. An expired contract can stay on a broker's list for hours.
+                expired = expires_at is not None and expires_at <= now
+                if expired or (kind == Kind.EQUITY and differences[symbol] > 0):
+                    del differences[symbol]
         if not differences:
             account.matched_at = now
             self._clear_problem(account, "difference")

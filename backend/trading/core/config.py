@@ -37,6 +37,13 @@ class Settings(BaseSettings):
     option_chain_expiries: int = 2
     # Daily candles kept for the scanner. A 200-day average needs almost a year by itself.
     daily_history_years: int = 3
+    # Where TradingView sends alerts from: https://www.tradingview.com/support/solutions/43000529348
+    webhook_senders: tuple[str, ...] = (
+        "52.89.214.238",
+        "34.212.75.30",
+        "54.218.53.128",
+        "52.32.178.7",
+    )
 
     @field_validator("master_key")
     @classmethod
