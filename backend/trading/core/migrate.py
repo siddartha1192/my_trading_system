@@ -20,7 +20,8 @@ logger = logging.getLogger(__name__)
 
 _WRONG_KEY = """TRADING_MASTER_KEY in the .env file is not valid.
 It must be the unchanged key that deploy/init-env.sh wrote. If the system has never worked,
-delete .env and run deploy/init-env.sh again. Otherwise put the old .env file back."""
+delete .env and run deploy/init-env.sh again (on Windows: deploy\\init-env.ps1).
+Otherwise put the old .env file back."""
 
 _WRONG_ADDRESS = """POSTGRES_PASSWORD in the .env file has characters that cannot be used here.
 Use only letters and digits, as in the password that deploy/init-env.sh writes."""
