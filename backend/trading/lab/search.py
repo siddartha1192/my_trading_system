@@ -516,6 +516,12 @@ class Search:
         _, before = result["parts"]["start"]
         near, forward, luck = result["neighbours"], result["walk_forward"], result["luck"]
         capital = result["capital"]
+        if result["goal"] == "sharpe":
+            old, new = before["sharpe"] or 0.0, unseen["sharpe"] or 0.0
+            better, compared = new > old, f"A Sharpe ratio of {new:.2f} against {old:.2f}"
+        else:  # in percent, because by then the two do not have the same money
+            old, new = before["return_pct"], unseen["return_pct"]
+            better, compared = new > old, f"{new:+.1f}% against {old:+.1f}%"
         rows = [
             report.check(
                 "Made money on days it had not seen",
@@ -525,9 +531,8 @@ class Search:
             ),
             report.check(
                 "Better than the values you started with",
-                unseen["net"] > before["net"] if unseen["trades"] else None,
-                f"{unseen['return_pct']:+.1f}% against {before['return_pct']:+.1f}% on those"
-                " unseen days",
+                better if unseen["trades"] else None,
+                f"{compared} on those unseen days",
             ),
             report.check(
                 "Enough trades",

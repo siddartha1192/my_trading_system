@@ -45,6 +45,7 @@ services:
   api:
     <<: *backend
     command: uvicorn trading.api.main:app --host 0.0.0.0 --port 8000
+    volumes: ["sandbox:/run/sandbox"]
     depends_on:
       migrate: { condition: service_completed_successfully }
     healthcheck:
@@ -113,6 +114,81 @@ services:
       start_period: 1m
       start_interval: 2s
 
+  # Runs strategy code that the AI or the user wrote. It has no network, no keys, and nothing to
+  # write to except the socket that the services below use to hand it work.
+  sandbox: &sandbox
+    <<: *service
+    image: trading-backend
+    build: ./backend
+    command: trading sandbox /run/sandbox/tests/jobs
+    network_mode: none
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777,noexec"]
+    volumes: ["sandbox:/run/sandbox"]
+    pids_limit: 256
+    mem_limit: 4g
+    cpus: 3 # leaves room for live prices and orders
+    healthcheck:
+      test: test -n "$$(find /tmp/sandbox-heartbeat -mmin -2)"
+      interval: 30s
+      start_period: 30s
+      start_interval: 1s
+
+  # A second one for strategies that trade, so that a long search cannot make them wait.
+  sandbox-live:
+    <<: *sandbox
+    command: trading sandbox /run/sandbox/live/jobs
+    cpus: 1
+
+  lab: # tests strategies written in code, and looks for their best inputs
+    <<: *backend
+    command: trading lab
+    volumes: ["sandbox:/run/sandbox"]
+    mem_limit: 2g
+    stop_grace_period: 40s # puts a running test back in the queue
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      sandbox: { condition: service_healthy }
+    healthcheck:
+      test: test -n "$$(find /tmp/lab-heartbeat -mmin -5)"
+      interval: 60s
+      start_period: 1m
+      start_interval: 2s
+
+  ai-writer: # does nothing until an AI key is added
+    <<: *backend
+    command: trading ai-writer
+    volumes: ["sandbox:/run/sandbox"]
+    mem_limit: 512m
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      sandbox: { condition: service_healthy }
+    healthcheck:
+      # Written before each question. One long answer can take several minutes.
+      test: test -n "$$(find /tmp/ai-writer-heartbeat -mmin -15)"
+      interval: 60s
+      start_period: 1m
+      start_interval: 2s
+
+  lab-runner: # trades strategies written in code
+    <<: *backend
+    command: trading lab-runner
+    volumes: ["sandbox:/run/sandbox"]
+    environment:
+      TRADING_DATABASE_URL: postgresql+psycopg://trading:${POSTGRES_PASSWORD:?run deploy/init-env.sh first}@postgres:5432/trading
+      TRADING_MASTER_KEY: ${TRADING_MASTER_KEY:?run deploy/init-env.sh first}
+      TRADING_SANDBOX_SOCKET: /run/sandbox/live/jobs
+    mem_limit: 512m
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      sandbox-live: { condition: service_healthy }
+    healthcheck:
+      test: test -n "$$(find /tmp/lab-runner-heartbeat -mmin -2)"
+      interval: 30s
+      start_period: 30s
+      start_interval: 2s
+
   strategy-runner:
     <<: *backend
     command: trading strategy-runner
@@ -151,6 +227,14 @@ services:
   order-worker-delta-live:
     <<: *order-worker
     command: trading order-worker delta_live
+
+  order-worker-zerodha-live:
+    <<: *order-worker
+    command: trading order-worker zerodha_live
+
+  order-worker-kotak-live:
+    <<: *order-worker
+    command: trading order-worker kotak_live
 
   webhook:
     # Takes TradingView's alerts in. It only saves them, so that it can always answer in time.
@@ -236,3 +320,4 @@ networks:
 volumes:
   postgres:
   caddy:
+  sandbox:

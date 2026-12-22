@@ -45,6 +45,8 @@ jobs:
             test "$(curl --silent --max-time 3 --output /dev/null --write-out '%{http_code}' --data buy http://127.0.0.1:8080/hooks/wrong)" = 404
           done
           docker compose up --detach --wait webhook
-      - run: docker compose up --detach --wait feed collector scanner backtester strategy-runner signal-worker order-worker-paper order-worker-delta order-worker-fyers-live order-worker-delta-live risk-monitor
+      - run: docker compose up --detach --wait feed collector scanner backtester strategy-runner signal-worker order-worker-paper order-worker-delta order-worker-fyers-live order-worker-delta-live order-worker-zerodha-live order-worker-kotak-live risk-monitor lab ai-writer lab-runner
+      - name: Strategy code cannot reach a network, a key or the disk
+        run: deploy/check-sandbox.sh
       - run: docker compose run --rm backup now
       - run: docker compose run --rm backup test

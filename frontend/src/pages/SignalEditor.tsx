@@ -17,13 +17,13 @@ import { LiveTag } from "./Signals";
 import { useAccounts } from "./Trading";
 
 /** What to hold on one side of the chart, while it is being chosen. */
-interface Slot {
+export interface Slot {
   type: "none" | "contract" | "strategy";
   side: "buy" | "sell";
   instrument: { id: number; name: string } | null;
   strategyId: string;
 }
-type SizeBy = SignalDraft["accounts"][number]["size_by"];
+export type SizeBy = SignalDraft["accounts"][number]["size_by"];
 
 const HOURS: Record<Market, { from: string; until: string; close: string }> = {
   india: { from: "09:20", until: "15:00", close: "15:15" },
@@ -360,7 +360,7 @@ function Editor({
   );
 }
 
-function Member({
+export function Member({
   account,
   value,
   lotsOnly,
@@ -424,7 +424,7 @@ function Member({
   );
 }
 
-function SlotPicker({
+export function SlotPicker({
   title,
   slot,
   onChange,

@@ -9,16 +9,17 @@ External facts were checked on 22 December 2026. Items marked **[verify]** could
 
 | Phase | Built | Proven so far | Missing |
 |---|---|---|---|
-| 0 Accounts and checks | – | – | Yours to do: Indian server with a fixed IP address, domain, Fyers app with order permission, Delta key |
+| 0 Accounts and checks | – | – | Yours to do: Indian server with a fixed IP address, domain, broker apps with order permission, Delta key, Claude API key |
 | 1 Foundation | Yes | Automatic tests, clean install on GitHub | – |
 | 2 Market data | Yes | Simulated Fyers | 5 trading days with your Fyers login |
 | 2b Stock scanner | Yes | 3,600 simulated shares; formulas against TA-Lib | 20 shares compared with TradingView |
 | 3 Order engine | Yes | Delta's live prices on paper, with processes killed; simulated Fyers | Orders on Delta's testnet |
 | 4 Backtesting and automatic runs | Yes | Delta's real past prices; live paper trades compared with backtests; simulated Fyers | 10 strategies compared with AlgoTest, which needs Fyers Prime |
+| 4b Strategy lab with AI | Yes | Delta's real past and live prices; live decisions equal to a test, bar by bar; simulated Fyers; **a simulated AI service** | A real AI key; Fyers' real prices |
 | 5 First live broker | Code only | Simulated Fyers and Delta | Everything real: start with 1 lot |
-| 6 TradingView and other brokers | TradingView | Delta's live prices on paper, with processes killed; simulated Fyers | An alert from TradingView itself. **Zerodha and Kotak orders are not built** |
+| 6 TradingView and other brokers | Yes | TradingView: Delta's live prices on paper, with processes killed. Zerodha and Kotak: simulated brokers | An alert from TradingView itself; a login and a 1-lot order at Zerodha and Kotak |
 | 7 Risk and analysis | Partly | Live loss, margin and drawdown limits, kill switch, scanner | Stress table, daily risk report, open interest and volatility analysis |
-| 8 AI co-pilot | **No** | – | All of it |
+| 8 AI co-pilot | Partly | Writing, converting and explaining strategies, in the lab | Morning brief, risk, order and stock help |
 | 9 Hardening | Partly | Daily backup, restored every week as a test | Backup to another machine, monitoring, full recovery on a new server |
 
 **Assumption:** this system trades only your own accounts (and possibly immediate family). Offering it to other people is a different regulatory category; see section 1.
@@ -393,6 +394,24 @@ Stops held only in our memory die with the server. So Indian positions also get 
 | Stock analysis | Summarises technicals, OI and news for a symbol |
 | Journal | Finds patterns in your past trades |
 
+**Built first: the strategy lab.** You describe a strategy or paste a script. The AI writes Python, which runs in a sealed container, is checked and corrected, and is then shown with its rules in plain words. You test it, change its inputs, let the system look for better ones, and put it to work yourself.
+
+```mermaid
+flowchart LR
+  You -->|words or a script| Writer[ai-writer]
+  Writer <-->|text only| AI[Claude API]
+  Writer -->|code| Box[sandbox: no network, no keys]
+  Lab[lab: tests and searches] -->|prices| Box
+  Box -->|wanted position| Lab
+  Runner[lab-runner] -->|finished bars| Live[sandbox-live]
+  Live -->|wanted position| Runner
+  Runner -->|the same queue as TradingView alerts| Risk[risk checks, orders]
+```
+
+- The code only says what it wants to hold. Fills, costs, stops, sizes and limits are decided outside it.
+- The AI sees your words, the code and test summaries. It never sees keys, balances or orders.
+- Real money needs a finished test of exactly the same version, symbol and inputs, and a strategy that uses later prices is refused.
+
 **Guardrails**
 
 - It works through a fixed list of functions, not raw database access.
@@ -458,9 +477,9 @@ Each phase ends with something usable and a test it must pass. The dashboard gro
 | 3 | **Order engine (built, real testnet orders pending)** | Order states, queue, risk gate, kill switch, paper broker, Delta testnet | All failure tests in section 10 pass |
 | 4 | **Backtesting and automatic runs (built, comparisons pending)** | Expired option history, option builder, engine, charges, reports | 10 strategies agree with AlgoTest, with every difference explained; paper and backtest agree for the same day |
 | 5 | **First live broker (code built, nothing real tested)** | Fyers live at 1 lot, reconciliation, live risk screen | 20 trading days with zero unexplained differences |
-| 6 | **TradingView (built) and multi-broker (Zerodha and Kotak open)** | Webhooks, Zerodha, Kotak, Delta live, order fan-out | One alert places correctly in all accounts |
+| 6 | **TradingView and multi-broker (built, nothing real tested)** | Webhooks, Zerodha, Kotak, Delta live, order fan-out | One alert places correctly in all accounts |
 | 7 | **Risk and analysis** | Stress grid, daily reports, OI and volatility analysis | Daily report matches broker statements |
-| 8 | **AI co-pilot** | Section 8 | Cannot place an order in any test |
+| 8 | **AI co-pilot (strategy lab built)** | Section 8 | Cannot place an order in any test |
 | 9 | **Hardening** | Disaster recovery, monitoring, scaling size up | Full restore on a new server succeeds |
 
 **Why this order:** data recording starts early because lost days may not come back, and backups start with it. The scanner comes next because it needs only market data and is useful before any order is placed. The order engine is proven on paper and testnet before real money. AI comes late because it needs real data and working functions to be useful.
@@ -471,8 +490,9 @@ Each phase ends with something usable and a test it must pass. The dashboard gro
 compose.yaml      every container
 backend/
   trading/        built: core, auth, instruments, api, scheduler, cli
-                  next:  market_data, indicators, scanner, brokers, orders,
-                         risk, strategies, backtest, copilot
+                  market_data, fyers, indicators, scanner, orders, backtest,
+                  autorun, signals, brokers, lab, sandbox
+                  next:  reports, copilot
   migrations/     database changes
   tests/
 frontend/         React dashboard and web server

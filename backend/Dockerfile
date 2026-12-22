@@ -8,7 +8,9 @@ COPY trading ./trading
 RUN uv sync --locked --no-dev --no-editable
 
 FROM python:3.13-slim
-RUN useradd --system --uid 10001 --no-create-home app
+# The folder of the sandbox's sockets. A new volume takes over its owner.
+RUN useradd --system --uid 10001 --no-create-home app \
+    && install -d -o app -m 700 /run/sandbox/tests /run/sandbox/live
 WORKDIR /app
 COPY --from=build /app/.venv ./.venv
 COPY alembic.ini ./

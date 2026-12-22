@@ -2,7 +2,7 @@
 
 One system for trading and analysis across Fyers, Zerodha, Kotak Neo and Delta Exchange.
 
-**No real order has been sent with it yet.** It can trade real money at Fyers and Delta, but that has only been tested against simulated brokers, so start on paper and then with 1 lot. The [plan](docs/IMPLEMENTATION_PLAN.md) shows what is built, what is proven and what is missing. Built so far:
+**No real order has been sent with it yet.** It can trade real money at Fyers, Zerodha, Kotak Neo and Delta, but that has only been tested against simulated brokers, so start on paper and then with 1 lot. The [plan](docs/IMPLEMENTATION_PLAN.md) shows what is built, what is proven and what is missing. Built so far:
 
 - **Foundation:** sign-in with two-factor authentication, the database, and a daily contract list checked across all four brokers.
 - **Fyers market data:** live prices saved as 1- and 3-minute candles, option chains every 3 minutes, past candles, and daily backups. It is tested against a simulated Fyers feed, **not yet with a real Fyers login**.
@@ -10,7 +10,8 @@ One system for trading and analysis across Fyers, Zerodha, Kotak Neo and Delta E
 - **Order engine:** paper trading at live prices and Delta's testnet, with multi-leg orders, a queue that survives crashes, risk limits and a kill switch. Paper trading is tested on Delta's live prices. **Real testnet orders and Indian prices are not tested yet**, because both need your logins.
 - **Option backtesting:** a strategy builder, minute-by-minute replay with charges and slippage, and reports. BTC and ETH use Delta's real past prices. **Indian options are tested only against a simulated Fyers**, and need your login.
 - **TradingView alerts:** an alert opens, turns or closes a share, future, option or saved option strategy on one or more accounts. Tested through the web address on Delta's live prices, and against a simulated Fyers. **No alert from TradingView itself has been received yet.**
-- **Real accounts:** Fyers and Delta. They start switched off, with at most 1 lot per order.
+- **Strategy lab with AI:** describe a strategy or paste one you have, test it, find its best inputs, and trade it on paper or live. Tests and paper trading ran on Delta's real prices. **The AI has only been tested against a simulated service**, because it needs your key.
+- **Real accounts:** Fyers, Zerodha, Kotak Neo and Delta. They start switched off, with at most 1 lot per order.
 - **Strategies that run by themselves:** a tested strategy enters, stops, re-enters and exits by itself at live prices, and each day is compared with a backtest of the same day. It is tested on Delta's live prices, **not yet with real Fyers prices**.
 
 ## Start it
@@ -82,6 +83,8 @@ Open **Trading**, then **Accounts and limits**, and add an account:
 | Paper, India | Fyers' live order book | Today's Fyers login |
 | Delta testnet | Delta's own test exchange | A demo API key that allows this server's Indian IP address |
 | Fyers, real money | Fyers | An app with order permission and this server's fixed IP address, and today's login |
+| Zerodha, real money | Zerodha | A Kite Connect app on the ₹500 a month plan with this server's fixed IP address, and today's login |
+| Kotak Neo, real money | Kotak Neo | A TradeAPI app with TOTP and this server's fixed IP address, and today's login |
 | Delta, real money | Delta Exchange India | An API key with trading permission, without withdrawals, that allows this server's Indian IP address |
 
 Then choose **New order**, add up to 8 contracts and press **Check order**. It shows every risk check and the most the trade can lose. Nothing is sent until you press **Place order**.
@@ -92,6 +95,30 @@ Then choose **New order**, add up to 8 contracts and press **Check order**. It s
 - **If the broker and this system disagree**, new trades on that account pause until they match, or until you accept the broker's record.
 
 **Orders** shows each step of every order with its time.
+
+## Create a strategy with AI
+
+1. Open **Strategy lab → AI settings** and add a Claude API key from <https://platform.claude.com>. Its use is charged to your Anthropic account.
+2. In **Strategy lab**, describe the strategy in your own words, or paste a script in Pine, Python, AFL or another language, and press **Write the strategy**.
+3. Read **What it does**. It lists the rules, what was assumed, and what could not be kept. Ask for changes in words, or edit the Python code. Each change is a new version.
+4. Choose a symbol, bars and a period, and press **Run the test**. Read **Can you trust it?** before the profit.
+5. Change the inputs and test again, or tick **Find the best inputs**. It tries many values, and then checks its choice on the last 30% of the period, which it had not used.
+6. On a test you like, press **Trade this on paper or live**, and choose accounts and sizes.
+
+You can skip steps 1 to 3 with an example or your own Python code.
+
+| | Shares, indices and futures | Crypto |
+|---|---|---|
+| Prices | Fyers, with today's login | Delta, no login needed |
+| Bars | 3 minutes to 1 day | 3 minutes to 1 day |
+
+- **Options:** ask for them in the same place. A strategy with fixed times, such as a 9:20 straddle, opens under **Backtests**. A signal can also start a saved option strategy when you go live.
+- **Same rules live.** When a bar ends, the same code is asked what it wants, and the order goes out at once. Stops and targets are watched between bars.
+- **When you switch it on,** it waits for the next new signal. It does not join a trade in the middle.
+- **Late is not on time.** If the system was down when a signal came, it does not enter late. Exits are always carried out.
+- **Real money** needs a finished test of exactly the same version, symbol and inputs.
+- **Best inputs are often luck.** If a check fails, believe the check.
+- **What the AI receives:** your words, scripts, strategy code and test summaries. It never receives keys, balances or orders, and it cannot trade.
 
 ## Backtest an option strategy
 
@@ -150,7 +177,7 @@ TradingView only sends alerts to a public address with `https`, and only on paid
 
 Do this only after the same thing has worked on paper for some weeks.
 
-1. Run the system on a server in India with a fixed IP address. Fyers and Delta refuse orders from anywhere else.
+1. Run the system on a server in India with a fixed IP address. All four brokers refuse orders from an address that you have not registered with them.
 2. Add a **real money** account under **Trading → Accounts and limits**, with the capital it may use.
 3. Type its name to switch it on. It opens nothing until its positions have been compared with the broker's.
 4. Place one small order by hand with **New order**, and compare it with the broker's own app.
@@ -158,8 +185,8 @@ Do this only after the same thing has worked on paper for some weeks.
 
 - **One lot at first.** Raise **Most lots per order** in the account's limits when you trust it.
 - **Keep the server running.** Stop losses are watched by this system and are not placed at the broker.
-- **Fyers needs a login every trading day.** Without it, nothing can be opened or closed there.
-- **Shares you already own** at Fyers are left alone. Selling delivery shares may need your CDSL authorisation (DDPI or TPIN).
+- **Fyers, Zerodha and Kotak need a login every trading day.** Without it, nothing can be opened or closed there. Zerodha and Kotak are under **Trading → Accounts and limits → Broker logins**.
+- **Shares you already own** at a broker are left alone. Selling delivery shares may need your CDSL authorisation (DDPI or TPIN).
 - **Positions you open in the broker's app** in futures or options pause the account until you accept them.
 
 ## Backups
@@ -210,16 +237,23 @@ Then, in `backend/`:
 uv run pytest
 ```
 
+Check the walls around strategy code from the inside:
+
+```bash
+deploy/check-sandbox.sh
+```
+
 ## Known limits
 
 - Margin for Indian trades is an estimate, and paper trades on Indian options settle at an estimated price on expiry day.
 - Paper orders fill at the price on offer, but real orders also move the market and wait in line, so real results will be somewhat worse.
 - Shares are charged as delivery trades, even when sold the same day.
 - Fyers does not report its charges per order, so they are calculated from its published rates.
-- Orders at Zerodha and Kotak are not built yet.
+- Zerodha and Kotak are used for orders only. Charts, backtests and signals use prices from Fyers or Delta.
+- In the strategy lab, futures are tested on the price of their share or index, funding payments of crypto perpetuals are left out, and Zerodha's and Kotak's depository charge on selling shares is not counted.
 - Stop losses are watched by this system, not placed at the broker.
 - Backtests are not yet compared with AlgoTest.
-- Backtests cover options on indices, BTC and ETH only. There are no share options, futures legs or entries based on indicators.
+- Backtests cover options on indices, BTC and ETH only. There are no share options or futures legs. For entries based on indicators, use the strategy lab.
 - BTC and ETH backtests use Delta's calculated mark price, not trades. Its exact fee at expiry could not be confirmed, so the usual fee is charged.
 - Lot sizes of Fin Nifty, Midcap Nifty and Sensex in their first months could not be confirmed. The report says so when a test uses Nifty, Bank Nifty or Fin Nifty before March 2021, Midcap Nifty before April 2023, or Sensex before October 2024.
 - Scans cannot filter on open interest or implied volatility yet, or on index membership such as Nifty 500. Paste a list of symbols instead.

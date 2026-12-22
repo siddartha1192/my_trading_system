@@ -10,6 +10,11 @@ export interface Point {
   value: number;
 }
 
+/** Something that happened at a point: an arrow up for a purchase, down for a sale. */
+export interface Mark extends Point {
+  up: boolean;
+}
+
 /** Round steps that people can read: 1, 2 or 5 times a power of ten. */
 function ticks(low: number, high: number, count: number) {
   const rough = (high - low || 1) / count;
@@ -40,6 +45,8 @@ export function LineChart({
   label,
   points,
   baseline,
+  marks = [],
+  caption,
   fill = false,
   height,
   axis,
@@ -47,7 +54,9 @@ export function LineChart({
 }: {
   label: string;
   points: Point[];
-  baseline: { value: number; text: string };
+  baseline?: { value: number; text: string };
+  marks?: Mark[];
+  caption?: string;
   fill?: boolean;
   height: number;
   axis: (value: number) => string;
@@ -70,19 +79,20 @@ export function LineChart({
   const last = points[points.length - 1];
   if (!first || !last) return null;
 
-  const values = [...points.map((point) => point.value), baseline.value];
+  const start = baseline?.value ?? first.value;
+  const values = [...points, ...marks].map((point) => point.value).concat(start);
   const least = Math.min(...values);
   const most = Math.max(...values);
   const spare = (most - least || Math.abs(most) || 1) * 0.06;
-  const low = fill && baseline.value === least ? least : least - spare;
-  const high = fill && baseline.value === most ? most : most + spare;
+  const low = fill && start === least ? least : least - spare;
+  const high = fill && start === most ? most : most + spare;
   const span = last.at - first.at || 1;
   const x = (at: number) => LEFT + ((at - first.at) / span) * (width - LEFT - RIGHT);
   const y = (value: number) => TOP + ((high - value) / (high - low)) * (height - TOP - BOTTOM);
   const line = points.map(
     (p, n) => `${n ? "L" : "M"}${x(p.at).toFixed(1)} ${y(p.value).toFixed(1)}`,
   );
-  const zero = y(baseline.value);
+  const zero = y(start);
 
   const move = (event: PointerEvent) => {
     const box = svg.current?.getBoundingClientRect();
@@ -154,14 +164,28 @@ export function LineChart({
             d={`${line.join("")}L${x(last.at).toFixed(1)} ${zero}L${x(first.at)} ${zero}Z`}
           />
         )}
-        <line
-          className={fill ? "baseline" : "baseline start"}
-          x1={LEFT}
-          x2={width - RIGHT}
-          y1={zero}
-          y2={zero}
-        />
+        {baseline && (
+          <line
+            className={fill ? "baseline" : "baseline start"}
+            x1={LEFT}
+            x2={width - RIGHT}
+            y1={zero}
+            y2={zero}
+          />
+        )}
         <path className="line" d={line.join("")} />
+        {marks.map((mark, index) => {
+          // The tip of the arrow is at the price.
+          const [left, top, way] = [x(mark.at), y(mark.value), mark.up ? 1 : -1];
+          return (
+            <path
+              key={index}
+              className="mark"
+              d={`M${left} ${top}l6 ${11 * way}h-12Z`}
+              data-up={mark.up}
+            />
+          );
+        })}
         {point && (
           <>
             <line
@@ -193,7 +217,7 @@ export function LineChart({
         </div>
       )}
       <figcaption id={hint} className="muted small">
-        {baseline.text}
+        {caption ?? baseline?.text}
       </figcaption>
       <div className="unseen" aria-live="polite">
         {told && `${told.title}: ${told.lines.join(", ")}`}

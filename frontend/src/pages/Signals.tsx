@@ -225,15 +225,15 @@ function Heading({ signal }: { signal: FullSignal }) {
   );
 }
 
-function Settings({ signal }: { signal: FullSignal }) {
+export function Settings({ signal, who = "Chart" }: { signal: FullSignal; who?: string }) {
   return (
     <section>
       <dl>
         {signal.mode === "position" ? (
           <>
-            <dt>Chart is long</dt>
+            <dt>{who} is long</dt>
             <dd>{capital(slotText(signal.on_long))}</dd>
-            <dt>Chart is short</dt>
+            <dt>{who} is short</dt>
             <dd>{capital(slotText(signal.on_short))}</dd>
           </>
         ) : (
@@ -270,7 +270,7 @@ function Settings({ signal }: { signal: FullSignal }) {
   );
 }
 
-function Held({ signal }: { signal: FullSignal }) {
+export function Held({ signal }: { signal: FullSignal }) {
   if (signal.held.length === 0) return null;
   return (
     <section>
@@ -596,7 +596,7 @@ const RESULT: Record<SignalEvent["results"][number]["state"], string> = {
   refused: "No trade",
 };
 
-function Log({ signal }: { signal: FullSignal }) {
+export function Log({ signal, title = "Alerts" }: { signal: FullSignal; title?: string }) {
   const events = useInfiniteQuery({
     queryKey: ["signals", signal.id, "events"],
     queryFn: ({ pageParam }) => api.signalEvents(signal.id, pageParam),
@@ -607,9 +607,9 @@ function Log({ signal }: { signal: FullSignal }) {
   const rows = events.data?.pages.flat() ?? [];
   return (
     <section>
-      <h2>Alerts</h2>
+      <h2>{title}</h2>
       {events.isError && <p className="notice bad">Unavailable. {events.error.message}</p>}
-      {events.isSuccess && rows.length === 0 && <p className="muted">None have arrived yet.</p>}
+      {events.isSuccess && rows.length === 0 && <p className="muted">None yet.</p>}
       {rows.length > 0 && (
         <div className="scroll">
           <table>

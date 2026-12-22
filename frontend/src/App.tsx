@@ -6,8 +6,13 @@ import { BacktestReport } from "./pages/BacktestReport";
 import { Backtests } from "./pages/Backtests";
 import { AutoRunPage, AutoRuns } from "./pages/AutoRuns";
 import { AutoRunStart } from "./pages/AutoRunStart";
+import { ZerodhaReturn } from "./pages/Brokers";
 import { FyersReturn } from "./pages/FyersReturn";
 import { Instruments } from "./pages/Instruments";
+import { AiSettings, Lab } from "./pages/Lab";
+import { GoLive, LabLivePage } from "./pages/LabLive";
+import { LabRun } from "./pages/LabRun";
+import { LabStrategy } from "./pages/LabStrategy";
 import { Login } from "./pages/Login";
 import { MarketData } from "./pages/MarketData";
 import { Overview } from "./pages/Overview";
@@ -51,6 +56,7 @@ export function App() {
             Overview
           </NavLink>
           <NavLink to="/trading">Trading</NavLink>
+          <NavLink to="/lab">Strategy lab</NavLink>
           <NavLink to="/signals">TradingView</NavLink>
           <NavLink to="/backtests">Backtests</NavLink>
           <NavLink to="/scanner">Scanner</NavLink>
@@ -84,6 +90,13 @@ export function App() {
           <Route path="/scanner/:id" element={<ScanEditor />} />
           <Route path="/market-data" element={<MarketData />} />
           <Route path="/fyers" element={<FyersReturn />} />
+          <Route path="/zerodha" element={<ZerodhaReturn />} />
+          <Route path="/lab" element={<Lab />} />
+          <Route path="/lab/ai" element={<AiSettings />} />
+          <Route path="/lab/:id" element={<LabStrategy />} />
+          <Route path="/lab/runs/:id" element={<LabRun />} />
+          <Route path="/lab/runs/:id/live" element={<GoLive />} />
+          <Route path="/lab/live/:id" element={<LabLivePage />} />
           <Route path="/instruments" element={<Instruments />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

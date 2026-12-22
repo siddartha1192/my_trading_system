@@ -188,7 +188,7 @@ def _chance(nets: Sequence[float], capital: float) -> dict[str, Any] | None:
     drawn = rng.choice(chosen, size=(1000, len(chosen)))
     money = capital + np.cumsum(drawn, axis=1)
     peaks = np.maximum(np.maximum.accumulate(money, axis=1), capital)
-    totals = money[:, -1] - capital
+    totals = np.maximum(money[:, -1] - capital, -capital)
     return {
         "draws": 1000,
         "net": [float(value) for value in np.percentile(totals, [5, 50, 95])],
@@ -255,7 +255,7 @@ def _checks(
         check(
             "Survives twice the slippage",
             summary["net_if_slippage_doubled"] > 0,
-            f"{summary['net_if_slippage_doubled'] / outcome.capital * 100:+.1f}% in total",
+            f"{max(summary['net_if_slippage_doubled'] / outcome.capital, -1) * 100:+.1f}% in total",
         ),
     ]
     halves = report["halves"]

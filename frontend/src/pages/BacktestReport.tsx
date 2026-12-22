@@ -35,13 +35,13 @@ const REASONS: Record<string, string> = {
 const PAGE = 50;
 export const reasonName = (reason: string) => REASONS[reason] ?? reason;
 
-const money = (value: number | null, currency: Currency) =>
+export const money = (value: number | null, currency: Currency) =>
   value === null ? "–" : formatMoney(String(value), currency);
-const percent = (value: number | null, digits = 1) =>
+export const percent = (value: number | null, digits = 1) =>
   value === null ? "–" : `${value.toFixed(digits)}%`;
-const ratio = (value: number | null) => (value === null ? "–" : value.toFixed(2));
+export const ratio = (value: number | null) => (value === null ? "–" : value.toFixed(2));
 
-function Gain({ value, currency }: { value: number | null; currency: Currency }) {
+export function Gain({ value, currency }: { value: number | null; currency: Currency }) {
   if (value === null) return <>–</>;
   return <span className={gainClass(String(value))}>{formatGain(String(value), currency)}</span>;
 }
@@ -114,7 +114,7 @@ function Unfinished({ run }: { run: FullBacktestRun }) {
   );
 }
 
-function Tile({ label, children, note }: { label: string; children: ReactNode; note?: ReactNode }) {
+export function Tile({ label, children, note }: { label: string; children: ReactNode; note?: ReactNode }) {
   return (
     <article className="card">
       <h3 className="muted">{label}</h3>
@@ -387,7 +387,7 @@ function Luck({ run, report }: { run: FullBacktestRun; report: Report }) {
   );
 }
 
-function Months({ report }: { report: Report }) {
+export function Months({ report }: { report: Pick<Report, "months" | "currency"> }) {
   const { months, currency } = report;
   const most = Math.max(...months.map((item) => Math.abs(item.net)));
   const years = [...new Set(months.map((item) => item.year))].sort();
@@ -449,7 +449,7 @@ function Months({ report }: { report: Report }) {
   );
 }
 
-function Groups({
+export function Groups({
   title,
   first,
   groups,

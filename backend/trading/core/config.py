@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     # Daily candles kept for the scanner. A 200-day average needs almost a year by itself.
     daily_history_years: int = 3
     # Where strategy code is run. Only this socket connects the sealed container to the rest.
-    sandbox_socket: str = "/run/sandbox/jobs"
+    sandbox_socket: str = "/run/sandbox/tests/jobs"
     # Where TradingView sends alerts from: https://www.tradingview.com/support/solutions/43000529348
     webhook_senders: tuple[str, ...] = (
         "52.89.214.238",

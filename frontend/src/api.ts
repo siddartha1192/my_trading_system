@@ -260,7 +260,7 @@ export interface Limits {
 export interface Account {
   id: number;
   name: string;
-  kind: "paper" | "delta_testnet" | "delta_live" | "fyers_live";
+  kind: "paper" | "delta_testnet" | "delta_live" | "fyers_live" | "zerodha_live" | "kotak_live";
   market: Market;
   currency: "INR" | "USD";
   capital: string;
@@ -771,6 +771,266 @@ export interface TelegramLink {
   connected: boolean;
 }
 
+export interface BrokerLogin {
+  broker: "zerodha" | "kotak";
+  app_id: string | null;
+  connected_until: string | null;
+}
+
+// Strategy lab
+
+export type InputValue = number | boolean | string;
+export type InputValues = Record<string, InputValue>;
+
+export type LabInput = { name: string; title: string } & (
+  | { type: "int" | "float"; default: number; min: number; max: number; step: number }
+  | { type: "bool"; default: boolean }
+  | { type: "choice"; default: string; options: string[] }
+);
+
+export interface AiModel {
+  id: string;
+  name: string;
+}
+
+export interface AiState {
+  model: AiModel | null;
+  saved_by: string | null;
+  saved_at: string | null;
+}
+
+export interface LabRow {
+  id: number;
+  name: string;
+  versions: number;
+  state: "writing" | "testing" | "searching" | null;
+  return_pct: number | null;
+  tested_on: string | null;
+  live: number;
+  created_at: string;
+}
+
+export interface LabVersion {
+  id: number;
+  number: number;
+  origin: "ai" | "user" | "example";
+  code: string;
+  inputs: LabInput[];
+  notes: {
+    summary?: string;
+    rules?: string[];
+    assumptions?: string[];
+    unsupported?: string[];
+    questions?: string[];
+  };
+  created_at: string;
+}
+
+export interface LabMessage {
+  id: number;
+  role: "user" | "ai";
+  text: string;
+  source: string | null;
+  state: "waiting" | "working" | "done" | "failed" | "cancelled";
+  doing: string | null;
+  error: string | null;
+  version: number | null;
+  option_strategy_id: number | null;
+  tokens_in: number;
+  tokens_out: number;
+  created_at: string;
+}
+
+export interface LabStrategy {
+  id: number;
+  name: string;
+  versions: LabVersion[];
+  messages: LabMessage[];
+}
+
+export interface LabMarket {
+  instrument_id: number;
+  timeframe: string;
+  values: InputValues;
+  direction: "both" | "long" | "short";
+  trade_as: "shares" | "futures" | "perpetual";
+  close_at: number | null;
+}
+
+export interface LabSettings extends LabMarket {
+  first: string;
+  last: string;
+  capital: number;
+  size_by: "lots" | "capital";
+  size: number;
+  slippage_pct: number;
+}
+
+export interface LabSearch {
+  ranges: Record<string, { min?: number; max?: number; step?: number }>;
+  method: string;
+  goal: string;
+  tries: number;
+}
+
+export interface LabPart {
+  first_day: string;
+  last_day: string;
+  net: number;
+  return_pct: number;
+  trades: number;
+  win_rate: number | null;
+  max_drawdown_pct: number;
+  sharpe: number | null;
+}
+
+export interface LabRunRow {
+  id: number;
+  kind: "test" | "search";
+  version: number;
+  version_id: number;
+  strategy_id: number;
+  strategy_name: string;
+  status: BacktestRun["status"];
+  progress: number;
+  doing: string | null;
+  error: string | null;
+  settings: LabSettings & Partial<LabSearch>;
+  symbol: string;
+  summary: { return_pct?: number; trades?: number; unseen?: LabPart } | null;
+  created_at: string;
+}
+
+export interface LabCheck {
+  name: string;
+  ok: boolean | null;
+  detail: string;
+}
+
+export interface LabTrade {
+  side: "long" | "short";
+  entered_at: string;
+  exited_at: string;
+  entry_price: number;
+  exit_price: number;
+  units: number;
+  gross: number;
+  slippage: number;
+  fees: number;
+  net: number;
+  worst: number;
+  reason: string;
+}
+
+export interface LabReport {
+  name: string;
+  currency: Currency;
+  is_india: boolean;
+  capital: number;
+  bars: number;
+  first_day: string;
+  last_day: string;
+  values: InputValues;
+  notes: string[];
+  checks: LabCheck[];
+  summary: {
+    trades: number;
+    net: number;
+    gross: number;
+    fees: number;
+    slippage: number;
+    net_if_slippage_doubled: number;
+    return_pct: number;
+    yearly_pct: number | null;
+    hold_pct: number;
+    in_market_pct: number;
+    win_rate: number | null;
+    average: number | null;
+    average_win: number | null;
+    average_loss: number | null;
+    best: number | null;
+    worst: number | null;
+    profit_factor: number | null;
+    max_drawdown: number;
+    max_drawdown_pct: number;
+    sharpe: number | null;
+    sortino: number | null;
+    calmar: number | null;
+  };
+  curve: { day: string; money: number; held: number }[];
+  months: { year: number; month: number; net: number }[];
+  sides: ResultGroup[];
+  reasons: ResultGroup[];
+  chance: {
+    net: [number, number, number];
+    drawdown: [number, number];
+    lost_money_pct: number;
+  } | null;
+  recent: [number, number, number, number, number][];
+  trades: LabTrade[];
+}
+
+export interface LabSearchReport {
+  name: string;
+  currency: Currency;
+  capital: number;
+  inputs: { name: string; title: string; count: number }[];
+  combinations: number;
+  tried: number;
+  failed: number;
+  methods: { name: string; tried: number; best: number | null }[];
+  split_day: string;
+  best: InputValues;
+  start: InputValues;
+  parts: { best: [LabPart, LabPart]; start: [LabPart, LabPart] };
+  top: {
+    values: InputValues;
+    score: number;
+    net: number;
+    trades: number;
+    is_best: boolean;
+  }[];
+  profiles: {
+    name: string;
+    title: string;
+    points: { from: InputValue; to: InputValue; best: number; typical: number; tried: number }[];
+  }[];
+  checks: LabCheck[];
+}
+
+export interface LabRun extends LabRunRow {
+  result: LabReport | LabSearchReport | null;
+}
+
+export interface LabChoice {
+  instrument_id: number;
+  name: string;
+  kind: Kind;
+}
+
+export interface GoLive {
+  name: string;
+  settings: LabMarket;
+  on_long: SignalDraft["on_long"];
+  on_short: SignalDraft["on_short"];
+  stop_pct: string | null;
+  max_trades_per_day: number;
+  accounts: SignalDraft["accounts"];
+  real_money: boolean;
+}
+
+export interface LabLive {
+  signal: Signal;
+  strategy_id: number;
+  version: number;
+  symbol: string;
+  settings: LabMarket;
+  wants: number | null;
+  last_bar: string | null;
+  held: { side: number; price: number; since: string } | null;
+  problem: string | null;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -802,7 +1062,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.status === 204 ? (undefined as T) : ((await response.json()) as T);
 }
 
-const send = <T,>(method: "POST" | "PUT" | "PATCH", path: string, body: unknown) =>
+const send = <T>(method: "POST" | "PUT" | "PATCH", path: string, body: unknown) =>
   request<T>(path, {
     method,
     headers: { "Content-Type": "application/json" },
@@ -879,6 +1139,47 @@ export const api = {
     send<SignalTryResult>("POST", `/signals/${id}/try`, { message }),
   sendSignal: (id: number, message: string, realMoney: boolean) =>
     send<{ id: number }>("POST", `/signals/${id}/send`, { message, real_money: realMoney }),
+  brokers: () => request<BrokerLogin[]>("/brokers"),
+  saveZerodhaApp: (app: { api_key: string; secret: string }) =>
+    send<void>("PUT", "/brokers/zerodha/app", app),
+  startZerodhaLogin: () => send<{ url: string }>("POST", "/brokers/zerodha/login", {}),
+  completeZerodhaLogin: (reply: { request_token: string; state: string }) =>
+    send<void>("POST", "/brokers/zerodha/login/complete", reply),
+  saveKotakApp: (app: { client_code: string; mobile: string; access_token: string }) =>
+    send<void>("PUT", "/brokers/kotak/app", app),
+  loginKotak: (codes: { code: string; mpin: string }) =>
+    send<void>("POST", "/brokers/kotak/login", codes),
+  ai: () => request<AiState>("/lab/ai"),
+  saveAi: (body: { key?: string; model?: string }) => send<AiModel[]>("PUT", "/lab/ai", body),
+  forgetAi: () => request<void>("/lab/ai", { method: "DELETE" }),
+  labExamples: () => request<{ key: string; name: string; about: string }[]>("/lab/examples"),
+  labStrategies: () => request<LabRow[]>("/lab/strategies"),
+  labStrategy: (id: number) => request<LabStrategy>(`/lab/strategies/${id}`),
+  describeStrategy: (body: { text: string; source: string | null }) =>
+    send<{ id: number }>("POST", "/lab/strategies", body),
+  bringCode: (body: { example: string } | { name: string; code: string }) =>
+    send<{ id: number }>("POST", "/lab/strategies/code", body),
+  renameLab: (id: number, name: string) => send<void>("PATCH", `/lab/strategies/${id}`, { name }),
+  removeLab: (id: number) => request<void>(`/lab/strategies/${id}`, { method: "DELETE" }),
+  askLab: (id: number, body: { text: string; source: string | null }) =>
+    send<void>("POST", `/lab/strategies/${id}/messages`, body),
+  cancelMessage: (id: number) => request<void>(`/lab/messages/${id}/cancel`, { method: "POST" }),
+  saveLabCode: (id: number, code: string) =>
+    send<{ id: number }>("POST", `/lab/strategies/${id}/versions`, { code }),
+  labRuns: (id: number) => request<LabRunRow[]>(`/lab/strategies/${id}/runs`),
+  labRun: (id: number) => request<LabRun>(`/lab/runs/${id}`),
+  startLab: (
+    versionId: number,
+    kind: LabRunRow["kind"],
+    settings: LabSettings & Partial<LabSearch>,
+  ) => send<{ id: number }>("POST", `/lab/versions/${versionId}/runs`, { kind, settings }),
+  cancelLab: (id: number) => request<void>(`/lab/runs/${id}/cancel`, { method: "POST" }),
+  removeLabRun: (id: number) => request<void>(`/lab/runs/${id}`, { method: "DELETE" }),
+  labChoices: (instrumentId: number) => request<LabChoice[]>(`/lab/choices/${instrumentId}`),
+  goLive: (versionId: number, body: GoLive) =>
+    send<{ id: number }>("POST", `/lab/versions/${versionId}/live`, body),
+  labLive: (strategyId?: number) =>
+    request<LabLive[]>(`/lab/live${strategyId === undefined ? "" : `?strategy_id=${strategyId}`}`),
   backtest: (id: number) => request<FullBacktestRun>(`/backtests/runs/${id}`),
   cancelBacktest: (id: number) => request<void>(`/backtests/runs/${id}/cancel`, { method: "POST" }),
   backtestTrades: (id: number, offset: number) =>

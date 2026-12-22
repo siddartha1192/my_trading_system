@@ -10,6 +10,8 @@ export const ACCOUNT_KINDS: Record<Account["kind"], string> = {
   delta_testnet: "Delta testnet",
   delta_live: "Delta, real money",
   fyers_live: "Fyers, real money",
+  zerodha_live: "Zerodha, real money",
+  kotak_live: "Kotak Neo, real money",
 };
 
 export const useAccounts = () =>

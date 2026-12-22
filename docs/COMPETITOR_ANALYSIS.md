@@ -80,6 +80,36 @@ What we took from them:
 
 What none of us can fix: TradingView [does not promise delivery](https://www.tradingview.com/support/solutions/43000529348-how-to-configure-webhook-alerts/). Every trade therefore has a stop loss of its own in this system, and you can set a daily closing time.
 
+## AI strategy builders in detail
+
+Compared on 22 December 2026 from each product's own pages, before building ours. We did not use the products.
+
+| | TradingView Copilot | AlgoTest | QuantConnect Mia | Composer (US) | **Ours** |
+|---|---|---|---|---|---|
+| Words to a strategy | Yes, in Pine | Yes | Yes, in Python | Yes, as rules | Yes, in Python |
+| Converts a script you have | Not stated | Not stated | Not stated | Not stated | **Yes: Pine, Python, AFL and others** |
+| Tests its own code and fixes it | Not stated | Not stated | Yes | – | Yes, before you see it |
+| Changeable inputs | Yes | Not stated | Yes | Limited to its rules | Yes |
+| Looks for the best inputs | Yes, tries combinations and reports the best | Compares versions | Yes | Not stated | Yes, five methods from Optuna and SciPy |
+| Checks the best inputs on unseen days | Not stated | Warns when a setting only looks good on one stretch of history | Not stated | Warns in its guides | **Always, with five more checks** |
+| Goes live | Only by alerts | Yes, after a forward test | To paper by the AI; you decide on live | Yes, US markets | Paper and real money, by your click only |
+| Fyers, Zerodha, Kotak and Delta | By alerts | Not compared here | Not compared here | No | Yes |
+| The AI can place an order | No | Not with its connector | Paper only | Not stated | **No** |
+
+What we took from them:
+
+- **From QuantConnect:** the AI runs what it wrote, reads the error and tries again. QuantConnect says 75% of its answers work. Ours are run and checked before they are shown, and up to five attempts are made.
+- **From AlgoTest and Tradetron:** the AI that writes strategies cannot trade.
+- **From Composer:** warnings about overfitting belong next to the result. It cites a study of 888 strategies, in which more backtests meant a larger gap between the test and what followed. So a search here always keeps the last 30% of the period away from the optimiser.
+
+What we do differently:
+
+- **The code runs in a sealed container** without a network, keys or a disk to write to. Your keys stay out of its reach even if the code is hostile.
+- **A test for looking ahead.** Later prices are taken away and the strategy is run again. If its earlier signals change, the result is refused.
+- **Live is the test.** The same code, bars and rules decide in both.
+
+What is still better elsewhere: TradingView has far more indicators and shows the strategy on its chart. QuantConnect has more markets and years of data.
+
 ## An honest cost check
 
 Hosted products cost a few hundred to a few thousand rupees a month. Building takes far more effort, and you become responsible for keeping it running in market hours. It is worth it if you need several brokers together, crypto with Indian markets, your own data, or full control. If you only want one option strategy on one broker, AlgoTest is the sensible choice.
@@ -96,5 +126,6 @@ Hosted products cost a few hundred to a few thousand rupees a month. Building ta
 - AlgoTest: [pricing](https://algotest.in/blog/detailed-pricing-information-for-algotest/), [platform comparison](https://algotest.in/blog/8-best-algo-trading-platforms-in-india-2026/), [versus Quantiply](https://algotest.in/blog/algotest-vs-quantiply/), [versus Sensibull](https://algotest.in/blog/algotest-vs-sensibull.md), [versus StockMock](https://algotest.in/blog/algotest-vs-stockmock/), [Streak closure](https://algotest.in/blog/best-zerodha-streak-alternatives/)
 - Tradetron: [home](https://tradetron.tech/), [pricing](https://tradetron.tech/pricing), [plans](https://tradetron.tech/community/t/30220)
 - TradingView alerts: [AlgoTest trade signals](https://docs.algotest.in/signals/trade-signals/) and [signal connection](https://docs.algotest.in/signals/signal-connection/), [OpenAlgo with TradingView](https://docs.openalgo.in/trading-platform/tradingview) and [smart orders](https://docs.openalgo.in/api-documentation/v1/orders-api/placesmartorder), [Tradetron with TradingView](https://tradetron.tech/blog/how-to-connect-trading-view-strategies-with-tradetron-integration), [TradersPost webhooks](https://docs.traderspost.io/docs/core-concepts/webhooks), [TradingView webhooks](https://www.tradingview.com/support/solutions/43000529348-how-to-configure-webhook-alerts/) and [strategy alerts](https://www.tradingview.com/support/solutions/43000481368-strategy-alerts/)
+- AI strategy builders: [TradingView AI Copilot](https://www.tradingview.com/support/solutions/43000795135/), [AlgoTest and Tradetron AI tools](https://algotest.in/blog/3-best-ai-trading-tools-in-india/) (written by AlgoTest), [QuantConnect Mia](https://www.quantconnect.com/docs/v2/ai-assistance/predefined-agents/mia.md) and [its launch](https://www.quantconnect.com/announcements/19846/your-ai-quant-developer/), [Composer's AI](https://help.composer.trade/article/217-9-creating-a-new-composer-symphony-with-ai) and [its notes on overfitting](https://www.composer.trade/learn/9-proven-strategies-to-dodge-overfitting-in-algorithmic-trading)
 - User experience: [AlgoTest blog review](https://aseemjuneja.in/algotest/), [Techjockey reviews](https://www.techjockey.com/reviews/algotest1)
 - [NautilusTrader](https://pypi.org/project/nautilus_trader/), [Zerodha Kite MCP](https://zerodha.com/products/mcp/)

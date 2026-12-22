@@ -4,6 +4,7 @@ import { Link } from "react-router";
 
 import { type Account, api, type Limits, type NewAccount } from "../api";
 import { formatMoney, formatTime, trimNumber } from "../format";
+import { BrokerLogins } from "./Brokers";
 import { LiveTag } from "./Signals";
 import { ACCOUNT_KINDS, useAccounts } from "./Trading";
 
@@ -23,18 +24,21 @@ export function Accounts() {
           <AccountSettings key={account.id} account={account} />
         ))}
       </div>
+      <BrokerLogins />
       <AddAccount />
     </>
   );
 }
 
-type Choice = "paper-india" | "paper-crypto" | "testnet" | "delta" | "fyers";
+type Choice = "paper-india" | "paper-crypto" | "testnet" | "delta" | "fyers" | "zerodha" | "kotak";
 
 const CHOICES: Record<Choice, Pick<NewAccount, "kind" | "market">> = {
   "paper-india": { kind: "paper", market: "india" },
   "paper-crypto": { kind: "paper", market: "crypto" },
   testnet: { kind: "delta_testnet", market: "crypto" },
   fyers: { kind: "fyers_live", market: "india" },
+  zerodha: { kind: "zerodha_live", market: "india" },
+  kotak: { kind: "kotak_live", market: "india" },
   delta: { kind: "delta_live", market: "crypto" },
 };
 
@@ -47,7 +51,7 @@ function AddAccount() {
   });
   const { kind, market } = CHOICES[choice];
   const keys = kind === "delta_testnet" || kind === "delta_live";
-  const live = kind === "fyers_live" || kind === "delta_live";
+  const live = kind.endsWith("_live");
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -75,6 +79,8 @@ function AddAccount() {
             <option value="paper-crypto">Paper, crypto at Delta&apos;s live prices</option>
             <option value="testnet">Delta testnet</option>
             <option value="fyers">Fyers, real money</option>
+            <option value="zerodha">Zerodha, real money</option>
+            <option value="kotak">Kotak Neo, real money</option>
             <option value="delta">Delta, real money</option>
           </select>
         </label>
@@ -91,9 +97,21 @@ function AddAccount() {
         )}
         {choice === "fyers" && (
           <p className="muted small">
-            It uses the login on the <Link to="/market-data">Market data</Link> page, which has to be
-            renewed every trading day. The Fyers app must have order permission and this
+            It uses the login on the <Link to="/market-data">Market data</Link> page, which has to
+            be renewed every trading day. The Fyers app must have order permission and this
             server&apos;s fixed IP address. Shares you already own there are left alone.
+          </p>
+        )}
+        {choice === "zerodha" && (
+          <p className="muted small">
+            Connect Zerodha under Broker logins first. Live prices need its ₹500 a month Connect
+            plan. Shares you already own there are left alone.
+          </p>
+        )}
+        {choice === "kotak" && (
+          <p className="muted small">
+            Connect Kotak Neo under Broker logins first. Shares you already own there are left
+            alone.
           </p>
         )}
         <label>

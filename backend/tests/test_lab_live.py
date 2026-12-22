@@ -1,6 +1,8 @@
 """Strategies in code that trade: the same decisions as in a test, and real orders for them."""
 
 import json
+import math
+import threading
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Self
@@ -14,13 +16,15 @@ from tests.fyers_market import MORNING, FyersDesk
 from tests.lab_market import CROSS, Exchange, add_bitcoin, bitcoin_test
 from tests.test_signals import add_signal, holds
 from trading.alerts.models import Alert
+from trading.instruments.models import Instrument
 from trading.lab.bars import Bars
 from trading.lab.engine import simulate
 from trading.lab.live import Runner, last_bar
 from trading.lab.market import Instruments, look_up
-from trading.lab.models import LabLive, LabStrategy, LabVersion
+from trading.lab.models import LabLive, LabRun, LabStrategy, LabVersion
 from trading.lab.prices import BarStore
-from trading.lab.settings import Market, TestSettings, fit_values
+from trading.lab.service import LabWorker
+from trading.lab.settings import Market, SearchSettings, TestSettings, fit_values
 from trading.sandbox.client import Sandbox
 from trading.signals.models import CODE, Signal, SignalResult, WebhookEvent
 
@@ -289,6 +293,55 @@ def test_a_share_on_a_live_and_a_paper_account(desk: FyersDesk, db: Session, liv
     assert desk.exchange.filled == [
         ("NSE:SBIN-EQ", 1), ("NSE:SBIN-EQ", -1), ("NSE:SBIN-EQ", 1),
     ]  # fmt: skip
+
+
+def test_testing_a_share_and_an_index_on_fyers(
+    engine: Engine, desk: FyersDesk, db: Session, socket_path: str
+) -> None:
+    """The same test and search as for bitcoin, with Fyers' prices and Indian costs."""
+    desk.exchange.minutes = lambda _, minute: 1000 + 30 * math.sin(minute / 400) + minute % 7
+    index = db.scalars(select(Instrument.id).where(Instrument.kind == "INDEX")).one()
+    make = lambda: BarStore(engine, desk.client, desk.clock)  # noqa: E731
+    worker = LabWorker(engine, make, lambda: Sandbox(socket_path), desk.clock)
+    strategy = LabStrategy(name="A", created_by="me")
+    db.add(strategy)
+    db.flush()
+    with Sandbox(socket_path) as box:
+        described = box.load(CROSS)
+    version = LabVersion(
+        strategy_id=strategy.id, number=1, origin="user", code=CROSS, inputs=described, notes={}
+    )
+    db.add(version)
+    db.flush()
+    ranges = {"fast": {"min": 5, "max": 10, "step": 5}, "slow": {"min": 20, "max": 40, "step": 20}}
+    wanted: list[tuple[str, int, str, dict[str, Any]]] = [
+        ("test", desk.share, "shares", {}),
+        ("test", index, "futures", {"close_at": 915}),
+        ("search", desk.share, "shares", {"ranges": ranges, "tries": 20}),
+    ]
+    runs = []
+    for kind, item, trade_as, more in wanted:
+        settings = {
+            "instrument_id": item, "timeframe": "5m", "trade_as": trade_as, "values": {},
+            "first": "2026-11-02", "last": "2026-12-18", "capital": 1_000_000,
+        }  # fmt: skip
+        model = SearchSettings if kind == "search" else TestSettings
+        dump = model.model_validate(settings | more).model_dump(mode="json")
+        runs.append(LabRun(version_id=version.id, kind=kind, settings=dump))
+        db.add(runs[-1])
+        db.commit()
+        assert worker.step(threading.Event())
+    db.expire_all()
+    assert [run.error for run in runs] == [None] * 3
+    shares, futures, search = (run.result or {} for run in runs)
+    assert (shares["name"], shares["currency"]) == ("SBIN", "INR")
+    assert (futures["name"], futures["lot"]) == ("NIFTY", 65)
+    for report in (shares, futures):
+        assert report["summary"]["trades"] > 5
+        assert report["summary"]["fees"] > 0
+    # Everything is closed on the day it was opened.
+    assert all(trade["entered_at"][:10] == trade["exited_at"][:10] for trade in futures["trades"])
+    assert search["tried"] == 4
 
 
 def test_switched_off_and_on(desk: FyersDesk, db: Session, live: Any) -> None:

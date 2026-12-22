@@ -438,7 +438,10 @@ class RunIn(BaseModel):
 class RunRow(BaseModel):
     id: int
     kind: str
-    version: int
+    version: int  # its number
+    version_id: int
+    strategy_id: int
+    strategy_name: str
     status: str
     progress: int
     doing: str | None
@@ -502,29 +505,33 @@ def _run(db: Session, run_id: int, *, lock: bool = False) -> LabRun:
     return run
 
 
-def _run_row(db: Session, run: LabRun, version: int, symbol: str) -> dict[str, Any]:
+def _run_row(
+    run: LabRun, version: LabVersion, strategy: LabStrategy, symbol: str
+) -> dict[str, Any]:
     result, summary = run.result, None
     if result is not None and run.kind == "test":
         summary = result["summary"]
     elif result is not None:
         summary = {"best": result["best"], "unseen": result["parts"]["best"][1]}
     return {
-        "version": version,
+        "version": version.number,
+        "strategy_id": strategy.id,
+        "strategy_name": strategy.name,
         "symbol": symbol,
         "summary": summary,
         **{
             name: getattr(run, name)
             for name in RunRow.model_fields
-            if name not in ("version", "symbol", "summary")
+            if name not in ("version", "strategy_id", "strategy_name", "symbol", "summary")
         },
     }
 
 
 @router.get("/strategies/{strategy_id}/runs")
 def runs(db: Db, strategy_id: int) -> list[RunRow]:
-    _find(db, strategy_id)
+    strategy = _find(db, strategy_id)
     found = db.execute(
-        select(LabRun, LabVersion.number, Instrument.search_text, Instrument.key)
+        select(LabRun, LabVersion, Instrument.key)
         .join(LabVersion, LabVersion.id == LabRun.version_id)
         .outerjoin(Instrument, Instrument.id == LabRun.settings["instrument_id"].as_integer())
         .where(LabVersion.strategy_id == strategy_id)
@@ -532,8 +539,8 @@ def runs(db: Db, strategy_id: int) -> list[RunRow]:
         .limit(50)
     )
     return [
-        RunRow(**_run_row(db, run, number, (key or "?").split(":")[1] if key else "?"))
-        for run, number, _, key in found
+        RunRow(**_run_row(run, version, strategy, key.split(":")[1] if key else "?"))
+        for run, version, key in found
     ]
 
 
@@ -543,7 +550,8 @@ def show_run(db: Db, run_id: int) -> RunOut:
     version = db.get_one(LabVersion, run.version_id)
     item = db.get(Instrument, run.settings["instrument_id"])
     symbol = item.key.split(":")[1] if item else "?"
-    return RunOut(**_run_row(db, run, version.number, symbol), result=run.result)
+    strategy = db.get_one(LabStrategy, version.strategy_id)
+    return RunOut(**_run_row(run, version, strategy, symbol), result=run.result)
 
 
 @router.post("/runs/{run_id}/cancel", status_code=status.HTTP_204_NO_CONTENT)
