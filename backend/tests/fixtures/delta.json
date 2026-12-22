@@ -1,0 +1,51 @@
+{
+ "meta": {
+  "after": null,
+  "before": null
+ },
+ "success": true,
+ "result": [
+  {
+   "id": 27,
+   "symbol": "BTCUSD",
+   "description": "Bitcoin Perpetual futures, quoted, settled & margined in US Dollar",
+   "contract_type": "perpetual_futures",
+   "state": "live",
+   "settlement_time": null,
+   "strike_price": null,
+   "tick_size": "0.5",
+   "contract_value": "0.001",
+   "underlying_asset": {
+    "symbol": "BTC"
+   }
+  },
+  {
+   "id": 172732,
+   "symbol": "C-BTC-46600-241226",
+   "description": "BTC call option expiring on 24-12-2026",
+   "contract_type": "call_options",
+   "state": "live",
+   "settlement_time": "2026-12-24T12:00:00Z",
+   "strike_price": "46600",
+   "tick_size": "0.1",
+   "contract_value": "0.001",
+   "underlying_asset": {
+    "symbol": "BTC"
+   }
+  },
+  {
+   "id": 172731,
+   "symbol": "P-BTC-46600-241226",
+   "description": "BTC put option expiring on 24-12-2026",
+   "contract_type": "put_options",
+   "state": "live",
+   "settlement_time": "2026-12-24T12:00:00Z",
+   "strike_price": "46600",
+   "tick_size": "0.1",
+   "contract_value": "0.001",
+   "underlying_asset": {
+    "symbol": "BTC"
+   }
+  }
+ ]
+}

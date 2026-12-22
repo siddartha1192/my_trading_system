@@ -1,0 +1,89 @@
+name: trading
+
+x-service: &service
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 20m, max-file: "5" }
+
+x-backend: &backend
+  <<: *service
+  image: trading-backend
+  build: ./backend
+  cap_drop: [ALL]
+  environment:
+    TRADING_DATABASE_URL: postgresql+psycopg://trading:${POSTGRES_PASSWORD:?run deploy/init-env.sh first}@postgres:5432/trading
+    TRADING_MASTER_KEY: ${TRADING_MASTER_KEY:?run deploy/init-env.sh first}
+  networks: [app, data]
+
+services:
+  postgres:
+    <<: *service
+    image: timescale/timescaledb:2.32.3-pg17
+    environment:
+      POSTGRES_USER: trading
+      POSTGRES_DB: trading
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run deploy/init-env.sh first}
+      TIMESCALEDB_TELEMETRY: "off"
+    volumes: ["postgres:/var/lib/postgresql/data"]
+    networks: [data]
+    shm_size: 256m
+    healthcheck:
+      # Over TCP, because first-time setup briefly runs a server on the local socket only.
+      test: pg_isready -h 127.0.0.1 -U trading -d trading
+      interval: 5s
+      retries: 12
+
+  migrate:
+    <<: *backend
+    command: alembic upgrade head
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *backend
+    command: uvicorn trading.api.main:app --host 0.0.0.0 --port 8000
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: python -c "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"
+      interval: 15s
+      start_period: 30s
+      start_interval: 1s
+
+  scheduler:
+    <<: *backend
+    command: trading scheduler
+    mem_limit: 2g
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      # The heartbeat is written after each pass. A pass can include a full download.
+      test: test -n "$$(find /tmp/scheduler-heartbeat -mmin -10)"
+      interval: 60s
+      start_period: 10m
+
+  web:
+    <<: *service
+    image: trading-web
+    build: ./frontend
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "${HTTP_BIND:-127.0.0.1:8080}:80"
+      - "${HTTPS_BIND:-127.0.0.1:8443}:443"
+    volumes: ["caddy:/data"]
+    networks: [app]
+    depends_on:
+      api: { condition: service_healthy }
+
+networks:
+  app:
+  data:
+    internal: true # the database cannot be reached from, or reach, anything outside
+
+volumes:
+  postgres:
+  caddy:

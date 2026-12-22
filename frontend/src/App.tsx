@@ -1,0 +1,55 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Navigate, NavLink, Route, Routes } from "react-router";
+
+import { api, ApiError } from "./api";
+import { Instruments } from "./pages/Instruments";
+import { Login } from "./pages/Login";
+import { Overview } from "./pages/Overview";
+
+export function App() {
+  const queryClient = useQueryClient();
+  const me = useQuery({ queryKey: ["me"], queryFn: api.me, staleTime: Infinity });
+  const logout = useMutation({
+    mutationFn: api.logout,
+    onSuccess: () => {
+      queryClient.clear();
+      window.location.assign("/");
+    },
+  });
+
+  if (me.isPending) return <p className="page muted">Loading…</p>;
+  if (me.isError) {
+    if (me.error instanceof ApiError && me.error.status === 401) return <Login />;
+    return (
+      <div className="page">
+        <p className="notice bad">Cannot reach the server. {me.error.message}</p>
+        <button onClick={() => void me.refetch()}>Try again</button>
+      </div>
+    );
+  }
+  return (
+    <>
+      <header>
+        <strong>Trading System</strong>
+        <nav>
+          <NavLink to="/" end>
+            Overview
+          </NavLink>
+          <NavLink to="/instruments">Instruments</NavLink>
+        </nav>
+        <span className="muted account">{me.data.email}</span>
+        <button className="quiet" onClick={() => logout.mutate()} disabled={logout.isPending}>
+          Sign out
+        </button>
+      </header>
+      <main className="page">
+        {logout.isError && <p className="notice bad">Sign out failed. {logout.error.message}</p>}
+        <Routes>
+          <Route path="/" element={<Overview />} />
+          <Route path="/instruments" element={<Instruments />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </main>
+    </>
+  );
+}

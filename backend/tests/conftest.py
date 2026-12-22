@@ -1,0 +1,76 @@
+import base64
+import os
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, text
+from sqlalchemy.orm import Session
+
+os.environ.setdefault(
+    "TRADING_DATABASE_URL", "postgresql+psycopg://postgres:test@127.0.0.1:55432/trading_test"
+)
+os.environ["TRADING_MASTER_KEY"] = base64.b64encode(bytes(32)).decode()
+
+from trading.api.main import app
+from trading.core.db import get_engine
+
+FIXTURES = Path(__file__).parent / "fixtures"
+ALEMBIC = Config(str(Path(__file__).parent.parent / "alembic.ini"))
+
+type Fetch = Callable[[str], bytes]
+
+
+@pytest.fixture(scope="session")
+def migrated() -> Engine:
+    engine = get_engine()
+    if not (engine.url.database or "").endswith("_test"):
+        pytest.exit("Refusing to run: tests erase the database, so its name must end in _test")
+    with engine.begin() as connection:
+        connection.execute(text("DROP SCHEMA public CASCADE"))
+        connection.execute(text("CREATE SCHEMA public"))
+    command.upgrade(ALEMBIC, "head")
+    return engine
+
+
+@pytest.fixture
+def engine(migrated: Engine) -> Engine:
+    with migrated.begin() as connection:
+        connection.execute(text("ALTER TABLE audit_log DISABLE TRIGGER USER"))
+        connection.execute(
+            text(
+                "TRUNCATE audit_log, users, user_sessions, instruments, contract_specs,"
+                " broker_symbols, instrument_syncs RESTART IDENTITY"
+            )
+        )
+        connection.execute(text("ALTER TABLE audit_log ENABLE TRIGGER USER"))
+    return migrated
+
+
+@pytest.fixture
+def db(engine: Engine) -> Iterator[Session]:
+    with Session(engine) as session:
+        yield session
+
+
+@pytest.fixture
+def client(engine: Engine) -> Iterator[TestClient]:
+    with TestClient(app, base_url="https://testserver") as test_client:
+        yield test_client
+
+
+def fixture_for(url: str) -> bytes:
+    """Serve small samples of real broker files, taken on 22 December 2026."""
+    name = url.partition("?")[0].rpartition("/")[2]
+    if "fyers" in url:
+        name = f"fyers_{name}"
+    elif "kotak" in url:
+        name = f"kotak_{name}"
+    elif "kite" in url:
+        name = "zerodha.csv"
+    else:
+        name = "delta.json"
+    return (FIXTURES / name).read_bytes()

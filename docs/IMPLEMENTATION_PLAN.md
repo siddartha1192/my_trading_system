@@ -4,6 +4,9 @@ Brokers: Fyers, Zerodha, Kotak Neo, Delta Exchange India.
 Stack: Python, React, Postgres, Docker.
 External facts were checked on 22 December 2026. Items marked **[verify]** could not be confirmed and are Phase 0 tasks.
 
+**Status:** Phase 1 is built. See the [README](../README.md) to run it, and the
+[competitor analysis](COMPETITOR_ANALYSIS.md) for why we build rather than buy.
+
 **Assumption:** this system trades only your own accounts (and possibly immediate family). Offering it to other people is a different regulatory category; see section 1.
 
 ---
@@ -19,6 +22,7 @@ External facts were checked on 22 December 2026. Items marked **[verify]** could
 | Fyers needs 2FA every trading day and does not support continuous refresh tokens. Zerodha tokens expire every morning. | A morning "connect brokers" screen. No Indian broker trades until its login is green. |
 | Fyers blocks a user for the **rest of the day** after breaching the per-minute limit more than 3 times. | Rate limiting is a safety feature. Order updates come from WebSockets, not polling. |
 | A third-party platform must be empanelled and hosted on broker infrastructure (Fyers' summary of the rules). Zerodha allows IP sharing only with a spouse, dependent children and dependent parents. | Do not let friends or customers trade through this system without legal advice. |
+| Trading hours differ by contract. In the 22 December 2026 files most F&O runs 09:15–15:45, options expiring that day stop at 15:30, and 224 cash-market symbols run to 15:40. | Hours are read from the daily file for each contract. A fixed 15:30 close would be a bug. |
 | TradingView cancels a webhook that takes over 3 seconds, uses only ports 80 and 443, needs 2FA, and documents no retry. | Save the alert first, reply at once, process afterwards. Design for alerts that never arrive. |
 
 ### Broker comparison
@@ -73,10 +77,11 @@ flowchart LR
 
 ### Containers
 
+Built so far: `postgres`, `api`, `scheduler`, `web`, and a one-time `migrate` step. The dashboard and HTTPS server share one container, `web`. The others are added in the phase that needs them.
+
 | Container | Job |
 |---|---|
-| `caddy` | HTTPS and routing. The only one open to the internet. |
-| `web` | React dashboard |
+| `web` | React dashboard, HTTPS and routing. The only one open to the internet. |
 | `api` | REST and WebSocket for the dashboard |
 | `webhook` | Receives TradingView alerts. Separate, so restarting `api` never loses one. |
 | `market-data` | Broker feeds, candles, option-chain snapshots |
@@ -163,7 +168,7 @@ One signal becomes one independent order group per account, sized by fixed lots,
 | **Positions, P&L, margin, risk** | Live | **Every 3 minutes** |
 | Orders and fills | Instantly | Instantly |
 
-I recommend keeping 1-minute candles as well as 3-minute. You can build 3, 5 or 15 minutes from 1, but never the reverse, and backtests need the detail. At 2,000 instruments this is about 750,000 rows per trading day, comfortable for TimescaleDB with compression.
+I recommend keeping 1-minute candles as well as 3-minute. You can build 3, 5 or 15 minutes from 1, but never the reverse, and backtests need the detail. At 2,000 instruments this is roughly 750,000–800,000 rows per trading day, comfortable for TimescaleDB with compression.
 
 - **Gap repair:** missing minutes after a disconnect are backfilled from the broker, and candles record whether they were live or repaired.
 - **Stale-price guard:** if prices stop updating, new entries on that symbol are blocked.
@@ -189,7 +194,48 @@ Two details prevent expensive bugs:
 
 ---
 
-## 5. Strategies and backtesting
+## 5. Stock scanner
+
+Finds the stocks that match your technical rules, across the whole market, after every 3-minute save.
+
+### Filters
+
+| Group | Examples |
+|---|---|
+| Price | Change %, gap up/down, near 52-week high/low, above/below previous day high/low |
+| Trend | SMA/EMA position and crossover, Supertrend, ADX, Ichimoku |
+| Momentum | RSI, MACD, Stochastic, rate of change, strength versus Nifty |
+| Volatility | ATR, Bollinger squeeze and breakout, narrow range (NR4, NR7) |
+| Volume | Volume versus its average, VWAP position and cross, volume spike |
+| Intraday | Opening-range breakout, first-candle rules, day range position |
+| Patterns | Engulfing, hammer, doji, inside bar |
+| F&O | OI build-up (long, short, covering, unwinding), put/call ratio, IV rank |
+
+Filters combine with AND, OR and NOT, and can **mix timeframes**: "daily close above the 200-day average AND 15-minute RSI crosses above 60 AND volume above twice its 20-day average".
+
+### How it works
+
+- **Lists to scan:** Nifty 50, Nifty 500, F&O stocks, all NSE, a sector, or your own watchlist.
+- **Closed candles only** by default. A forming candle can show a signal and then lose it; you can turn on early signals, clearly labelled.
+- **Shows why:** each result lists the actual value for every rule.
+- **Alerts** on the dashboard and Telegram, only when a stock *newly* matches.
+- **Scan to trade:** a scan can feed a strategy. Orders still go through the risk gate.
+- **Scan history test:** "over the last 2 years, what happened 1, 5 and 20 days after this scan matched?" Few retail scanners answer this, and it separates useful scans from good-looking ones.
+- **AI help:** type the idea in plain English and get filters you can check and edit.
+
+### What must be right
+
+- **Splits and bonuses** must be adjusted in historical prices. Otherwise a 1:5 split looks like an 80% crash and triggers false signals.
+- **Delisted stocks** stay in the history test. Leaving them out makes results look better than they were.
+- **Enough history** before an indicator is used. A 200-day average needs 200 days; until then the stock shows "not enough data", not a wrong value.
+- **One indicator library** is shared by scanner, strategies, backtests and charts, so RSI has the same value everywhere.
+- **Speed target:** all NSE equities scanned within 10 seconds of each candle closing.
+
+Scanning every NSE stock live needs a feed for about 3,600 equities. That fits Fyers Prime (5,000 symbols) or Zerodha (3 connections of 3,000), not Fyers Standard (100).
+
+---
+
+## 6. Strategies and backtesting
 
 **The same strategy code runs in backtest, paper and live.** Only the data source and the broker connection change. Separate code for each is a common reason live results differ from backtests.
 
@@ -205,6 +251,7 @@ Two ways to define a strategy:
 - Signals act on the *next* candle, never the one that created them.
 - Estimated margin is tracked, so results show return on capital actually needed.
 - Days with missing data are reported and excluded, not silently filled.
+- Lot sizes before December 2026 must be imported. The instrument master records changes only from its first run.
 
 ### Report
 
@@ -224,7 +271,7 @@ The system enforces each step. After going live, a daily report compares actual 
 
 ---
 
-## 6. Money and risk management
+## 7. Money and risk management
 
 ### Before each order
 
@@ -267,7 +314,7 @@ Stops held only in our memory die with the server. So Indian positions also get 
 
 ---
 
-## 7. AI co-pilot
+## 8. AI co-pilot
 
 **The AI may read, explain and draft. It may not trade.**
 
@@ -292,7 +339,7 @@ Stops held only in our memory die with the server. So Indian positions also get 
 
 ---
 
-## 8. Dashboard
+## 9. Dashboard
 
 | Page | Contents |
 |---|---|
@@ -302,8 +349,9 @@ Stops held only in our memory die with the server. So Indian positions also get 
 | Positions and orders | All brokers together, with a full timeline per order |
 | Strategies | Start, stop, mode, allocation, live versus expected |
 | Backtests | Run, compare, reports |
-| Risk | Everything in section 6 |
-| Analysis | Screener, charts, OI build-up, volatility rank |
+| Scanner | Build, save and run scans; live matches; history test (section 5) |
+| Risk | Everything in section 7 |
+| Analysis | Charts, OI build-up, volatility rank |
 | Webhooks | Each alert and what happened to it |
 | Settings and health | Limits, accounts, data gaps, system status |
 
@@ -311,14 +359,14 @@ Fundamental data (earnings, ratios) is not part of the broker features reviewed 
 
 ---
 
-## 9. Security and operations
+## 10. Security and operations
 
 - Broker keys encrypted in the database, with the master key held outside it. Never in git or logs.
 - Dashboard login with 2FA, ideally reachable only over a VPN. Only the webhook address needs to be public.
 - Withdrawal permission never enabled on a Delta key.
 - Append-only audit log of who or what did each action.
 - Continuous database backup to separate storage, with a **monthly restore test**.
-- No deployments between 09:00 and 15:45 IST. Crypto runs 24/7, so workers must restart cleanly at any time.
+- No deployments between 09:00 and 16:00 IST. Crypto runs 24/7, so workers must restart cleanly at any time.
 - Starting server: 4 vCPU, 16 GB RAM, 200 GB SSD, reserved IP, Mumbai. Run heavy backtests after hours or on a second machine.
 
 ### Tests that matter most
@@ -332,50 +380,51 @@ Fundamental data (earnings, ratios) is not part of the broker features reviewed 
 
 ---
 
-## 10. Build order
+## 11. Build order
 
 Each phase ends with something usable and a test it must pass. The dashboard grows with every phase.
 
 | # | Phase | Delivers | Done when |
 |---|---|---|---|
 | 0 | **Accounts and checks** | Server, static IP whitelisted, API apps created, every **[verify]** item tested with small scripts | Each broker logs in from the server |
-| 1 | **Foundation** | Docker setup, database, login, instrument master, CI | One command starts everything; one symbol maps to all brokers |
-| 2 | **Market data** | Live feed, 1- and 3-minute candles, option-chain snapshots, history import | 5 trading days with no unexplained gaps |
-| 3 | **Order engine** | Order states, queue, risk gate, kill switch, paper broker, Delta testnet | All failure tests in section 9 pass |
-| 4 | **Backtesting** | Option builder, engine, charges, reports | Hand-checked trades match; paper and backtest agree for the same day |
+| 1 | **Foundation (built)** | Docker setup, database, login, instrument master, CI | One command starts everything; one symbol maps to all brokers |
+| 2 | **Market data** | Live feed, 1- and 3-minute candles, option-chain snapshots, history import, **daily database backup** | 5 trading days with no unexplained gaps; a backup restores |
+| 2b | **Stock scanner** | Section 5, with the shared indicator library | Values match TradingView for 20 stocks; full scan within 10 seconds |
+| 3 | **Order engine** | Order states, queue, risk gate, kill switch, paper broker, Delta testnet | All failure tests in section 10 pass |
+| 4 | **Backtesting** | Option builder, engine, charges, reports | 10 strategies agree with AlgoTest, with every difference explained; paper and backtest agree for the same day |
 | 5 | **First live broker** | Fyers live at 1 lot, reconciliation, live risk screen | 20 trading days with zero unexplained differences |
 | 6 | **TradingView and multi-broker** | Webhooks, Zerodha, Kotak, Delta live, order fan-out | One alert places correctly in all accounts |
-| 7 | **Risk and analysis** | Stress grid, daily reports, screener | Daily report matches broker statements |
-| 8 | **AI co-pilot** | Section 7 | Cannot place an order in any test |
+| 7 | **Risk and analysis** | Stress grid, daily reports, OI and volatility analysis | Daily report matches broker statements |
+| 8 | **AI co-pilot** | Section 8 | Cannot place an order in any test |
 | 9 | **Hardening** | Disaster recovery, monitoring, scaling size up | Full restore on a new server succeeds |
 
-**Why this order:** data recording starts early because lost days may not come back. The order engine is proven on paper and testnet before real money. AI comes late because it needs real data and working functions to be useful.
+**Why this order:** data recording starts early because lost days may not come back, and backups start with it. The scanner comes next because it needs only market data and is useful before any order is placed. The order engine is proven on paper and testnet before real money. AI comes late because it needs real data and working functions to be useful.
 
-### Proposed folders
+### Folders
 
 ```
+compose.yaml      every container
 backend/
-  core/         shared types, config, database
-  brokers/      base.py, fyers.py, zerodha.py, kotak.py, delta.py, paper.py
-  instruments/  market_data/  orders/  risk/
-  strategies/   backtest/     copilot/
-  services/     one entry point per container
+  trading/        built: core, auth, instruments, api, scheduler, cli
+                  next:  market_data, indicators, scanner, brokers, orders,
+                         risk, strategies, backtest, copilot
+  migrations/     database changes
   tests/
-frontend/
-deploy/         docker-compose.yml, caddy, grafana
+frontend/         React dashboard and web server
+deploy/           setup scripts
 docs/
 ```
 
 ---
 
-## 11. Decisions needed from you
+## 12. Decisions needed from you
 
 1. **Who will use it?** Only you, immediate family, or others? The plan assumes the first two.
-2. **Capital and limits.** Confirm or change the table in section 6.
+2. **Capital and limits.** Confirm or change the table in section 7.
 3. **Fyers Prime.** Willing to subscribe? Without it, option backtesting needs another paid data source.
 4. **First strategy.** One real strategy you know well, to use as the test case in Phases 3 to 5.
 
-## 12. Main risks
+## 13. Main risks
 
 | Risk | Response |
 |---|---|

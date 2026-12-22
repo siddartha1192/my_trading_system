@@ -1,0 +1,70 @@
+import argparse
+import getpass
+import logging
+import sys
+
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from trading import scheduler
+from trading.auth.service import create_user
+from trading.core.db import get_engine
+from trading.instruments.models import Market
+from trading.instruments.sync import SyncAlreadyRunning, sync_market
+
+
+def _create_user(email: str) -> int:
+    password = getpass.getpass("Password (at least 12 characters): ")
+    if getpass.getpass("Repeat password: ") != password:
+        print("Passwords do not match.", file=sys.stderr)
+        return 1
+    try:
+        with Session(get_engine()) as session:
+            uri = create_user(session, email, password)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    except IntegrityError:
+        print("A user with that email already exists.", file=sys.stderr)
+        return 1
+    secret = uri.partition("secret=")[2].partition("&")[0]
+    print("User created. Add this to your authenticator app now; it is not shown again.")
+    print(f"  Setup key: {secret}\n  Link:      {uri}")
+    return 0
+
+
+def _sync(markets: list[Market]) -> int:
+    ok = True
+    for market in markets:
+        try:
+            run = sync_market(get_engine(), market)
+        except SyncAlreadyRunning:
+            print("A sync is already running.", file=sys.stderr)
+            return 1
+        print(f"{market}: {run.status} {run.stats} {run.error or ''}")
+        ok = ok and run.status == "ok"
+    return 0 if ok else 1
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    parser = argparse.ArgumentParser(prog="trading")
+    commands = parser.add_subparsers(dest="command", required=True)
+    user = commands.add_parser("create-user", help="add someone who can sign in")
+    user.add_argument("email")
+    sync = commands.add_parser("sync-instruments", help="refresh the instrument master now")
+    sync.add_argument("market", nargs="*", type=Market, default=list(Market))
+    commands.add_parser("scheduler", help="run timed jobs until stopped")
+
+    args = parser.parse_args()
+    if args.command == "create-user":
+        return _create_user(args.email)
+    if args.command == "sync-instruments":
+        return _sync(args.market)
+    scheduler.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

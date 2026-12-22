@@ -1,0 +1,26 @@
+from fastapi import APIRouter, Depends, FastAPI
+from sqlalchemy import text
+
+from trading.api import auth, instruments, system
+from trading.api.deps import Db, current_user
+
+# The interactive docs are off because they would describe the API to anyone who can reach it.
+app = FastAPI(title="Trading System", docs_url=None, openapi_url=None, redoc_url=None)
+
+public = APIRouter(prefix="/api")
+public.include_router(auth.router)
+
+
+@public.get("/health", tags=["system"])
+def health(db: Db) -> dict[str, str]:
+    db.execute(text("SELECT 1"))
+    return {"status": "ok"}
+
+
+# Everything on this router needs a signed-in user, so a new endpoint is private by default.
+private = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
+private.include_router(instruments.router)
+private.include_router(system.router)
+
+app.include_router(public)
+app.include_router(private)
