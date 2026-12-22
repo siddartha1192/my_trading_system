@@ -22,11 +22,11 @@ from trading.autorun.runner import StrategyRunner
 from trading.instruments.models import BrokerSymbol, ContractSpec, Instrument
 from trading.orders.broker import Broker
 from trading.orders.engine import AccountWorker
-from trading.orders.fyers import FyersLive
 from trading.orders.models import Account, AccountKind, Position, RiskLimits
 from trading.orders.monitor import Monitor
 from trading.orders.paper import PaperBroker
 from trading.orders.requests import add_account
+from trading.orders.service import _WITH_LOGIN
 from trading.orders.venues import FyersVenue
 from trading.signals.worker import SignalWorker
 
@@ -209,7 +209,13 @@ def _add_spec(db: Session, instrument_id: int, lot: int, tick: str) -> None:
 class FyersDesk:
     """A live and a paper account at Fyers, with every process that trades on them."""
 
-    def __init__(self, engine: Engine, db: Session, patch: pytest.MonkeyPatch) -> None:
+    def __init__(
+        self,
+        engine: Engine,
+        db: Session,
+        patch: pytest.MonkeyPatch,
+        kind: AccountKind = AccountKind.FYERS_LIVE,
+    ) -> None:
         # Pacing and remembered answers are for the real Fyers.
         patch.setattr("trading.fyers.rest.wait_for_turn", lambda *_, **__: None)
         patch.setattr("trading.autorun.prices._FYERS_REMEMBER", 0)
@@ -241,7 +247,7 @@ class FyersDesk:
         prices |= {NIFTY: 26_010.0, FUTURE: 26_050.0, "NSE:SBIN-EQ": 1_000.0}
         prices |= {option(strike, kind): 100.0 for strike, kind in self.options}
 
-        self.live = self._account("Fyers", AccountKind.FYERS_LIVE)
+        self.live = self._account("Live", kind)
         self.paper = self._account("Paper", AccountKind.PAPER)
         self.workers: dict[int, AccountWorker] = {}
         self.monitor = Monitor(engine, self.make, self.clock)
@@ -268,8 +274,8 @@ class FyersDesk:
 
     def make(self, account: Account) -> Broker:
         broker: Broker
-        if account.kind == AccountKind.FYERS_LIVE:
-            broker = FyersLive(self.engine, self.client, self.clock)
+        if (live := _WITH_LOGIN.get(account.kind)) is not None:
+            broker = live(self.engine, self.client, self.clock)  # type: ignore[call-arg]
         else:
             venue = FyersVenue(self.engine, self.client, self.clock)
             broker = PaperBroker(self.engine, account.id, venue, self.clock)

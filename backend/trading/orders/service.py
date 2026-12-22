@@ -18,14 +18,21 @@ from trading.orders.broker import Broker
 from trading.orders.delta import DeltaBroker
 from trading.orders.engine import Runner
 from trading.orders.fyers import FyersLive
+from trading.orders.kotak import KotakLive
 from trading.orders.models import Account, AccountKind
 from trading.orders.monitor import Monitor
 from trading.orders.paper import PaperBroker
 from trading.orders.venues import DELTA_LIVE, DELTA_TESTNET, DeltaVenue, FyersVenue
+from trading.orders.zerodha import ZerodhaLive
 
 log = logging.getLogger(__name__)
 
 _STUCK_AFTER = 120
+_WITH_LOGIN: dict[str, Callable[[Engine, httpx.Client], Broker]] = {
+    AccountKind.FYERS_LIVE: FyersLive,
+    AccountKind.ZERODHA_LIVE: ZerodhaLive,
+    AccountKind.KOTAK_LIVE: KotakLive,
+}
 
 
 def utc_now() -> datetime:
@@ -42,8 +49,8 @@ class Brokers:
         self._fyers = FyersVenue(engine, client)
 
     def make(self, account: Account) -> Broker:
-        if account.kind == AccountKind.FYERS_LIVE:
-            return FyersLive(self._engine, self._client)
+        if (live := _WITH_LOGIN.get(account.kind)) is not None:
+            return live(self._engine, self._client)
         if account.kind in (AccountKind.DELTA_TESTNET, AccountKind.DELTA_LIVE):
             assert account.api_key_encrypted is not None
             assert account.api_secret_encrypted is not None

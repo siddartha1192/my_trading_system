@@ -176,13 +176,13 @@ class FyersVenue:
         return login
 
     def _depth(self, contract: Contract) -> tuple[dict[str, Any], datetime]:
-        def ask() -> tuple[dict[str, Any], datetime]:
-            try:
-                return self._rest.depth(self._login(), contract.symbol), self._clock()
-            except FyersError as exc:
-                raise NoPrice(str(exc)) from exc
+        return self._depths.get(contract.id, lambda: (self._ask_depth(contract), self._clock()))
 
-        return self._depths.get(contract.id, ask)
+    def _ask_depth(self, contract: Contract) -> dict[str, Any]:
+        try:
+            return self._rest.depth(self._login(), contract.symbol)
+        except FyersError as exc:
+            raise NoPrice(str(exc)) from exc
 
     def terms(self, contract: Contract) -> Terms:
         depth, _ = self._depth(contract)
@@ -237,9 +237,13 @@ class FyersVenue:
             minutes=10
         ):
             return None
+        close = self._underlying_price(contract)
+        return intrinsic_value(contract, close) if close is not None and close > 0 else None
+
+    def _underlying(self, contract: Contract) -> tuple[int, str] | None:
         with Session(self._engine) as session:
-            symbol = session.scalar(
-                select(BrokerSymbol.symbol)
+            found = session.execute(
+                select(Instrument.id, BrokerSymbol.symbol)
                 .join(Instrument, Instrument.id == BrokerSymbol.instrument_id)
                 .where(
                     BrokerSymbol.broker == Broker.FYERS,
@@ -248,15 +252,18 @@ class FyersVenue:
                 )
                 .order_by(Instrument.kind.desc(), Instrument.exchange.desc())
                 .limit(1)
-            )
-        if symbol is None:
+            ).first()
+        return found.tuple() if found else None
+
+    def _underlying_price(self, contract: Contract) -> Decimal | None:
+        found = self._underlying(contract)
+        if found is None:
             return None
         try:
-            quote = self._rest.quotes(self._login(), [symbol]).get(symbol) or {}
+            quote = self._rest.quotes(self._login(), [found[1]]).get(found[1]) or {}
         except (FyersError, NoPrice):
             return None
-        close = Decimal(str(quote.get("lp") or 0))
-        return intrinsic_value(contract, close) if close > 0 else None
+        return Decimal(str(quote["lp"])) if quote.get("lp") else None
 
     def fee(self, contract: Contract, side: str, quantity: Decimal, price: Decimal) -> Decimal:
         return india_charges(contract, side, quantity * contract.multiplier * price)
@@ -280,28 +287,29 @@ def intrinsic_value(contract: Contract, underlying: Decimal) -> Decimal:
     return max(gain, Decimal(0))
 
 
-def india_charges(contract: Contract, side: str, value: Decimal) -> Decimal:
-    """Brokerage and taxes on one order.
+def india_charges(
+    contract: Contract, side: str, value: Decimal, *, brokerage: Decimal | None = None
+) -> Decimal:
+    """Brokerage and taxes on one order. The brokerage is that of Fyers, unless given.
 
-    From https://fyers.in/charges-list on 22 December 2026. Shares are charged as
-    delivery, the dearer of the two rates.
+    From https://fyers.in/charges-list on 22 December 2026, and the same at the other
+    brokers. Shares are charged as delivery, the dearer of the two rates.
     """
     bse = contract.exchange in ("BSE", "BFO")
     percent = value / 100
+    if brokerage is None:
+        brokerage = fyers_brokerage(contract, value)
     if contract.is_option:
-        brokerage = Decimal(20)
         exchange = percent * (Decimal("0.0325") if bse else Decimal("0.0355299"))
         clearing = percent * Decimal("0.009")
         tax = percent * Decimal("0.15") if side == "sell" else Decimal(0)
         stamp = Decimal("0.003")
     elif contract.kind == Kind.FUTURE:
-        brokerage = min(Decimal(20), percent * Decimal("0.03"))
         exchange = percent * Decimal("0.0018299")
         clearing = percent * Decimal("0.0005")
         tax = percent * Decimal("0.05") if side == "sell" else Decimal(0)
         stamp = Decimal("0.002")
     else:
-        brokerage = min(Decimal(20), percent * Decimal("0.3"))
         exchange = percent * (Decimal("0.00375") if bse else Decimal("0.0030699"))
         clearing = Decimal(0)
         tax = percent * Decimal("0.1")
@@ -310,6 +318,13 @@ def india_charges(contract: Contract, side: str, value: Decimal) -> Decimal:
     duty = percent * stamp if side == "buy" else Decimal(0)
     total = (brokerage + exchange + clearing + sebi) * _GST + tax + duty
     return total.quantize(_PAISE)
+
+
+def fyers_brokerage(contract: Contract, value: Decimal) -> Decimal:
+    if contract.is_option:
+        return Decimal(20)
+    percent = Decimal("0.03") if contract.kind == Kind.FUTURE else Decimal("0.3")
+    return min(Decimal(20), value / 100 * percent)
 
 
 def _levels(rows: Any, size: str) -> tuple[Level, ...]:

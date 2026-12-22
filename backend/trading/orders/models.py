@@ -33,9 +33,13 @@ class AccountKind(StrEnum):
     DELTA_TESTNET = "delta_testnet"
     DELTA_LIVE = "delta_live"
     FYERS_LIVE = "fyers_live"
+    ZERODHA_LIVE = "zerodha_live"
+    KOTAK_LIVE = "kotak_live"
 
 
-LIVE_KINDS = (AccountKind.DELTA_LIVE, AccountKind.FYERS_LIVE)
+# These use a login made every day in the dashboard. Each broker has one, so one account each.
+LOGIN_KINDS = (AccountKind.FYERS_LIVE, AccountKind.ZERODHA_LIVE, AccountKind.KOTAK_LIVE)
+LIVE_KINDS = (AccountKind.DELTA_LIVE, *LOGIN_KINDS)
 
 
 class Purpose(StrEnum):
@@ -80,22 +84,20 @@ class Account(Base):
     __table_args__ = (
         CheckConstraint(
             "(kind = 'paper') OR (kind IN ('delta_testnet', 'delta_live') AND market = 'crypto')"
-            " OR (kind = 'fyers_live' AND market = 'india')",
+            " OR (kind IN ('fyers_live', 'zerodha_live', 'kotak_live') AND market = 'india')",
             name="kind",
         ),
         CheckConstraint("capital > 0", name="capital"),
         CheckConstraint(
-            # Fyers accounts use the login made on the Market data page.
-            "(kind IN ('paper', 'fyers_live')) = (api_key_encrypted IS NULL) AND"
-            " (kind IN ('paper', 'fyers_live')) = (api_secret_encrypted IS NULL)",
+            "(kind IN ('delta_testnet', 'delta_live')) = (api_key_encrypted IS NOT NULL) AND"
+            " (kind IN ('delta_testnet', 'delta_live')) = (api_secret_encrypted IS NOT NULL)",
             name="keys",
         ),
-        # There is one Fyers login, so there can be one account that trades with it.
         Index(
-            "uq_broker_accounts_one_fyers",
+            "uq_broker_accounts_one_login",
             "kind",
             unique=True,
-            postgresql_where=text("kind = 'fyers_live'"),
+            postgresql_where=text("kind IN ('fyers_live', 'zerodha_live', 'kotak_live')"),
         ),
     )
 

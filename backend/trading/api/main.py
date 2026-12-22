@@ -6,6 +6,7 @@ from trading.api import (
     auth,
     autoruns,
     backtests,
+    brokers,
     fyers,
     instruments,
     market_data,
@@ -34,6 +35,7 @@ private = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
 private.include_router(instruments.router)
 private.include_router(system.router)
 private.include_router(fyers.router)
+private.include_router(brokers.router)
 private.include_router(market_data.router)
 private.include_router(scanner.router)
 private.include_router(alerts.router)

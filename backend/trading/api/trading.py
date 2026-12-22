@@ -21,6 +21,7 @@ from trading.orders.ledger import summarise, unrealised
 from trading.orders.models import (
     ACTIVE_GROUPS,
     LIVE_KINDS,
+    LOGIN_KINDS,
     Account,
     AccountKind,
     AccountProblem,
@@ -218,12 +219,14 @@ def create_account(db: Db, user: CurrentUser, body: AccountIn) -> AccountOut:
         _set_keys(account, body.api_key, body.api_secret)
     elif body.api_key or body.api_secret:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This kind of account has no API key")
-    if body.kind == AccountKind.FYERS_LIVE:
+    if body.kind in LOGIN_KINDS:
+        broker = body.kind.removesuffix("_live").capitalize()
         if body.market != Market.INDIA:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Fyers only trades Indian markets")
-        if db.scalar(select(Account.id).where(Account.kind == AccountKind.FYERS_LIVE)):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{broker} only trades Indian markets")
+        if db.scalar(select(Account.id).where(Account.kind == body.kind)):
             raise HTTPException(
-                status.HTTP_409_CONFLICT, "There is a Fyers account already, and one Fyers login"
+                status.HTTP_409_CONFLICT,
+                f"There is a {broker} account already, and one {broker} login",
             )
     try:
         add_account(db, account)
