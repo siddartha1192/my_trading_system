@@ -5,3 +5,4 @@ __pycache__/
 .*_cache/
 node_modules/
 dist/
+*.tsbuildinfo

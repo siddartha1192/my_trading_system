@@ -324,7 +324,7 @@ class IndiaPrices:
 
     def chain(self, underlying: Underlying, expiry: date) -> Chain:
         options = [
-            LiveOption(f"{expiry:%d%m}{strike}{kind}", kind, float(strike), expiry)
+            LiveOption(f"{expiry:%d%m}{strike}{kind}", underlying, kind, float(strike), expiry)
             for strike in range(25_000, 27_050, 50)
             for kind in ("CE", "PE")
         ]
