@@ -24,6 +24,12 @@ You need Docker 25 or newer, with Compose. Create the secrets file:
 ./deploy/init-env.sh
 ```
 
+On Windows, in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\init-env.ps1
+```
+
 Build and start everything:
 
 ```bash
