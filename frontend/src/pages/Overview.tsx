@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { api, type SystemStatus } from "../api";
 import { BROKER_NAMES, formatCount, formatTime, MARKET_NAMES } from "../format";
+import { Brief } from "./Copilot";
 
 const SYNC_LABELS: Record<SystemStatus["syncs"][number]["status"], [string, string]> = {
   ok: ["good", "Up to date"],
@@ -22,6 +23,7 @@ export function Overview() {
   return (
     <>
       <h1>Overview</h1>
+      <Brief />
       <section>
         <h2>Contracts matched by broker</h2>
         <p className="muted">

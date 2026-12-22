@@ -1,6 +1,6 @@
-import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDeferredValue, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { type Account, api, type Instrument, type OrderDraft } from "../api";
 import { formatMoney, formatPrice, trimNumber } from "../format";
@@ -25,7 +25,12 @@ export function OrderTicket() {
   const accounts = useAccounts();
   const active = accounts.data?.filter((account) => account.is_active) ?? [];
   const [chosen, setChosen] = useState("");
-  const account = active.find((item) => String(item.id) === chosen) ?? active[0];
+  const [params] = useSearchParams();
+  const draft = useDraft(Number(params.get("draft")) || null);
+  const wanted = chosen || String(draft.data?.account ?? "");
+  const account = active.find((item) => String(item.id) === wanted) ?? active[0];
+  // Its contracts belong to the account that it was written for.
+  const start = draft.data?.account === account?.id ? draft.data : undefined;
   return (
     <>
       <div className="heading">
@@ -40,7 +45,11 @@ export function OrderTicket() {
           First <Link to="/trading/accounts">add a paper account</Link>.
         </p>
       )}
-      {account && (
+      {draft.isLoading && <p className="muted">Loading the draft…</p>}
+      {draft.isError && (
+        <p className="notice bad">The draft could not be opened. {draft.error.message}</p>
+      )}
+      {account && !draft.isLoading && (
         <>
           <label className="row" style={{ alignItems: "center", marginBottom: "1rem" }}>
             Account
@@ -53,19 +62,64 @@ export function OrderTicket() {
               ))}
             </select>
           </label>
-          <Ticket key={account.id} account={account} />
+          {start && (
+            <p className="notice">
+              The co-pilot wrote this draft. Prices may have moved since, so check it before you
+              place it.
+            </p>
+          )}
+          <Ticket key={account.id} account={account} start={start} />
         </>
       )}
     </>
   );
 }
 
-function Ticket({ account }: { account: Account }) {
+interface Start {
+  id: number;
+  account: number;
+  name: string;
+  stop: string;
+  legs: Leg[];
+}
+
+/** An order that the co-pilot wrote, with today's details of its contracts. */
+const useDraft = (id: number | null) =>
+  useQuery({
+    queryKey: ["draft", id],
+    enabled: id !== null,
+    staleTime: Infinity,
+    queryFn: async (): Promise<Start> => {
+      const draft = await api.copilotDraft(id ?? 0);
+      if (draft.kind !== "order") throw new Error("It is not an order");
+      const { body } = draft;
+      const legs = body.legs.map(async (leg): Promise<Leg> => {
+        const instrument = await api.instrument(leg.contract_id);
+        return {
+          instrument,
+          lotSize: Number(instrument.specs[0]?.lot_size ?? 1),
+          side: leg.side,
+          lots: String(leg.lots),
+          limit: trimNumber(body.limit_price ?? ""),
+        };
+      });
+      return {
+        id: draft.id,
+        account: body.account_id,
+        name: body.name,
+        stop: trimNumber(body.stop_loss ?? ""),
+        legs: await Promise.all(legs),
+      };
+    },
+  });
+
+function Ticket({ account, start }: { account: Account; start: Start | undefined }) {
   const navigate = useNavigate();
-  const [legs, setLegs] = useState<Leg[]>([]);
-  const [name, setName] = useState("");
+  const queryClient = useQueryClient();
+  const [legs, setLegs] = useState<Leg[]>(start?.legs ?? []);
+  const [name, setName] = useState(start?.name ?? "");
   const [strategy, setStrategy] = useState("manual");
-  const [stop, setStop] = useState("");
+  const [stop, setStop] = useState(start?.stop ?? "");
   const [keep, setKeep] = useState(false);
   const [minutes, setMinutes] = useState("60");
   const money = account.currency;
@@ -98,8 +152,12 @@ function Ticket({ account }: { account: Account }) {
     mutationFn: async () => ({ content, result: await api.previewOrder(order) }),
   });
   const place = useMutation({
-    mutationFn: () => api.placeOrder({ ...order, key }),
-    onSuccess: () => navigate("/trading/orders"),
+    mutationFn: () => api.placeOrder({ ...order, key, draft_id: start?.id ?? null }),
+    onSuccess: () => {
+      // The co-pilot's draft now shows that it was placed.
+      void queryClient.invalidateQueries({ queryKey: ["chat"] });
+      return navigate("/trading/orders");
+    },
   });
   const checked = preview.data?.content === content ? preview.data.result : null;
   const change = (index: number, update: Partial<Leg>) =>

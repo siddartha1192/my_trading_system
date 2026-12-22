@@ -1197,6 +1197,79 @@ export interface LabLive {
   problem: string | null;
 }
 
+/** The AI co-pilot */
+export interface CopilotSettings {
+  has_key: boolean;
+  model: string | null;
+  is_on: boolean;
+  agreed_by: string | null;
+  agreed_at: string | null;
+  brief_on: boolean;
+  daily_tokens: number;
+  used_today: number;
+}
+
+interface DraftBase {
+  id: number;
+  created_at: string;
+  group_id: number | null; // the order that was placed from it
+}
+
+export interface CopilotOrderDraft extends DraftBase {
+  kind: "order";
+  body: {
+    account_id: number;
+    name: string;
+    stop_loss: string | null;
+    limit_price: string | null;
+    legs: { contract_id: number; side: "buy" | "sell"; lots: number }[];
+  };
+  preview: {
+    account: string;
+    is_live: boolean;
+    currency: Currency;
+    legs: { contract: string; side: "buy" | "sell"; lots: number; price: string | null }[];
+    ok: boolean;
+    failed: string[];
+    margin: string | null;
+    worst: string | null;
+  };
+}
+
+export interface CopilotScanDraft extends DraftBase {
+  kind: "scan";
+  body: { name: string; definition: ScanDefinition };
+  preview: { shares: string; match: "all" | "any"; rules: string[] };
+}
+
+export type CopilotDraft = CopilotOrderDraft | CopilotScanDraft;
+
+export interface CopilotQuestion {
+  id: number;
+  text: string;
+  state: "waiting" | "working" | "done" | "failed" | "cancelled";
+  doing: string | null;
+  answer: string | null;
+  error: string | null;
+  looked_at: { label: string; ok: boolean }[];
+  unchecked: string[];
+  drafts: CopilotDraft[];
+  tokens: number;
+  created_at: string;
+  is_stuck: boolean;
+}
+
+export interface CopilotChatRow {
+  id: number;
+  title: string;
+  brief_day: string | null;
+  created_at: string;
+}
+
+export interface CopilotChat extends CopilotChatRow {
+  questions: CopilotQuestion[];
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -1237,6 +1310,24 @@ const send = <T>(method: "POST" | "PUT" | "PATCH", path: string, body: unknown) 
 
 export const api = {
   me: () => request<{ email: string }>("/auth/me"),
+  copilot: () => request<CopilotSettings>("/copilot/settings"),
+  changeCopilot: (
+    body: Pick<CopilotSettings, "is_on" | "brief_on" | "daily_tokens"> & { agrees: boolean },
+  ) => send<CopilotSettings>("PUT", "/copilot/settings", body),
+  chats: () => request<CopilotChatRow[]>("/copilot/chats"),
+  chat: (id: number) => request<CopilotChat>(`/copilot/chats/${id}`),
+  askCopilot: (chat: number | null, body: { text: string; path: string }) =>
+    send<CopilotChat>(
+      "POST",
+      chat === null ? "/copilot/chats" : `/copilot/chats/${chat}/questions`,
+      body,
+    ),
+  stopQuestion: (id: number) =>
+    request<void>(`/copilot/questions/${id}/cancel`, { method: "POST" }),
+  deleteChat: (id: number) => request<void>(`/copilot/chats/${id}`, { method: "DELETE" }),
+  brief: () => request<CopilotChat | null>("/copilot/brief"),
+  writeBrief: () => request<CopilotChat>("/copilot/brief", { method: "POST" }),
+  copilotDraft: (id: number) => request<CopilotDraft>(`/copilot/drafts/${id}`),
   login: (credentials: { email: string; password: string; code: string }) =>
     send<{ email: string }>("POST", "/auth/login", credentials),
   logout: () => request<void>("/auth/logout", { method: "POST" }),
@@ -1379,7 +1470,7 @@ export const api = {
     send<Account>("PATCH", `/accounts/${id}`, change),
   acceptBroker: (id: number) => send<void>("POST", `/accounts/${id}/accept-broker`, {}),
   previewOrder: (order: OrderDraft) => send<OrderPreview>("POST", "/orders/preview", order),
-  placeOrder: (order: OrderDraft & { key: string }) =>
+  placeOrder: (order: OrderDraft & { key: string; draft_id: number | null }) =>
     send<{ group_id: number; is_new: boolean }>("POST", "/orders", order),
   orders: () => request<OrderGroup[]>("/orders"),
   orderHistory: (id: number) =>

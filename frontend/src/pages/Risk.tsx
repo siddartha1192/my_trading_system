@@ -14,6 +14,7 @@ import {
 } from "../format";
 import { Gain, money, percent, Tile } from "./BacktestReport";
 import { LineChart } from "./charts";
+import { Ask } from "./Copilot";
 import { ACCOUNT_KINDS } from "./Trading";
 
 export function RiskNav() {
@@ -68,6 +69,7 @@ export function Risk() {
                 ))}
               </select>
             </label>
+            <Ask text="Explain my largest risk now, and what would reduce it.">Explain this</Ask>
             <span className="muted small">Updated {formatTime(report.at)}</span>
           </div>
           <Live key={risk.data.scope} report={report} scope={risk.data.scope} />

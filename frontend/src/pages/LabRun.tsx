@@ -23,6 +23,7 @@ import {
   formatPrice,
   formatShort,
 } from "../format";
+import { Ask } from "./Copilot";
 import { Gain, Groups, money, Months, percent, ratio, Tile } from "./BacktestReport";
 import { GainBar, LineChart } from "./charts";
 import { LabForm } from "./LabForm";
@@ -77,6 +78,15 @@ export function LabRun() {
         Version {run.data.version}, {settings.timeframe} bars, {formatDate(settings.first)} to{" "}
         {formatDate(settings.last)}, slippage {settings.slippage_pct}% per order
       </p>
+      {run.data.status === "done" && (
+        <p>
+          <Ask
+            text={`Explain test ${run.data.id} (code) of ${run.data.strategy_name}. Can I trust it, and what should I test next?`}
+          >
+            Explain this test
+          </Ask>
+        </p>
+      )}
       {run.data.status !== "done" ? (
         <Unfinished run={run.data} />
       ) : kind === "test" ? (

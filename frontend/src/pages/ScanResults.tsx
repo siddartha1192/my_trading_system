@@ -1,5 +1,6 @@
 import type { PastResult, ScanMatch } from "../api";
 import { formatChange, formatCount, formatDate, formatTime, formatValue } from "../format";
+import { Ask } from "./Copilot";
 
 const tone = (value: number) => (value >= 0.005 ? "up" : value <= -0.005 ? "down" : undefined);
 
@@ -29,6 +30,7 @@ export function Matches({ matches }: { matches: ScanMatch[] }) {
                   {match.symbol}
                 </a>
                 <div className="muted small">{match.name}</div>
+                <Ask text={`How does ${match.symbol} look technically?`}>Explain</Ask>
               </td>
               <td className="number">{formatValue(Number(match.price), "price")}</td>
               <td className={`number ${tone(match.change ?? 0) ?? ""}`}>

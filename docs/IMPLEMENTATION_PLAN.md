@@ -19,7 +19,7 @@ External facts were checked on 22 December 2026. Items marked **[verify]** could
 | 5 First live broker | Code only | Simulated Fyers and Delta | Everything real: start with 1 lot |
 | 6 TradingView and other brokers | Yes | TradingView: Delta's live prices on paper, with processes killed. Zerodha and Kotak: simulated brokers | An alert from TradingView itself; a login and a 1-lot order at Zerodha and Kotak |
 | 7 Risk and analysis | Mostly | Limits, kill switch and scanner. Risk reports: every figure recalculated separately on simulated NSE positions and Delta's live prices | A daily report compared with a real contract note; open interest and volatility analysis |
-| 8 AI co-pilot | Partly | Writing, converting and explaining strategies, in the lab | Morning brief, risk, order and stock help |
+| 8 AI co-pilot | Yes | Questions, drafts and the morning brief on a simulated NSE day, with **a simulated AI service**; it cannot place an order in any test | The quality of answers with a real AI key; a news source |
 | 9 Hardening | Partly | Daily backup, restored every week as a test | Backup to another machine, monitoring, full recovery on a new server |
 
 **Assumption:** this system trades only your own accounts (and possibly immediate family). Offering it to other people is a different regulatory category; see section 1.
@@ -67,7 +67,7 @@ One Python codebase, run as several small processes. This gives isolation where 
 flowchart LR
   TV[TradingView] --> WH[webhook]
   UI[React dashboard] <--> API[api]
-  AI[copilot] --> API
+  AI[copilot] -->|reads| PG
   FEED[Broker feeds] --> MD[market-data]
   MD --> RD[(Redis: live prices)]
   MD --> PG[(Postgres + TimescaleDB)]
@@ -104,7 +104,7 @@ Built so far: `postgres`, `api`, `scheduler`, `scanner`, `backtester`, `strategy
 | `risk-monitor` | Live P&L, Greeks, limits, kill switch |
 | `backtest-worker` | Backtests, with CPU and memory caps |
 | `scheduler` | Instrument download, reports, backups |
-| `copilot` | AI assistant; holds no broker credentials |
+| `copilot` | Answers questions and writes drafts. Looks things up through a read-only database connection |
 | `postgres`, `redis` | Storage, live cache |
 | `prometheus`, `grafana` | Monitoring and alerts |
 
@@ -218,7 +218,7 @@ I recommend keeping 1-minute candles as well as 3-minute. You can build 3, 5 or 
 | Orders | `order_groups`, `orders`, `order_events`, `fills`, `positions` |
 | Risk | `risk_limits`, `risk_snapshots`, `halts` (kill switch); check results are saved with each order |
 | Backtests | `backtest_runs`, `backtest_trades`, `backtest_metrics` |
-| Other | `webhook_events`, `charge_rates`, `copilot_actions`, `audit_log` |
+| Other | `webhook_events`, `charge_rates`, `copilot_chats`, `copilot_questions`, `copilot_drafts`, `audit_log` |
 
 Two details prevent expensive bugs:
 
@@ -391,7 +391,7 @@ Stops held only in our memory die with the server. So Indian positions also get 
 | Backtests | Explains results, flags overfitting, suggests the next test |
 | Risk | Explains your largest exposure and drafts a hedge |
 | Orders | Explains rejections; turns "sell a 1% wide Nifty condor" into a draft |
-| Stock analysis | Summarises technicals, OI and news for a symbol |
+| Stock analysis | Summarises the technical picture and option open interest. News is not built: it needs a source |
 | Journal | Finds patterns in your past trades |
 
 **Built first: the strategy lab.** You describe a strategy or paste a script. The AI writes Python, which runs in a sealed container, is checked and corrected, and is then shown with its rules in plain words. You test it, change its inputs, let the system look for better ones, and put it to work yourself.
@@ -409,16 +409,32 @@ flowchart LR
 ```
 
 - The code only says what it wants to hold. Fills, costs, stops, sizes and limits are decided outside it.
-- The AI sees your words, the code and test summaries. It never sees keys, balances or orders.
+- In the lab, the AI sees your words, the code and test summaries. It never sees keys, balances or orders.
 - Real money needs a finished test of exactly the same version, symbol and inputs, and a strategy that uses later prices is refused.
+
+**Built second: the co-pilot.** A panel on every page answers questions and prepares drafts. It only starts after you agree to what is sent.
+
+```mermaid
+flowchart LR
+  You -->|question| Queue[(copilot_questions)] --> Copilot[copilot]
+  Copilot <-->|question, results| AI[Claude API]
+  Copilot -->|19 fixed functions, read-only| DB[(Postgres)]
+  Copilot -->|answer, with its figures checked| You
+  Copilot -->|draft| Form[order form or scanner]
+  Form -->|your click| Risk[risk checks, orders]
+```
+
+- Questions wait in Postgres, so a restart answers them again. A question can be stopped.
+- Between questions only the text of earlier answers is sent. Figures are looked up again, so an old price is never reused.
+- Input, output and cached tokens all count towards a daily limit.
 
 **Guardrails**
 
-- It works through a fixed list of functions, not raw database access.
-- Figures come from our calculations, never from the model's own arithmetic.
-- Drafts need your click, then pass the normal risk gate.
+- It works through a fixed list of functions, not raw database access, and Postgres refuses any change on that connection.
+- Figures come from our calculations, never from the model's own arithmetic. Each figure in an answer is searched in the looked-up data, sent back once if it is missing, and then marked for you.
+- Drafts need your click, then pass the normal risk gate. The order remembers which draft it came from.
 - It cannot change risk limits or turn off the kill switch.
-- News text is treated as untrusted, since it could contain hidden instructions.
+- Names, broker messages and alert texts are treated as untrusted, since they could contain hidden instructions. Even an AI that follows them has nothing to trade with.
 - If the AI service is down, trading is unaffected.
 
 ---
@@ -479,7 +495,7 @@ Each phase ends with something usable and a test it must pass. The dashboard gro
 | 5 | **First live broker (code built, nothing real tested)** | Fyers live at 1 lot, reconciliation, live risk screen | 20 trading days with zero unexplained differences |
 | 6 | **TradingView and multi-broker (built, nothing real tested)** | Webhooks, Zerodha, Kotak, Delta live, order fan-out | One alert places correctly in all accounts |
 | 7 | **Risk and analysis (risk reports built)** | Stress grid, daily reports, OI and volatility analysis | Daily report matches broker statements |
-| 8 | **AI co-pilot (strategy lab built)** | Section 8 | Cannot place an order in any test |
+| 8 | **AI co-pilot (built)** | Section 8 | Cannot place an order in any test |
 | 9 | **Hardening** | Disaster recovery, monitoring, scaling size up | Full restore on a new server succeeds |
 
 **Why this order:** data recording starts early because lost days may not come back, and backups start with it. The scanner comes next because it needs only market data and is useful before any order is placed. The order engine is proven on paper and testnet before real money. AI comes late because it needs real data and working functions to be useful.
@@ -491,8 +507,8 @@ compose.yaml      every container
 backend/
   trading/        built: core, auth, instruments, api, scheduler, cli
                   market_data, fyers, indicators, scanner, orders, backtest,
-                  autorun, signals, brokers, lab, sandbox
-                  next:  reports, copilot
+                  autorun, signals, brokers, lab, sandbox, copilot
+                  next:  monitoring, volatility analysis
   migrations/     database changes
   tests/
 frontend/         React dashboard and web server

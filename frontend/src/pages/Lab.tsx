@@ -340,8 +340,10 @@ export function AiSettings() {
         Each request is charged to that account.
       </p>
       <p className="muted">
-        The AI receives your descriptions, scripts, strategy code and summaries of its tests. It
-        never receives broker keys, balances or orders, and it cannot place an order.
+        For the Strategy lab, the AI receives your descriptions, scripts, strategy code and
+        summaries of its tests. It only sees balances, positions and orders if you also switch on
+        the <Link to="/copilot">co-pilot</Link>, which uses the same key. It never receives broker
+        keys, and it cannot place an order.
       </p>
       {model && (
         <section>

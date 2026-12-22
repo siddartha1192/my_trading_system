@@ -17,7 +17,8 @@ export const MARKET_NAMES: Record<Market, string> = { india: "India", crypto: "C
 
 /** Drop the padding zeros the database adds: "65.00000000" becomes "65". */
 export const trimNumber = (value: string) =>
-  value.includes(".") ? value.replace(/\.?0+$/, "") : value;
+  // Very small numbers, zero among them, can arrive as "0E-8".
+  /e/i.test(value) ? String(Number(value)) : value.includes(".") ? value.replace(/\.?0+$/, "") : value;
 
 export const formatCount = (value: number) => value.toLocaleString("en-IN");
 

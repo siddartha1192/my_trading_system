@@ -22,6 +22,7 @@ import {
   monthName,
   WEEKDAYS,
 } from "../format";
+import { Ask } from "./Copilot";
 import { GainBar, LineChart } from "./charts";
 
 const REASONS: Record<string, string> = {
@@ -74,6 +75,15 @@ export function BacktestReport() {
         {definition.underlying}, {formatDate(period.first_day)} to {formatDate(period.last_day)},
         slippage {period.slippage_pct}% per order
       </p>
+      {run.data.status === "done" && (
+        <p>
+          <Ask
+            text={`Explain test ${run.data.id} (options) of ${run.data.strategy_name}. Can I trust it, and what should I test next?`}
+          >
+            Explain this test
+          </Ask>
+        </p>
+      )}
       {run.data.status !== "done" ? (
         <Unfinished run={run.data} />
       ) : run.data.kind === "test" ? (

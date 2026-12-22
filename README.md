@@ -12,6 +12,7 @@ One system for trading and analysis across Fyers, Zerodha, Kotak Neo and Delta E
 - **TradingView alerts:** an alert opens, turns or closes a share, future, option or saved option strategy on one or more accounts. Tested through the web address on Delta's live prices, and against a simulated Fyers. **No alert from TradingView itself has been received yet.**
 - **Strategy lab with AI:** describe a strategy or paste one you have, test it, find its best inputs, and trade it on paper or live. Tests and paper trading ran on Delta's real prices, and on NSE shares, Nifty and Bank Nifty with a simulated Fyers. **The AI has only been tested against a simulated service**, because it needs your key.
 - **Risk reports:** what a market jump would cost now, Greeks, Value at Risk, how much of each limit is used, and a report for every day. Checked by calculating the same figures separately, on simulated NSE positions and on Delta's live prices. **No daily report has been compared with a real contract note yet.**
+- **AI co-pilot:** ask about your accounts, risk, orders, tests and shares on any page, get a morning brief, and let it prepare orders and scans. It can read and draft, never trade. Used on a simulated NSE day with **a simulated AI service**, because it needs your key.
 - **Real accounts:** Fyers, Zerodha, Kotak Neo and Delta. They start switched off, with at most 1 lot per order.
 - **Strategies that run by themselves:** a tested strategy enters, stops, re-enters and exits by itself at live prices, and each day is compared with a backtest of the same day. It is tested on Delta's live prices, **not yet with real Fyers prices**.
 
@@ -197,6 +198,21 @@ The main figures are saved every 3 minutes. After the close, a summary arrives a
 - **Everything moves together** in the table for the whole account. One index can also move alone, so look at each one too.
 - **New holdings** have no Value at Risk until their past prices are downloaded, usually within a minute.
 - **It reports, it does not block.** Your limits under **Accounts and limits** are what stops new trades. A sudden gap can cost more than any of them.
+
+## Ask the co-pilot
+
+**Co-pilot** in the header opens a panel beside any page. Ask in your own words, such as "Why am I down today?", "How does SBIN look?" or "Draft a Nifty iron condor for the next expiry". **Explain** buttons ask about what is next to them: a refused order, a test, a risk report, a day or a share.
+
+1. Add an AI key under **Strategy lab → AI settings**. It is the same key.
+2. Open **Co-pilot → Settings**, read what is sent to the AI service, and switch it on.
+3. Tick the morning brief if you want one at 08:40 on trading days. It is also sent as an alert, and to Telegram if that is connected.
+
+- **It cannot trade.** It has no function that places, changes or cancels an order, or that changes a limit or the kill switch. Its look-ups use a read-only database connection.
+- **A draft is a filled-in form.** Open it, press **Check order**, and place it yourself. The same risk checks run as for any other order.
+- **Figures are checked.** Every figure in an answer is searched in the data that was looked up for it. What cannot be found is sent back once, and is then shown to you with a warning. This finds invented figures. It does not find a right figure used in a wrong sentence, so check before you act.
+- **It does not know the news** and does not predict prices.
+- **Cost:** Anthropic charges your key. There is a daily limit on tokens, 1,000,000 unless you change it. One question used 8,000 to 25,000 in our tests with a simulated AI. Real answers can use more.
+- **What is sent:** your question and the balances, positions, orders, test results or prices that it needs. Keys, logins and e-mail addresses are never sent. Do not type secrets into a question.
 
 ## Trade real money
 

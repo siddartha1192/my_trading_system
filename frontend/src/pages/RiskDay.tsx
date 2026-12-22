@@ -10,6 +10,7 @@ import {
   todayInIndia,
   trimNumber,
 } from "../format";
+import { Ask } from "./Copilot";
 import { Gain, Tile } from "./BacktestReport";
 import { DayChart, RiskNav } from "./Risk";
 import { useAccounts } from "./Trading";
@@ -110,6 +111,9 @@ export function RiskDay() {
           >
             Day after
           </button>
+          <Ask text={`Explain the result of account ${account.id} (${account.name}) on ${day}.`}>
+            Explain this day
+          </Ask>
         </div>
       )}
       {report.isError && (
