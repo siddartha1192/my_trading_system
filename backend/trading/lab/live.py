@@ -46,21 +46,9 @@ _WAIT_FOR_BAR = timedelta(seconds=20)
 LATE = timedelta(seconds=90)
 _RETRY = timedelta(seconds=15)
 _CLOSED_ELSEWHERE = timedelta(seconds=60)
-_WARM_UP_BARS = 3000
 _LEVELS = ("stop", "target", "stop_distance", "target_distance", "trail_distance")
 
 type LastPrices = Callable[[list[Instruments]], dict[str, float]]
-
-
-def first_day(settings: MarketSettings, today: date, *, is_india: bool) -> date:
-    """Enough history for slow averages to settle, and the same start every time."""
-    if settings.minutes >= 1440:
-        return today - timedelta(days=365 * 4)
-    a_day = -(-(INDIA_CLOSES - INDIA_OPENS) // settings.minutes) if is_india else 1440
-    if not is_india:
-        a_day = 1440 // settings.minutes
-    days = _WARM_UP_BARS / a_day * (1.5 if is_india else 1)
-    return today - timedelta(days=int(days) + 5)
 
 
 @dataclass(frozen=True)

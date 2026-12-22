@@ -10,7 +10,7 @@ One system for trading and analysis across Fyers, Zerodha, Kotak Neo and Delta E
 - **Order engine:** paper trading at live prices and Delta's testnet, with multi-leg orders, a queue that survives crashes, risk limits and a kill switch. Paper trading is tested on Delta's live prices. **Real testnet orders and Indian prices are not tested yet**, because both need your logins.
 - **Option backtesting:** a strategy builder, minute-by-minute replay with charges and slippage, and reports. BTC and ETH use Delta's real past prices. **Indian options are tested only against a simulated Fyers**, and need your login.
 - **TradingView alerts:** an alert opens, turns or closes a share, future, option or saved option strategy on one or more accounts. Tested through the web address on Delta's live prices, and against a simulated Fyers. **No alert from TradingView itself has been received yet.**
-- **Strategy lab with AI:** describe a strategy or paste one you have, test it, find its best inputs, and trade it on paper or live. Tests and paper trading ran on Delta's real prices. **The AI has only been tested against a simulated service**, because it needs your key.
+- **Strategy lab with AI:** describe a strategy or paste one you have, test it, find its best inputs, and trade it on paper or live. Tests and paper trading ran on Delta's real prices, and on NSE shares, Nifty and Bank Nifty with a simulated Fyers. **The AI has only been tested against a simulated service**, because it needs your key.
 - **Real accounts:** Fyers, Zerodha, Kotak Neo and Delta. They start switched off, with at most 1 lot per order.
 - **Strategies that run by themselves:** a tested strategy enters, stops, re-enters and exits by itself at live prices, and each day is compared with a backtest of the same day. It is tested on Delta's live prices, **not yet with real Fyers prices**.
 
@@ -112,6 +112,9 @@ You can skip steps 1 to 3 with an example or your own Python code.
 | Prices | Fyers, with today's login | Delta, no login needed |
 | Bars | 3 minutes to 1 day | 3 minutes to 1 day |
 
+- **Shares are long only.** NSE shares are bought first and sold later. To trade the short side too, choose Futures. They need only a margin, so their size is set in lots: one Nifty lot is worth far more than ₹5 lakh.
+- **An index has no volume.** Rules that use volume or VWAP need a share.
+- **The first day of a test** already has its averages. Earlier prices are loaded for them, exactly as in live trading. A test stops trading when the account no longer has the money or margin.
 - **Options:** ask for them in the same place. A strategy with fixed times, such as a 9:20 straddle, opens under **Backtests**. A signal can also start a saved option strategy when you go live.
 - **Same rules live.** When a bar ends, the same code is asked what it wants, and the order goes out at once. Stops and targets are watched between bars.
 - **When you switch it on,** it waits for the next new signal. It does not join a trade in the middle.
@@ -119,6 +122,12 @@ You can skip steps 1 to 3 with an example or your own Python code.
 - **Real money** needs a finished test of exactly the same version, symbol and inputs.
 - **Best inputs are often luck.** If a check fails, believe the check.
 - **What the AI receives:** your words, scripts, strategy code and test summaries. It never receives keys, balances or orders, and it cannot trade.
+
+### What happens on the NSE
+
+- **Closing auction.** Since 7 December 2026, normal trading in shares ends at 15:30, and shares with futures have [a closing auction until 15:45](https://fyers.in/notice-board/revision-in-closing-auction-session-cas-timings-and-derivatives-trading-hours). This system does not trade shares in the auction. Futures and options trade until 15:45, and index contracts until 15:30 on their last day.
+- **Moving to the next month.** On the last day of a future, from 14:45, a strategy or alert that holds it closes it and opens the next month's on the same side. If the new trade is not allowed at that moment, the old one is left to end.
+- **Delivery.** Futures and options on shares end in shares, not in money. From 15:00 on their last day the system closes them and opens no new ones, and tells you.
 
 ## Backtest an option strategy
 
@@ -247,7 +256,8 @@ deploy/check-sandbox.sh
 
 - Margin for Indian trades is an estimate, and paper trades on Indian options settle at an estimated price on expiry day.
 - Paper orders fill at the price on offer, but real orders also move the market and wait in line, so real results will be somewhat worse.
-- Shares are charged as delivery trades, even when sold the same day.
+- Live and paper trades in shares are charged as delivery trades, even when sold the same day. Tests in the strategy lab use the cheaper same-day charges for those.
+- Shares cannot be sold short for a day (intraday margin orders). Use the future.
 - Fyers does not report its charges per order, so they are calculated from its published rates.
 - Zerodha and Kotak are used for orders only. Charts, backtests and signals use prices from Fyers or Delta.
 - In the strategy lab, futures are tested on the price of their share or index, funding payments of crypto perpetuals are left out, and Zerodha's and Kotak's depository charge on selling shares is not counted.

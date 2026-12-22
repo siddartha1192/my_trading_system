@@ -20,8 +20,7 @@ from trading.instruments.models import Market as Region
 from trading.lab import ai
 from trading.lab.ai import AiFailed, Claude, MakeClaude
 from trading.lab.examples import EXAMPLES
-from trading.lab.live import first_day
-from trading.lab.market import look_up
+from trading.lab.market import cannot_trade, look_up
 from trading.lab.models import (
     AiSettings,
     LabLive,
@@ -30,6 +29,7 @@ from trading.lab.models import (
     LabStrategy,
     LabVersion,
 )
+from trading.lab.prices import warm_from
 from trading.lab.settings import Market, SearchSettings, TestSettings, fit_values
 from trading.lab.trial import try_out
 from trading.lab.writer import add_version
@@ -487,6 +487,8 @@ def start(db: Db, user: CurrentUser, version_id: int, body: RunIn) -> dict[str, 
             body.settings
         )
         settings.values = fit_values(version.inputs, settings.values)
+        if (why := cannot_trade(settings)) is not None:
+            raise ValueError(why)
         look_up(db, settings, datetime.now(UTC))
     except (ValueError, HistoryError) as exc:
         raise _problem(exc) from None
@@ -623,6 +625,8 @@ def go_live(db: Db, user: CurrentUser, version_id: int, body: GoLiveIn) -> dict[
     settings = body.settings
     try:
         settings.values = fit_values(version.inputs, settings.values)
+        if (why := cannot_trade(settings)) is not None:
+            raise ValueError(why)
         item = look_up(db, settings, now)
     except (ValueError, HistoryError) as exc:
         raise _problem(exc) from None
@@ -659,7 +663,7 @@ def go_live(db: Db, user: CurrentUser, version_id: int, body: GoLiveIn) -> dict[
             signal_id=signal.id,
             version_id=version.id,
             settings=settings.model_dump(mode="json"),
-            since=first_day(settings, today, is_india=item.is_india),
+            since=warm_from(settings, today, is_india=item.is_india),
         )
     )
     record(db, user.email, "lab.went_live", signal=signal.id, version=version.id)

@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -18,8 +18,15 @@ from trading.instruments.models import (
     Market,
 )
 from trading.instruments.service import blocked_reason
-from trading.market_data.calendar import is_trading_day
+from trading.market_data.calendar import CLOSE, is_trading_day
 from trading.market_data.universe import trading_hours
+
+INDICES = frozenset(
+    {"NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50", "SENSEX", "BANKEX"}
+)
+# Contracts on a share are closed at this time on their last day. Whoever still holds one at
+# the end has to deliver or take the shares themselves, worth many times its margin.
+BEFORE_DELIVERY = time(15, 0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +53,19 @@ class Contract:
     def is_option(self) -> bool:
         return self.kind == Kind.OPTION
 
+    @property
+    def is_delivered(self) -> bool:
+        """A future or option on a share, which ends in shares and not in money."""
+        return (
+            self.market == Market.INDIA
+            and self.kind in (Kind.FUTURE, Kind.OPTION)
+            and self.underlying not in INDICES
+        )
+
+    def is_near_delivery(self, now: datetime) -> bool:
+        local = now.astimezone(IST)
+        return self.is_delivered and self.expiry == local.date() and local.time() >= BEFORE_DELIVERY
+
     def closed_reason(self, now: datetime) -> str | None:
         """Why it cannot be traded at this moment, or None."""
         if self.expires_at is not None and self.expires_at <= now:
@@ -54,6 +74,10 @@ class Contract:
             return None
         local = now.astimezone(IST)
         opens, closes = trading_hours(self.trading_session)
+        if self.kind == Kind.EQUITY:
+            # Shares with futures are listed until 15:40, but normal trading ends at 15:30. The
+            # closing auction after that has other rules, and takes no immediate orders.
+            closes = min(closes, CLOSE)
         if not is_trading_day(local.date()) or not opens <= local.time() < closes:
             return "The market is closed"
         return None

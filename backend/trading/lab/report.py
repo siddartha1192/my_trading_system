@@ -1,5 +1,6 @@
 """Turns a test into numbers that a person can judge."""
 
+import re
 from collections import defaultdict
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -11,7 +12,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from trading.lab.bars import Bars, date_of
-from trading.lab.engine import Outcome, Trade
+from trading.lab.engine import Outcome, Trade, begins
 from trading.lab.market import Instruments
 from trading.lab.settings import TestSettings
 
@@ -32,6 +33,7 @@ def build(
     later_bars_used: bool,
 ) -> dict[str, Any]:
     trades = outcome.trades
+    bars = bars.part(begins(bars, settings), len(bars))
     summary = summarise(outcome, item)
     summary["hold_pct"] = float(bars.close[-1] / bars.open[0] - 1) * 100
     held = sum(trade.exited - trade.entered + 1 for trade in trades)
@@ -57,6 +59,7 @@ def build(
         "trades": [_row(trade) for trade in trades[-_TRADES_KEPT:]],
         "later_bars_used": later_bars_used,
         "too_small": outcome.too_small,
+        "lot_value": float(bars.close[-1]) * item.lot,
     }
     report["checks"] = _checks(outcome, item, settings, report)
     return report
@@ -278,28 +281,28 @@ def _checks(
             )
         )
     if outcome.too_small:
-        found.append(
-            check(
-                "Capital was enough",
-                False,
-                f"{outcome.too_small} trades were left out, because the money did not cover one"
-                f" {'share' if item.trade_as == 'shares' else 'lot'}",
+        unit, value = "share" if item.trade_as == "shares" else "lot", report["lot_value"]
+        if settings.size_by == "lots":
+            why = (
+                f"the account did not have the {value * settings.size * item.margin:,.0f} or so"
+                " that a trade needs. Choose more capital or a smaller size"
             )
-        )
+        else:
+            why = (
+                f"{settings.size:g}% of the money is less than one {unit}, worth about"
+                f" {value:,.0f}. Choose more capital, or a number of {unit}s as the size"
+            )
+        detail = f"{outcome.too_small} trades were left out, because {why}"
+        found.append(check("Capital was enough", False, detail))
     if float(outcome.curve.min()) <= 0:
         found.append(check("Capital was enough", False, "It lost all of the capital"))
-    if (
-        item.trade_as == "shares"
-        and (most := max((trade.units * trade.entry_price for trade in trades), default=0.0))
-        > max(outcome.capital, float(outcome.curve.max())) * 1.01
-    ):
-        found.append(
-            check("Capital was enough", False, f"It bought shares worth {most:,.0f} at one time")
-        )
     return found
 
 
-def notes(item: Instruments, settings: TestSettings) -> list[str]:
+_VOLUME = re.compile(r"\b(volume|vwap|vwma|obv|mfi)\b", re.IGNORECASE)
+
+
+def notes(item: Instruments, settings: TestSettings, code: str) -> list[str]:
     """What the test leaves out, for this market."""
     said = []
     if item.trade_as == "futures":
@@ -307,10 +310,13 @@ def notes(item: Instruments, settings: TestSettings) -> list[str]:
             "It uses the prices of the share or index itself. A future costs a little more or"
             " less, and moving to the next month costs extra."
         )
+    if item.is_india and not item.is_share and _VOLUME.search(code):
+        said.append(
+            "An index has no volume. Rules of this strategy that use volume or VWAP cannot work"
+            " on it, so test it on a share."
+        )
     if item.trade_as == "perpetual":
         said.append("Funding payments of the perpetual are left out.")
-    if item.trade_as == "shares" and settings.direction != "long":
-        said.append("Short trades in shares end each day, as India requires.")
     if settings.size_by == "capital" and settings.size > 100:
         said.append("It uses more than the capital, which a margin call could end early.")
     return said

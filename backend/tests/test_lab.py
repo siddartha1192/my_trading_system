@@ -2,6 +2,7 @@
 
 import threading
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import date
 from typing import Any
 
@@ -20,9 +21,9 @@ from tests.lab_market import (
     bitcoin_test,
 )
 from tests.test_sandbox import some_bars
-from trading.lab.bars import Bars
+from trading.lab.bars import Bars, date_of
 from trading.lab.engine import Outcome, simulate
-from trading.lab.market import Costs, Instruments, look_up
+from trading.lab.market import Costs, Instruments, cannot_trade, look_up
 from trading.lab.models import LabCandles, LabRun, LabStrategy, LabVersion
 from trading.lab.prices import BarStore
 from trading.lab.search import axes
@@ -36,7 +37,7 @@ SHARE = Instruments(
 )  # fmt: skip
 PERPETUAL = Instruments(
     2, "BTCUSD", "delta", "BTCUSD", False, "USD", False, "perpetual", 0.001, "contracts",
-    Costs(0.00059, 0.00059), Costs(0.00059, 0.00059),
+    Costs(0.00059, 0.00059), Costs(0.00059, 0.00059), 0.1,
 )  # fmt: skip
 
 
@@ -94,6 +95,9 @@ def by_hand(
         minute = int(bars.local[i] % 1440)
         late = test.close_at is not None and minute >= test.close_at
         opened = float(bars.open[i])
+        if date_of(bars.days[i]) < test.first:
+            seen = side
+            continue
         if trade is not None:
             if side != trade["side"]:
                 leave(i, opened, "signal")
@@ -102,6 +106,8 @@ def by_hand(
         again = want.entry is not None and bool(want.entry[i - 1])
         if trade is None and side != 0 and (side != seen or again) and not late:
             lots = np.floor(money * test.size / 100 / (opened * item.lot) + 1e-9)
+            if lots * item.lot * opened * item.margin > money:
+                lots = 0
             if lots > 0:
                 trade = {
                     "side": side, "bar": i, "units": lots * item.lot, "price": opened,
@@ -138,8 +144,7 @@ def by_hand(
                 leave(i, max(target, opened) if side > 0 else min(target, opened), "target")
                 continue
         trade["best"] = max(trade["best"], best) if side > 0 else min(trade["best"], best)
-        shorts_end = item.trade_as == "shares" and side < 0
-        if last_of_day and (test.close_at is not None or shorts_end):
+        if last_of_day and test.close_at is not None:
             leave(i, float(bars.close[i]), "day_end")
         elif i == count - 1:
             leave(i, float(bars.close[i]), "test_end")
@@ -185,12 +190,15 @@ def test_the_simulation_agrees_with_one_done_by_hand(seed: int) -> None:
         direction=["both", "both", "long", "short"][seed % 4],
         close_at=915 if is_india and seed % 2 else None,
         trade_as="shares" if is_india else "perpetual",
-        size=[100, 50, 300][seed % 3],
+        size=[100, 50, 80 if is_india else 300][seed % 3],
+        # Every fifth starts two days after the first price
+        first=date_of(bars.days[0] + (2 if seed % 5 == 0 else 0)),
+        last="2030-01-01",
     )
     item = SHARE if is_india else PERPETUAL
     outcome = simulate(bars, want, item, test)
     expected = by_hand(bars, want, item, test)
-    assert len(expected) > 5
+    assert len(expected) > (0 if seed % 5 == 0 else 5)
     assert rows(outcome) == expected
     # The curve ends with the capital and everything that was made.
     total = test.capital + sum(trade.net for trade in outcome.trades)
@@ -394,6 +402,33 @@ def test_what_a_share_costs(db: Session) -> None:
     assert both == pytest.approx(82.7, abs=0.5)
     with pytest.raises(Exception, match="no futures"):
         look_up(db, settings(instrument_id=item.id, trade_as="futures"), NOW)
+
+
+def test_a_trade_needs_its_margin() -> None:
+    """An account that has lost too much for the margin of a lot stops trading."""
+    n = np.arange(200)
+    starts = n * 5 + 29_900_000
+    # Ten times: up to 20,000, in at the next bar, out at 19,900
+    price = np.where(n % 20 < 10, 20_000.0, 19_900.0)
+    bars = Bars(True, starts, starts + 5, price, price, price, price, price * 0)
+    want = wishes((n % 20 < 10).astype(int))
+    nifty = replace(SHARE, trade_as="futures", lot=65.0, margin=0.15)
+    outcome = simulate(bars, want, nifty, settings(capital=230_000, size_by="lots", size=1))
+    # A lot is worth 13,00,000, and needs 1,95,000.
+    assert 3 <= len(outcome.trades) <= 5
+    assert outcome.too_small == 10 - len(outcome.trades)
+    assert outcome.money[-1] < 195_000
+    # The same with a size that never covers a whole lot
+    outcome = simulate(bars, want, nifty, settings(capital=230_000))
+    assert (len(outcome.trades), outcome.too_small) == (0, 10)
+
+
+def test_shares_are_only_bought() -> None:
+    wanted = settings(direction="both")
+    assert "before they are bought" in (cannot_trade(wanted) or "")
+    assert "100%" in (cannot_trade(settings(direction="long", size=200)) or "")
+    assert cannot_trade(settings(direction="long")) is None
+    assert cannot_trade(settings(direction="short", trade_as="futures")) is None
 
 
 def test_dates(db: Session) -> None:

@@ -64,7 +64,7 @@ export function StrategyEditor() {
   }
   if (!options.data || (id !== "new" && !saved.data)) return <p className="muted">Loading…</p>;
 
-  const on = options.data.underlyings.find((item) => item.key === (search.get("on") ?? "BTC"));
+  const on = options.data.underlyings.find((item) => item.key === (search.get("on") ?? "NIFTY"));
   const template = on?.templates[Number(search.get("template") ?? -1)];
   const example = on?.templates[0]?.definition;
   if (!on || !example) return <p className="notice bad">Nothing is known about this underlying.</p>;

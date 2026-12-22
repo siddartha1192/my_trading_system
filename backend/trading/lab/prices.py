@@ -19,9 +19,10 @@ from sqlalchemy.orm import Session
 from trading.backtest.history import HistoryError, Stopped
 from trading.backtest.sources import DeltaSource, FyersSource
 from trading.core.config import IST
-from trading.lab.bars import INDIA_OPENS, Bars, day_number
+from trading.lab.bars import INDIA_CLOSES, INDIA_OPENS, Bars, day_number
 from trading.lab.market import Instruments
 from trading.lab.models import LabCandles
+from trading.lab.settings import Market as MarketSettings
 
 type Rows = NDArray[np.float64]  # opening minute since 1970, open, high, low, close, volume
 type Progress = Callable[[float, str], None]
@@ -31,7 +32,20 @@ _DELTA_NAMES = {
 }  # fmt: skip
 _DELTA_POINTS = 3900  # it gives 4,000 at most
 _EMPTY = np.empty((0, 6))
+_WARM_UP_BARS = 3000
 FIRST = {"delta": date(2023, 12, 18), "fyers": date(2017, 7, 3)}
+
+
+def warm_from(settings: MarketSettings, first: date, *, is_india: bool) -> date:
+    """Enough history for slow averages to settle, and the same start every time.
+
+    A test and a live strategy both read this much from before their first day.
+    """
+    if settings.minutes >= 1440:
+        return first - timedelta(days=365 * 4)
+    a_day = (INDIA_CLOSES - INDIA_OPENS if is_india else 1440) / settings.minutes
+    days = _WARM_UP_BARS / a_day * (1.5 if is_india else 1)
+    return first - timedelta(days=int(days) + 5)
 
 
 def _nothing(_: float, __: str) -> None:

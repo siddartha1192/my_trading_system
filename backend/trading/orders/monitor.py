@@ -102,6 +102,7 @@ class Monitor:
             account = session.get_one(Account, account_id)
             limits = session.get_one(RiskLimits, account_id)
             self._check_stops(session, account, now)
+            self._avoid_delivery(session, account, now)
             summary = summarise(session, account, now)
             if not summary.account.is_stale:
                 account.peak_equity = max(account.peak_equity, summary.account.equity)
@@ -140,6 +141,24 @@ class Monitor:
             )
         else:
             clear_problem(session, account, "old_prices")
+
+    def _avoid_delivery(self, session: Session, account: Account, now: datetime) -> None:
+        """Close trades in share futures and options before they turn into shares."""
+        held = session.execute(
+            select(Trade, Position.instrument_id)
+            .join(Position, Position.trade_id == Trade.id)
+            .where(Trade.account_id == account.id, Position.quantity != 0)
+        ).tuples()
+        for trade, instrument_id in held.all():
+            contract = contracts.load(session, [instrument_id], now)[instrument_id]
+            if not contract.is_near_delivery(now) or contract.closed_reason(now):
+                continue
+            note = f"{contract.key} ends in delivery of the shares today"
+            _, is_new = request_exit(
+                session, trade, source="delivery", by="system", note=note, now=now
+            )
+            if is_new:
+                raise_alert(session, f"{trade.name}: closed before delivery", f"{note}.")
 
     def _check_losses(
         self,

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from trading.lab.bars import Bars
+from trading.lab.bars import Bars, day_number
 from trading.lab.market import Instruments
 from trading.lab.settings import TestSettings
 from trading.sandbox.client import Wishes
@@ -57,6 +57,11 @@ class Outcome:
         return np.diff(self.money, prepend=self.capital)
 
 
+def begins(bars: Bars, settings: TestSettings) -> int:
+    """The first bar of the test. The ones before it only let averages settle."""
+    return int(np.searchsorted(bars.days, day_number(settings.first)))
+
+
 def simulate(bars: Bars, wishes: Wishes, item: Instruments, settings: TestSettings) -> Outcome:
     count = len(bars)
     position = wishes.position.astype(np.int64)
@@ -71,10 +76,12 @@ def simulate(bars: Bars, wishes: Wishes, item: Instruments, settings: TestSettin
         fresh[1:] = held[1:] != held[:-1]
         if wishes.entry is not None:
             fresh[1:] |= wishes.entry[:-1] & (held[1:] != 0)
+    # A trade that would have begun before the test is not joined halfway, as in live trading.
+    begin = begins(bars, settings)
+    fresh[:begin] = False
     changes = np.flatnonzero(np.r_[held[1:] != held[:-1], True]) + 1 if count else held
     chances = np.flatnonzero(fresh & (held != 0))
     closing = _closing(bars, settings.close_at) if settings.close_at is not None else None
-    day_ends = _closing(bars, None) if item.no_overnight_shorts else None
 
     money, trades, too_small = settings.capital, [], 0
     open_pnl = np.zeros(count)
@@ -87,22 +94,20 @@ def simulate(bars: Bars, wishes: Wishes, item: Instruments, settings: TestSettin
         # The bar at whose open the strategy no longer wants this.
         until = int(changes[np.searchsorted(changes, start, side="right")])
         end, exit_at_close, reason = until, False, "signal"
-        for limits in (closing, day_ends if side < 0 else None):
-            if limits is None:
-                continue
-            last, at_close = limits
+        if closing is not None:
+            last, at_close = closing
             if last[start] < start:
-                end = -1  # too late in the day to begin
-                break
+                continue  # too late in the day to begin
             if last[start] < end:
                 end, exit_at_close, reason = int(last[start]), bool(at_close[start]), "day_end"
-        if end < 0 or (end == start and not exit_at_close):
+        if end == start and not exit_at_close:
             continue
         if end >= count and not exit_at_close:
             end, exit_at_close, reason = count - 1, True, "test_end"
         price = float(bars.open[start])
         units = _units(settings, item, money, price)
-        if units <= 0:
+        # A broker takes no trade that the money left in the account does not cover.
+        if units <= 0 or units * price * item.margin > money * (1 + 1e-9):
             too_small += 1
             continue
         # The bars during which stops are watched
@@ -125,9 +130,9 @@ def simulate(bars: Bars, wishes: Wishes, item: Instruments, settings: TestSettin
         banked[end] += trade.net
         money += trade.net
         free_from = end + 1 if hit is not None or exit_at_close else end
-    days = bars.days
-    last = np.flatnonzero(np.r_[days[1:] != days[:-1], True]) if count else days
-    curve = settings.capital + np.cumsum(banked) + open_pnl
+    days = bars.days[begin:]
+    last = np.flatnonzero(np.r_[days[1:] != days[:-1], True]) if len(days) else days
+    curve = (settings.capital + np.cumsum(banked) + open_pnl)[begin:]
     return Outcome(trades, days[last], curve[last], curve, settings.capital, too_small)
 
 
@@ -139,18 +144,16 @@ def _units(settings: TestSettings, item: Instruments, money: float, price: float
     return float(np.floor(lots + 1e-9)) * item.lot if lots > 0 else 0.0
 
 
-def _closing(bars: Bars, close_at: int | None) -> tuple[NDArray[np.int64], NDArray[np.bool_]]:
+def _closing(bars: Bars, close_at: int) -> tuple[NDArray[np.int64], NDArray[np.bool_]]:
     """For each bar, the bar that ends its day's trading, and whether at its close.
 
     It is the first bar that opens at the closing time. If the day has none, trades end with
-    its last bar. Without a closing time every day ends with its last bar.
+    its last bar.
     """
     days, count = bars.days, len(bars)
     number = np.cumsum(np.r_[False, days[1:] != days[:-1]]) if count else days
     ends = np.flatnonzero(np.r_[days[1:] != days[:-1], True]) if count else days
-    last, at_close = ends[number], np.ones(count, dtype=bool)
-    if close_at is None:
-        return last, at_close
+    last = ends[number]
     late = np.flatnonzero(bars.local % 1440 >= close_at)
     first_late = np.full(len(ends), -1, dtype=np.int64)
     first_late[number[late[::-1]]] = late[::-1]  # the earliest one is written last

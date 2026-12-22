@@ -313,5 +313,5 @@ def test_strategies_are_checked(user: TestClient) -> None:
     assert save("B", trail=True) == 422
     options = user.get("/api/backtests/options").json()
     assert options["fyers"] == "none"
-    assert [item["key"] for item in options["underlyings"]][:3] == ["BTC", "ETH", "NIFTY"]
+    assert [item["key"] for item in options["underlyings"]][:3] == ["NIFTY", "BANKNIFTY", "FINNIFTY"]
     assert flat(1).minutes.size == 1440

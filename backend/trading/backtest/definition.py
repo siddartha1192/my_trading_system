@@ -13,13 +13,13 @@ INDIA_OPENS, INDIA_CLOSES = time(9, 15), time(15, 30)
 
 
 class Underlying(StrEnum):
-    BTC = "BTC"
-    ETH = "ETH"
     NIFTY = "NIFTY"
     BANKNIFTY = "BANKNIFTY"
     FINNIFTY = "FINNIFTY"
     MIDCPNIFTY = "MIDCPNIFTY"
     SENSEX = "SENSEX"
+    BTC = "BTC"
+    ETH = "ETH"
 
     @property
     def market(self) -> Market:

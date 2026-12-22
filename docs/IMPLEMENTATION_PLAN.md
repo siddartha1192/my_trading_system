@@ -37,7 +37,7 @@ External facts were checked on 22 December 2026. Items marked **[verify]** could
 | Fyers needs 2FA every trading day and does not support continuous refresh tokens. Zerodha tokens expire every morning. | A morning "connect brokers" screen. No Indian broker trades until its login is green. |
 | Fyers blocks a user for the **rest of the day** after breaching the per-minute limit more than 3 times. | Rate limiting is a safety feature. Order updates come from WebSockets, not polling. |
 | A third-party platform must be empanelled and hosted on broker infrastructure (Fyers' summary of the rules). Zerodha allows IP sharing only with a spouse, dependent children and dependent parents. | Do not let friends or customers trade through this system without legal advice. |
-| Trading hours differ by contract. In the 22 December 2026 files most F&O runs 09:15–15:45, options expiring that day stop at 15:30, and 224 cash-market symbols run to 15:40. | Hours are read from the daily file for each contract. A fixed 15:30 close would be a bug. |
+| Trading hours differ by contract. In the 22 December 2026 files most F&O runs 09:15–15:45, options expiring that day stop at 15:30, and 224 cash-market symbols run to 15:40. | Hours are read from the daily file for each contract. A fixed 15:30 close would be a bug. The file's 15:40 for shares includes the closing auction, which has other order rules, so shares stop at 15:30. |
 | TradingView cancels a webhook that takes over 3 seconds, uses only ports 80 and 443, needs 2FA, and documents no retry. | Save the alert first, reply at once, process afterwards. Design for alerts that never arrive. |
 
 ### Broker comparison
