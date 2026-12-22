@@ -2,12 +2,13 @@
 
 One system for trading and analysis across Fyers, Zerodha, Kotak Neo and Delta Exchange.
 
-**It cannot trade real money yet.** Four parts of the [plan](docs/IMPLEMENTATION_PLAN.md) are built:
+**It cannot trade real money yet.** Five parts of the [plan](docs/IMPLEMENTATION_PLAN.md) are built:
 
 - **Foundation:** sign-in with two-factor authentication, the database, and a daily contract list checked across all four brokers.
 - **Fyers market data:** live prices saved as 1- and 3-minute candles, option chains every 3 minutes, past candles, and daily backups. It is tested against a simulated Fyers feed, **not yet with a real Fyers login**.
 - **Stock scanner:** technical filters over every NSE share, with alerts and a test on past prices.
 - **Order engine:** paper trading at live prices and Delta's testnet, with multi-leg orders, a queue that survives crashes, risk limits and a kill switch. Paper trading is tested on Delta's live prices. **Real testnet orders and Indian prices are not tested yet**, because both need your logins.
+- **Option backtesting:** a strategy builder, minute-by-minute replay with charges and slippage, and reports. BTC and ETH use Delta's real past prices. **Indian options are tested only against a simulated Fyers**, and need your login.
 
 ## Start it
 
@@ -87,6 +88,25 @@ Then choose **New order**, add up to 8 contracts and press **Check order**. It s
 
 **Orders** shows each step of every order with its time.
 
+## Backtest an option strategy
+
+Open **Backtests**, pick an example such as a short straddle or iron condor, change it, and press **Save and test**.
+
+| | BTC and ETH | Nifty, Bank Nifty, Fin Nifty, Midcap Nifty, Sensex |
+|---|---|---|
+| Prices | Delta's own, every minute | Real trades, from Fyers |
+| From | January 2024 (ETH: February) | October 2018 (Sensex: August 2023) |
+| What you need | Nothing | A Fyers login. Its Standard plan allows only about 10 past option prices a day, so longer tests need Prime |
+
+Prices are downloaded the first time and then kept. A year of a two-leg BTC strategy took 2 to 3 minutes the first time and 6 seconds after that, and uses about 40 MB.
+
+- **Legs:** up to 8. Pick strikes by steps from the money, distance, premium or delta. Each leg can have a stop, target, trailing stop and re-entries.
+- **Whole trade:** a stop and target after charges, in money or as a share of the premium.
+- **Report:** result after costs, deepest fall, results by month, weekday, days to expiry and way out, every trade, and a CSV file.
+- **Skill or luck?** compares the first 70% of the period with the rest, and draws the trades again at random. **Test nearby settings** repeats the test with small changes.
+
+Every order pays 1% slippage unless you change it. Indian tests use the lot sizes and taxes of each day. Days with missing prices are left out and listed.
+
 ## Backups
 
 The database is backed up into `backups/` each day at 17:30 IST, and the last 14 are kept. Every Sunday's backup is also restored into a temporary database to prove it works. **Copy this folder to another machine**, and keep `.env` separately: a backup is not enough without its `TRADING_MASTER_KEY`.
@@ -142,8 +162,11 @@ uv run pytest
 - Shares are charged as delivery trades, even when sold the same day.
 - Orders above an exchange's freeze quantity are not split for Indian contracts yet.
 - Stop losses are watched by this system, not placed at the broker.
-
-- Past prices of expired options are not downloaded yet. They come with backtesting, and need Fyers Prime or another source.
+- Backtests are not yet compared with AlgoTest, or with paper trades of the same day.
+- A tested strategy cannot run by itself yet. Place its orders from **Trading**.
+- Backtests cover options on indices, BTC and ETH only. There are no share options, futures legs or entries based on indicators.
+- BTC and ETH backtests use Delta's calculated mark price, not trades. Its exact fee at expiry could not be confirmed, so the usual fee is charged.
+- Lot sizes of Fin Nifty, Midcap Nifty and Sensex in their first months could not be confirmed. The report says so when a test uses Nifty, Bank Nifty or Fin Nifty before March 2021, Midcap Nifty before April 2023, or Sensex before October 2024.
 - Scans cannot filter on open interest or implied volatility yet, or on index membership such as Nifty 500. Paste a list of symbols instead.
 - The scan test on past prices misses shares that left the exchange before you started collecting data, so its results look better than they really were.
 - Scan values are checked against TA-Lib, but not yet against TradingView with real prices.

@@ -99,6 +99,20 @@ services:
       interval: 60s
       start_period: 2m
 
+  backtester:
+    <<: *backend
+    command: trading backtester
+    mem_limit: 2g
+    cpus: 2 # leaves room for live prices and orders
+    stop_grace_period: 40s # puts a running test back in the queue
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: test -n "$$(find /tmp/backtester-heartbeat -mmin -5)"
+      interval: 60s
+      start_period: 1m
+      start_interval: 2s
+
   order-worker-paper: &order-worker
     <<: *backend
     command: trading order-worker paper

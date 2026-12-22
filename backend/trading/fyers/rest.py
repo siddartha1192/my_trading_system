@@ -140,6 +140,50 @@ class FyersRest:
         current_minute = int(datetime.now(UTC).timestamp()) // 60 * 60
         return [row for row in body.get("candles") or [] if row[0] < current_minute]
 
+    def past_expiries(self, login: Login, symbol: str, first: date, last: date) -> list[date]:
+        """Return the option expiries of an index or share between two days, a year at most."""
+        body = self._get(
+            login,
+            "/history/fno/expired/expiry-dates",
+            {
+                "symbol": symbol,
+                "date_format": "1",
+                "range_from": first.isoformat(),
+                "range_to": last.isoformat(),
+            },
+            bulk=True,
+        )
+        dates = ((body.get("data") or {}).get("expiry_dates") or {}).get("options") or []
+        return [date.fromisoformat(day) for day in dates]
+
+    def past_contracts(self, login: Login, symbol: str, expiry: date) -> list[str]:
+        """Return the symbols of every option that expired on a day."""
+        body = self._get(
+            login,
+            "/history/fno/expired/underlying-symbols",
+            {"symbol": symbol, "expiry_date": expiry.isoformat()},
+            bulk=True,
+        )
+        return ((body.get("data") or {}).get("contracts") or {}).get("options") or []
+
+    def past_minute_candles(
+        self, login: Login, symbol: str, first: date, last: date
+    ) -> list[list[Any]]:
+        """Like `minute_candles`, for a contract that has expired."""
+        body = self._get(
+            login,
+            "/history/fno/expired/historical-data",
+            {
+                "symbol": symbol,
+                "resolution": "1",
+                "date_format": "1",
+                "range_from": first.isoformat(),
+                "range_to": last.isoformat(),
+            },
+            bulk=True,
+        )
+        return body.get("candles") or []
+
     def daily_candles(
         self, login: Login, symbol: str, first: date, last: date
     ) -> list[tuple[date, list[Any]]]:

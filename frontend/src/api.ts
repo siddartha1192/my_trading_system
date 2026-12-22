@@ -46,6 +46,204 @@ export interface SystemStatus {
   }[];
 }
 
+export interface Strike {
+  by: "steps" | "percent" | "premium" | "delta";
+  value: number;
+}
+
+export interface StrategyLeg {
+  side: "buy" | "sell";
+  option: "CE" | "PE";
+  lots: number;
+  expiry: "nearest" | "next" | "weekly" | "monthly";
+  strike: Strike;
+  stop_pct: number | null;
+  target_pct: number | null;
+  trail: boolean;
+  reentries: number;
+  reenter: "now" | "at_cost";
+}
+
+export interface StrategyDefinition {
+  underlying: string;
+  legs: StrategyLeg[];
+  enter_at: string;
+  exit_at: string;
+  exit_after_days: number;
+  hold_to_expiry: boolean;
+  weekdays: number[]; // 0 is Monday
+  days_to_expiry: number[];
+  stop: number | null;
+  target: number | null;
+  limit_unit: "money" | "premium";
+  trail: boolean;
+  move_to_cost: boolean;
+}
+
+export type Currency = "INR" | "USD";
+
+export interface BacktestOptions {
+  underlyings: {
+    key: string;
+    market: Market;
+    currency: Currency;
+    first_day: string;
+    templates: { name: string; about: string; definition: StrategyDefinition }[];
+  }[];
+  fyers: "none" | "standard" | "prime";
+}
+
+export interface BacktestPeriod {
+  first_day: string;
+  last_day: string;
+  capital: number;
+  slippage_pct: number;
+}
+
+export interface BacktestSummary {
+  trades: number;
+  net: number;
+  gross: number;
+  fees: number;
+  slippage: number;
+  net_if_slippage_doubled: number;
+  return_pct: number;
+  yearly_pct: number | null;
+  yearly_on_margin_pct: number | null;
+  highest_margin: number;
+  win_rate: number | null;
+  average: number | null;
+  average_win: number | null;
+  average_loss: number | null;
+  best: number | null;
+  worst: number | null;
+  profit_factor: number | null;
+  losing_streak: number;
+  max_drawdown: number;
+  max_drawdown_pct: number;
+  sharpe: number | null;
+  sortino: number | null;
+  calmar: number | null;
+}
+
+export interface BacktestRun {
+  id: number;
+  strategy_id: number;
+  kind: "test" | "robustness";
+  status: "waiting" | "running" | "done" | "failed" | "cancelled";
+  progress: number;
+  doing: string | null;
+  error: string | null;
+  period: BacktestPeriod;
+  created_at: string;
+  summary: BacktestSummary | null;
+}
+
+export interface ResultGroup {
+  name: string | number;
+  trades: number;
+  net: number;
+  average: number;
+  win_rate: number;
+}
+
+export interface BacktestReport {
+  currency: Currency;
+  capital: number;
+  summary: BacktestSummary;
+  curve: { at: string; money: number; low: number }[];
+  drawdown: {
+    amount: number;
+    percent: number;
+    from: string | null;
+    to: string | null;
+    recovered: string | null;
+  };
+  months: { year: number; month: number; net: number }[];
+  weekdays: ResultGroup[];
+  days_to_expiry: ResultGroup[];
+  reasons: ResultGroup[];
+  halves: {
+    first_day: string;
+    last_day: string;
+    trades: number;
+    net: number;
+    average: number | null;
+    win_rate: number | null;
+  }[];
+  chance: {
+    draws: number;
+    net: [number, number, number];
+    drawdown: [number, number];
+    lost_money_pct: number;
+  } | null;
+  days: number;
+  skipped: { day: string; reason: string }[];
+  skipped_count: number;
+  versions_tried: number;
+  warnings: string[];
+}
+
+export interface RobustnessReport {
+  currency: Currency;
+  capital: number;
+  versions: ({ name: string } & Pick<
+    BacktestSummary,
+    "trades" | "net" | "average" | "win_rate" | "profit_factor" | "max_drawdown" | "sharpe"
+  >)[];
+  profitable: number;
+  compared: number;
+  walk_forward: {
+    steps: { first_day: string; version: string; net: number }[];
+    net: number;
+    net_unchanged: number;
+  } | null;
+}
+
+export interface FullBacktestRun extends BacktestRun {
+  strategy_name: string;
+  definition: StrategyDefinition;
+  result: BacktestReport | RobustnessReport | null;
+}
+
+export interface SavedStrategy {
+  id: number;
+  name: string;
+  definition: StrategyDefinition;
+  updated_at: string;
+  last_run: BacktestRun | null;
+}
+
+export interface BacktestTrade {
+  number: number;
+  entered_at: string;
+  exited_at: string;
+  expiry: string;
+  reason: string;
+  gross: number;
+  slippage: number;
+  fees: number;
+  net: number;
+  worst: number;
+  margin: number;
+  legs: {
+    leg: number;
+    side: "buy" | "sell";
+    kind: "CE" | "PE";
+    strike: number;
+    expiry: string;
+    lots: number;
+    units: number;
+    opened_at: string;
+    opened_price: number;
+    closed_at: string;
+    closed_price: number;
+    reason: string;
+    fees: number;
+    net: number;
+  }[];
+}
+
 export interface Limits {
   risk_per_trade_pct: string;
   strategy_day_loss_pct: string;
@@ -440,6 +638,33 @@ export const api = {
     request<void>(`/market-data/watchlist/${instrumentId}`, { method: "DELETE" }),
   importHistory: (job: { instrument_id: number; from_day: string; to_day: string }) =>
     send<void>("POST", "/market-data/import", job),
+  backtestOptions: () => request<BacktestOptions>("/backtests/options"),
+  strategies: () => request<SavedStrategy[]>("/backtests/strategies"),
+  strategy: (id: number) =>
+    request<SavedStrategy & { runs: BacktestRun[] }>(`/backtests/strategies/${id}`),
+  createStrategy: (name: string, definition: StrategyDefinition) =>
+    send<{ id: number }>("POST", "/backtests/strategies", { name, definition }),
+  changeStrategy: (id: number, name: string, definition: StrategyDefinition) =>
+    send<void>("PUT", `/backtests/strategies/${id}`, { name, definition }),
+  deleteStrategy: (id: number) =>
+    request<void>(`/backtests/strategies/${id}`, { method: "DELETE" }),
+  startBacktest: (
+    strategyId: number,
+    kind: BacktestRun["kind"],
+    definition: StrategyDefinition,
+    period: BacktestPeriod,
+  ) =>
+    send<BacktestRun>("POST", `/backtests/strategies/${strategyId}/runs`, {
+      kind,
+      definition,
+      period,
+    }),
+  backtest: (id: number) => request<FullBacktestRun>(`/backtests/runs/${id}`),
+  cancelBacktest: (id: number) => request<void>(`/backtests/runs/${id}/cancel`, { method: "POST" }),
+  backtestTrades: (id: number, offset: number) =>
+    request<{ total: number; trades: BacktestTrade[] }>(
+      `/backtests/runs/${id}/trades?offset=${offset}`,
+    ),
   scanCatalog: () => request<ScanCatalog>("/scanner/catalog"),
   scanReadiness: () =>
     request<{

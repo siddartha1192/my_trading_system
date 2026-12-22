@@ -4,7 +4,7 @@ Brokers: Fyers, Zerodha, Kotak Neo, Delta Exchange India.
 Stack: Python, React, Postgres, Docker.
 External facts were checked on 22 December 2026. Items marked **[verify]** could not be confirmed and are Phase 0 tasks.
 
-**Status:** Phases 1, 2, 2b and 3 are built. No real money can be traded yet. Phase 2 still needs its 5 days with a real Fyers login, and Phase 3 its first orders on Delta's testnet. See the [README](../README.md) to run it, and the
+**Status:** Phases 1, 2, 2b, 3 and 4 are built. No real money can be traded yet. Phase 2 still needs its 5 days with a real Fyers login, Phase 3 its first orders on Delta's testnet, and Phase 4 its comparison with AlgoTest. See the [README](../README.md) to run it, and the
 [competitor analysis](COMPETITOR_ANALYSIS.md) for why we build rather than buy.
 
 **Assumption:** this system trades only your own accounts (and possibly immediate family). Offering it to other people is a different regulatory category; see section 1.
@@ -75,7 +75,7 @@ flowchart LR
 
 ### Containers
 
-Built so far: `postgres`, `api`, `scheduler`, `scanner`, `order-worker-paper`, `order-worker-delta`, `risk-monitor`, `web`, `backup`, and a one-time `migrate` step. Fyers market data is split into `feed` for live prices and `collector` for option chains and past candles, so a slow download can never delay live prices. The dashboard and HTTPS server share one container, `web`. The others are added in the phase that needs them.
+Built so far: `postgres`, `api`, `scheduler`, `scanner`, `backtester`, `order-worker-paper`, `order-worker-delta`, `risk-monitor`, `web`, `backup`, and a one-time `migrate` step. Fyers market data is split into `feed` for live prices and `collector` for option chains and past candles, so a slow download can never delay live prices. The dashboard and HTTPS server share one container, `web`. The others are added in the phase that needs them.
 
 | Container | Job |
 |---|---|
@@ -280,6 +280,17 @@ Two ways to define a strategy:
 
 The last group matters most. Try 500 combinations and one will look brilliant by luck.
 
+### Built in Phase 4
+
+All of the above, except the Python class, results by volatility and the steps in "Path to real money".
+
+- **Crypto works without a login.** Delta gives minute prices of every expired BTC and ETH option since early 2024. India uses Fyers' expired contract data.
+- **Prices:** Delta's mark price, because many of its options rarely trade. On the live order books of 22 December 2026, it was within 0.1% of the middle between buyers and sellers, and the usual gap was 0.3% to 0.8% on each side. Slippage of 1% covers that.
+- **Dated terms:** lot sizes, transaction tax and exchange charges change on the days the exchanges announced. The sources are in `backend/trading/backtest/terms.py`.
+- **Checked** against results worked out by hand, and against a separate short calculation of 31 real days of a BTC short straddle, which gave the same result every day.
+- **Returns do not compound,** because the number of lots is fixed. The report shows a yearly rate instead of CAGR.
+- **Still to do:** the AlgoTest and paper comparisons, the Python class, indicator entries, share options, and running a strategy automatically on paper.
+
 ### Path to real money
 
 `Backtest -> Paper -> Live at minimum size -> Scaled up`
@@ -412,7 +423,7 @@ Each phase ends with something usable and a test it must pass. The dashboard gro
 | 2 | **Market data (Fyers built, live test pending)** | Live feed, 1- and 3-minute candles, option-chain snapshots, history import, **daily database backup** | 5 trading days with no unexplained gaps; a backup restores |
 | 2b | **Stock scanner (built, TradingView check pending)** | Section 5, with the shared indicator library | Values match TradingView for 20 stocks; full scan within 10 seconds |
 | 3 | **Order engine (built, real testnet orders pending)** | Order states, queue, risk gate, kill switch, paper broker, Delta testnet | All failure tests in section 10 pass |
-| 4 | **Backtesting** | Expired option history, option builder, engine, charges, reports | 10 strategies agree with AlgoTest, with every difference explained; paper and backtest agree for the same day |
+| 4 | **Backtesting (built, comparisons pending)** | Expired option history, option builder, engine, charges, reports | 10 strategies agree with AlgoTest, with every difference explained; paper and backtest agree for the same day |
 | 5 | **First live broker** | Fyers live at 1 lot, reconciliation, live risk screen | 20 trading days with zero unexplained differences |
 | 6 | **TradingView and multi-broker** | Webhooks, Zerodha, Kotak, Delta live, order fan-out | One alert places correctly in all accounts |
 | 7 | **Risk and analysis** | Stress grid, daily reports, OI and volatility analysis | Daily report matches broker statements |

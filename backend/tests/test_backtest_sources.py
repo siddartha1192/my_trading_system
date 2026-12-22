@@ -1,0 +1,256 @@
+"""Past prices from Delta and Fyers, in the formats they send."""
+
+import json
+from collections import Counter
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
+
+import httpx
+import pytest
+from sqlalchemy import Engine
+from sqlalchemy.orm import Session
+
+from tests.conftest import fixture_for
+from trading.backtest import sources
+from trading.backtest.definition import Leg, Period, Strategy, Strike, Underlying
+from trading.backtest.engine import Backtest
+from trading.backtest.history import History, HistoryError, midnight
+from trading.backtest.sources import DeltaSource, FyersSource
+from trading.core.crypto import encrypt
+from trading.fyers import connection
+from trading.instruments.models import Market
+from trading.instruments.sync import sync_market
+
+TODAY = date(2026, 12, 22)
+NOW = datetime(2026, 12, 22, 5, 0, tzinfo=UTC)
+
+
+def product(kind: str, strike: int, **more: Any) -> dict[str, Any]:
+    """From GET /v2/products, with the fields that are used."""
+    return {
+        "symbol": f"{kind}-BTC-{strike}-011226",
+        "contract_type": "call_options" if kind == "C" else "put_options",
+        "strike_price": str(strike),
+        "launch_time": "2026-11-28T14:30:16Z",
+        "settlement_time": "2026-12-01T12:00:00Z",
+        "settlement_price": "0",
+        "notional_type": "vanilla",
+        "contract_value": "0.001",
+        "taker_commission_rate": "0.0001",
+        "product_specs": {"premium_commission_rate": "0.035"},
+        **more,
+    }
+
+
+def delta(reply: Any) -> DeltaSource:
+    return DeltaSource(httpx.Client(transport=httpx.MockTransport(reply)), pause=0)
+
+
+def test_delta_contracts() -> None:
+    def reply(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v2/products"
+        assert request.url.params["expiry"] == "2026-12-01"
+        rows = [
+            product("C", 62000),
+            product("P", 62000, settlement_price="721.64194444442"),
+            product("C", 61800, settlement_price=None),  # listed, but never opened
+            product("C", 60000, notional_type="inverse"),
+        ]
+        return httpx.Response(200, json={"success": True, "result": rows, "meta": {}})
+
+    call, put = delta(reply).contracts(Underlying.BTC, date(2026, 12, 1), monthly=False)
+    assert (call.symbol, call.kind, call.strike, call.size) == (
+        "MARK:C-BTC-62000-011226", "CE", 62000, 0.001,
+    )  # fmt: skip
+    assert call.expires_at == midnight(date(2026, 12, 1)) + 17 * 60 + 30
+    assert (put.kind, put.settlement) == ("PE", 721.64194444442)
+    assert (put.fee_rate, put.fee_cap) == (0.0001, 0.035)
+
+
+def test_delta_candles_are_split_by_day_in_india() -> None:
+    start = midnight(date(2026, 12, 1)) * 60
+    asked: list[dict[str, str]] = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        asked.append(dict(request.url.params))
+        candle = {"open": 1, "high": 4, "low": 0.5, "close": 2, "volume": None}
+        # Newest first, as it sends them.
+        rows = [{**candle, "time": start + offset * 60} for offset in (1441, 1440, 5, 0, -1)]
+        return httpx.Response(200, json={"success": True, "result": rows})
+
+    days = delta(reply).fetch("MARK:X", date(2026, 12, 1), date(2026, 12, 20), None)
+    assert {day.day: prices.minutes.tolist() for day, prices in days.items()} == {
+        1: [0, 5],
+        2: [0, 1],
+    }
+    assert days[date(2026, 12, 1)].high.tolist() == [4, 4]
+    [query] = asked
+    # Two days at a time, because a reply is cut off after 4,000 minutes.
+    assert int(query["end"]) - int(query["start"]) == (2 * 1440 - 1) * 60
+
+
+def test_delta_waits_when_it_is_told_to(monkeypatch: pytest.MonkeyPatch) -> None:
+    waited: list[float] = []
+    monkeypatch.setattr(sources.time, "sleep", waited.append)
+    replies = iter(
+        [
+            httpx.Response(429, json={"success": False}, headers={"X-RATE-LIMIT-RESET": "4000"}),
+            httpx.Response(502, text="bad gateway"),
+            httpx.Response(200, json={"success": True, "result": []}),
+        ]
+    )
+    source = delta(lambda _: next(replies))
+    assert source.fetch("X", TODAY, TODAY, None)[TODAY].minutes.tolist() == []
+    assert max(waited) == pytest.approx(4, abs=0.1)
+
+    source = delta(lambda _: httpx.Response(400, json={"success": False}))
+    with pytest.raises(HistoryError, match="error 400"):
+        source.fetch("X", TODAY, TODAY, None)
+
+
+class FakeFyers:
+    """Nifty at 25,900 from 14 to 21 December 2026, with an expiry on the 15th."""
+
+    def __init__(self) -> None:
+        self.calls: Counter[str] = Counter()
+        self.asked: list[dict[str, str]] = []
+        self.error: dict[str, Any] | None = None
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        name = request.url.path.rpartition("/")[2]
+        query = dict(request.url.params)
+        self.calls[name] += 1
+        self.asked.append({"path": request.url.path, **query})
+        assert request.headers["Authorization"] == "ABC-100:token"
+        if self.error and "expired" in request.url.path:
+            return httpx.Response(200, json=self.error)
+        if name == "expiry-dates":
+            dates = {"futures": ["2026-11-24"], "options": ["2026-12-08", "2026-12-15"]}
+            return httpx.Response(200, json={"s": "ok", "data": {"expiry_dates": dates}})
+        if name == "underlying-symbols":
+            symbols = [
+                f"NSE:NIFTY26D15{k}{t}" for k in range(25_500, 26_350, 50) for t in ("CE", "PE")
+            ]
+            contracts = {"futures": [], "options": symbols}
+            return httpx.Response(200, json={"s": "ok", "data": {"contracts": contracts}})
+        first, last = (date.fromisoformat(query[k]) for k in ("range_from", "range_to"))
+        assert (last - first).days < 100
+        candles = []
+        for day in (date(2026, 12, 14) + timedelta(days=n) for n in (0, 1, 2, 3, 4, 7)):
+            if not first <= day <= last:
+                continue
+            for minute in range(9 * 60 + 15, 15 * 60 + 30):
+                at = (midnight(day) + minute) * 60
+                if name == "historical-data":
+                    price = 100 if minute < 15 * 60 + 15 else 120
+                    if minute == 600:
+                        candles.append([at, 900, 900, 900, 900, 0])  # nothing was traded
+                    else:
+                        candles.append([at, price, price, price, price, 650])
+                else:
+                    candles.append([at, 25_900, 25_900, 25_900, 25_900, 0])
+        return httpx.Response(200, json={"s": "ok", "candles": candles})
+
+
+@pytest.fixture
+def fyers(engine: Engine, db: Session, monkeypatch: pytest.MonkeyPatch) -> FakeFyers:
+    sync_market(engine, Market.INDIA, fixture_for)
+    connection.save_app(db, "ABC-100", "secret", "prime")
+    db.flush()
+    saved = connection.get(db)
+    assert saved is not None
+    saved.access_token_encrypted = encrypt("token", context="fyers:token")
+    saved.token_expires_at = NOW + timedelta(hours=5)
+    db.commit()
+    monkeypatch.setattr("trading.fyers.rest.wait_for_turn", lambda *_, **__: None)
+    monkeypatch.setattr(sources.time, "sleep", lambda _: None)
+    return FakeFyers()
+
+
+def history(engine: Engine, fyers: FakeFyers) -> History:
+    client = httpx.Client(transport=httpx.MockTransport(fyers))
+    return History(engine, FyersSource(engine, client, TODAY, lambda: NOW), TODAY)
+
+
+def nifty(legs: list[Leg], **rules: Any) -> Strategy:
+    hours = {"enter_at": time(9, 20), "exit_at": time(15, 15)}
+    return Strategy(**({"underlying": "NIFTY", **hours} | rules), legs=legs)
+
+
+PERIOD = Period(
+    first_day=date(2026, 12, 14), last_day=date(2026, 12, 21), capital=100_000, slippage_pct=0
+)
+
+
+def test_an_indian_strategy(engine: Engine, fyers: FakeFyers) -> None:
+    legs = [Leg(side="sell", option=option, stop_pct=50) for option in ("CE", "PE")]
+    strategy = nifty(legs, days_to_expiry=[0, 1])
+    outcome = Backtest(strategy, PERIOD, history(engine, fyers)).run()
+    first, second = outcome.trades
+    assert (first.day.day, first.days_to_expiry, second.day.day, second.days_to_expiry) == (
+        14, 1, 15, 0,
+    )  # fmt: skip
+    call = first.legs[0]
+    assert (call.symbol, call.units) == ("NSE:NIFTY26D1525900CE", 65)
+    # The minute at 10:00 had no trades, so its price of 900 does not trigger the stop.
+    assert (call.opened_price, call.closed_price, call.reason) == (100, 120, "time")
+    sold = (20 + 65 * (0.0355299 + 0.009 + 0.0001)) * 1.18 + 65 * 0.15
+    bought = (20 + 78 * (0.0355299 + 0.009 + 0.0001)) * 1.18 + 78 * 0.003
+    assert call.net == pytest.approx(-20 * 65 - sold - bought)
+    # The weekend and the days after the 15th were not traded, and nothing was missing.
+    assert outcome.skipped == []
+    assert outcome.days == 6
+
+    # One call for each contract, and none the second time.
+    assert fyers.calls["historical-data"] == 2
+    before = fyers.calls.total()
+    Backtest(strategy, PERIOD, history(engine, fyers)).run()
+    # Only this year's expiries and last weekend, which could both still change.
+    assert fyers.calls.total() - before == 2
+    expired = next(call for call in fyers.asked if "historical-data" in call["path"])
+    assert expired["path"] == "/data/history/fno/expired/historical-data"
+    assert expired["range_to"] == "2026-12-15"
+
+
+def test_exercise_is_taxed_for_the_holder(engine: Engine, fyers: FakeFyers) -> None:
+    in_the_money = Strike(by="steps", value=-4)
+    legs = [Leg(side=side, option="CE", strike=in_the_money) for side in ("buy", "sell")]
+    strategy = nifty(legs, hold_to_expiry=True, days_to_expiry=[0])
+    [trade] = Backtest(strategy, PERIOD, history(engine, fyers)).run().trades
+    held, sold = trade.legs
+    assert (held.strike, held.closed_price, held.reason) == (25_700, 200, "expiry")
+    value = 200 * 65
+    opening = (20 + 65 * (0.0355299 + 0.009 + 0.0001)) * 1.18
+    assert held.fees == pytest.approx(opening + 65 * 0.003 + value * 0.0015)
+    assert sold.fees == pytest.approx(opening + 65 * 0.15)
+
+
+def test_trades_that_are_not_over_are_left_out(engine: Engine, fyers: FakeFyers) -> None:
+    # From the 16th on, the nearest expiry is today or later.
+    strategy = nifty([Leg(side="buy", option="CE")], hold_to_expiry=True)
+    outcome = Backtest(strategy, PERIOD, history(engine, fyers)).run()
+    assert [trade.day.day for trade in outcome.trades] == [14]
+    assert {item.reason for item in outcome.skipped} == {"It would still be open today"}
+
+
+@pytest.mark.parametrize(
+    ("change", "words"),
+    [
+        ("logout", "Connect Fyers"),
+        ({"s": "error", "code": -50, "message": "Not allowed"}, "Not allowed.*need Fyers Prime"),
+        ({"s": "error", "code": -16, "message": "Expired"}, "login has ended"),
+        ({"s": "error", "code": -429, "message": "Too many"}, "Fyers has paused downloads"),
+    ],
+)
+def test_what_the_user_is_told(
+    engine: Engine, db: Session, fyers: FakeFyers, change: Any, words: str
+) -> None:
+    if change == "logout":
+        saved = connection.get(db)
+        assert saved is not None
+        saved.access_token_encrypted = saved.token_expires_at = None
+        db.commit()
+    else:
+        fyers.error = json.loads(json.dumps(change))
+    with pytest.raises(HistoryError, match=words):
+        Backtest(nifty([Leg(side="buy", option="CE")]), PERIOD, history(engine, fyers)).run()

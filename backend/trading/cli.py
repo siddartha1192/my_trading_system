@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from trading import scheduler
 from trading.auth.service import create_user
+from trading.backtest import service as backtests
 from trading.core.db import get_engine
 from trading.instruments.models import Market
 from trading.instruments.sync import SyncAlreadyRunning, sync_market
@@ -68,6 +69,8 @@ def main() -> int:
     worker.add_argument("kind", type=AccountKind, choices=list(AccountKind))
     commands.add_parser("risk-monitor", help="watch open trades and enforce limits until stopped")
 
+    commands.add_parser("backtester", help="run backtests until stopped")
+
     args = parser.parse_args()
     if args.command == "create-user":
         return _create_user(args.email)
@@ -83,6 +86,8 @@ def main() -> int:
         orders.run_monitor(get_engine())
     elif args.command == "scanner":
         scanner.main(get_engine())
+    elif args.command == "backtester":
+        backtests.main(get_engine())
     else:
         scheduler.main()
     return 0

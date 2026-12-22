@@ -1,0 +1,334 @@
+"""Past option prices, downloaded when a test first needs them and then kept."""
+
+import threading
+from collections import OrderedDict, defaultdict
+from collections.abc import Iterable, Sequence
+from dataclasses import asdict, dataclass
+from datetime import UTC, date, datetime, timedelta
+from typing import Any, Protocol, Self
+
+import numpy as np
+from sqlalchemy import Engine, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from trading.backtest.definition import Underlying
+from trading.backtest.models import PastList, PastPrices
+
+type Candle = tuple[float, float, float, float]  # open, high, low, close
+_MAY_COME_LATE = timedelta(days=7)
+_KEPT_IN_MEMORY = 3000  # contract days, at most about 60 KB each
+
+
+class HistoryError(Exception):
+    """Prices could not be fetched. The message is shown to the user."""
+
+
+class Stopped(Exception):
+    """The user cancelled the test."""
+
+
+def to_minute(moment: datetime) -> int:
+    """Minutes since 1970, which is how the engine counts time."""
+    return int(moment.timestamp()) // 60
+
+
+def from_minute(minute: int) -> datetime:
+    return datetime.fromtimestamp(minute * 60, UTC)
+
+
+# India is always 330 minutes ahead of UTC, so days can be worked out by arithmetic.
+_INDIA_AHEAD = 330
+_EPOCH = date(1970, 1, 1).toordinal()
+
+
+def midnight(day: date) -> int:
+    return (day.toordinal() - _EPOCH) * 1440 - _INDIA_AHEAD
+
+
+def day_of(minute: int) -> date:
+    return date.fromordinal(_EPOCH + (minute + _INDIA_AHEAD) // 1440)
+
+
+def clock(minute: int) -> str:
+    left = (minute + _INDIA_AHEAD) % 1440
+    return f"{left // 60:02}:{left % 60:02}"
+
+
+def each_day(first: date, last: date) -> list[date]:
+    return [first + timedelta(days=n) for n in range((last - first).days + 1)]
+
+
+@dataclass(frozen=True, slots=True)
+class Option:
+    symbol: str
+    underlying: Underlying
+    expiry: date
+    expires_at: int  # minute
+    strike: float
+    kind: str  # CE or PE
+    size: float  # units of the underlying in one lot
+    listed_at: int | None = None  # minute. It cannot be chosen before this.
+    settlement: float | None = None  # its final value, where the exchange publishes one
+    fee_rate: float = 0
+    fee_cap: float = 0
+
+    @classmethod
+    def from_json(cls, item: dict[str, Any]) -> Self:
+        return cls(
+            **{
+                **item,
+                "underlying": Underlying(item["underlying"]),
+                "expiry": date.fromisoformat(item["expiry"]),
+            }
+        )
+
+    def as_json(self) -> dict[str, Any]:
+        return {**asdict(self), "expiry": self.expiry.isoformat()}
+
+
+class DayPrices:
+    """One contract's minutes on one day."""
+
+    __slots__ = ("close", "high", "low", "minutes", "open")
+
+    def __init__(
+        self,
+        minutes: Sequence[int],
+        open_: Sequence[float],
+        high: Sequence[float],
+        low: Sequence[float],
+        close: Sequence[float],
+    ) -> None:
+        self.minutes = np.asarray(minutes, dtype=np.int64)  # since midnight
+        self.open = np.asarray(open_, dtype=np.float64)
+        self.high = np.asarray(high, dtype=np.float64)
+        self.low = np.asarray(low, dtype=np.float64)
+        self.close = np.asarray(close, dtype=np.float64)
+
+    @classmethod
+    def from_candles(cls, candles: Iterable[tuple[int, float, float, float, float]]) -> Self:
+        """Build it from (minute of the day, open, high, low, close), in any order."""
+        rows = sorted({row[0]: row for row in candles}.values())
+        return cls(*zip(*rows, strict=True)) if rows else cls((), (), (), (), ())
+
+    def __len__(self) -> int:
+        return len(self.minutes)
+
+    def last_close(self, minute: int, max_age: int) -> float | None:
+        """The close of the latest minute up to this one, if it is recent enough."""
+        index = int(np.searchsorted(self.minutes, minute, side="right")) - 1
+        if index < 0 or minute - int(self.minutes[index]) > max_age:
+            return None
+        return float(self.close[index])
+
+    def candles(self, midnight: int) -> dict[int, Candle]:
+        return dict(
+            zip(
+                (self.minutes + midnight).tolist(),
+                zip(
+                    self.open.tolist(),
+                    self.high.tolist(),
+                    self.low.tolist(),
+                    self.close.tolist(),
+                    strict=True,
+                ),
+                strict=True,
+            )
+        )
+
+
+class Source(Protocol):
+    """Where past prices come from."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def threads(self) -> int:
+        """How many calls to make at the same time."""
+
+    def first_day(self, underlying: Underlying) -> date: ...
+
+    def underlying_symbol(self, underlying: Underlying) -> str: ...
+
+    def expiries(self, underlying: Underlying, first: date, last: date) -> list[date]:
+        """Every expiry between two days, in order."""
+
+    def contracts(self, underlying: Underlying, expiry: date, *, monthly: bool) -> list[Option]:
+        """Every option of one expiry. Empty if there was no such expiry."""
+
+    def fetch(
+        self, symbol: str, first: date, last: date, expiry: date | None
+    ) -> dict[date, DayPrices]:
+        """Minutes of a contract on at least these days, with every day it covers."""
+
+
+class History:
+    """Reads prices from memory, then from the database, then from the source.
+
+    Safe to use from several threads. If two need the same thing, one waits for the other.
+    """
+
+    def __init__(self, engine: Engine, source: Source, today: date) -> None:
+        self._engine = engine
+        self.source = source
+        self._today = today  # not finished, so never used
+        self._lock = threading.Lock()
+        self._days: OrderedDict[tuple[str, date], DayPrices] = OrderedDict()
+        self._lists: dict[str, list[Any]] = {}
+        self._busy: defaultdict[str, threading.Lock] = defaultdict(threading.Lock)
+        self.stopped = threading.Event()
+        self.downloads = 0
+
+    @property
+    def last_day(self) -> date:
+        return self._today - timedelta(days=1)
+
+    def underlying(self, underlying: Underlying, first: date, last: date) -> dict[date, DayPrices]:
+        return self._prices(self.source.underlying_symbol(underlying), first, last, None)
+
+    def option(self, option: Option, first: date, last: date) -> dict[date, DayPrices]:
+        return self._prices(option.symbol, first, min(last, option.expiry), option.expiry)
+
+    def expiries(self, underlying: Underlying, year: int) -> list[date]:
+        name = f"{underlying} expiries {year}"
+        first, last = date(year, 1, 1), date(year, 12, 31)
+        if first < self.source.first_day(underlying):
+            first = min(self.source.first_day(underlying), last)
+        items = self._list(
+            name,
+            lambda: [day.isoformat() for day in self.source.expiries(underlying, first, last)],
+            finished=last < self._today,
+        )
+        return [date.fromisoformat(item) for item in items]
+
+    def contracts(self, underlying: Underlying, expiry: date) -> list[Option]:
+        def ask() -> list[Any]:
+            # The lot size can differ for the last expiry of a month.
+            monthly = not any(
+                day > expiry and day.month == expiry.month
+                for day in self.expiries(underlying, expiry.year)
+            )
+            options = self.source.contracts(underlying, expiry, monthly=monthly)
+            return [option.as_json() for option in options]
+
+        items = self._list(f"{underlying} {expiry}", ask, finished=expiry < self._today)
+        return [Option.from_json(item) for item in items]
+
+    def _list(self, name: str, ask: Any, *, finished: bool) -> list[Any]:
+        with self._only_one(name):
+            return self._list_now(name, ask, finished=finished)
+
+    def _list_now(self, name: str, ask: Any, *, finished: bool) -> list[Any]:
+        with self._lock:
+            if name in self._lists:
+                return self._lists[name]
+        with Session(self._engine) as session:
+            row = session.get(PastList, (self.source.name, name))
+            items: list[Any] | None = row.items if row else None
+        if items is None:
+            self._count_download()
+            items = ask()
+            assert items is not None
+            if finished:
+                with Session(self._engine) as session:
+                    session.execute(
+                        insert(PastList)
+                        .values(source=self.source.name, name=name, items=items)
+                        .on_conflict_do_nothing()
+                    )
+                    session.commit()
+        with self._lock:
+            self._lists[name] = items
+        return items
+
+    def _only_one(self, name: str) -> threading.Lock:
+        with self._lock:
+            return self._busy[name]
+
+    def _count_download(self) -> None:
+        if self.stopped.is_set():
+            raise Stopped
+        with self._lock:
+            self.downloads += 1
+
+    def _prices(
+        self, symbol: str, first: date, last: date, expiry: date | None
+    ) -> dict[date, DayPrices]:
+        with self._only_one(symbol):
+            return self._prices_now(symbol, first, last, expiry)
+
+    def _prices_now(
+        self, symbol: str, first: date, last: date, expiry: date | None
+    ) -> dict[date, DayPrices]:
+        wanted = each_day(first, min(last, self.last_day))
+        found: dict[date, DayPrices] = {}
+        with self._lock:
+            for day in wanted:
+                if (saved := self._days.get((symbol, day))) is not None:
+                    self._days.move_to_end((symbol, day))
+                    found[day] = saved
+        if len(found) < len(wanted):
+            found |= self._load(symbol, [day for day in wanted if day not in found])
+        while missing := [day for day in wanted if day not in found]:
+            self._count_download()
+            fetched = self.source.fetch(symbol, missing[0], missing[-1], expiry)
+            fetched = {day: prices for day, prices in fetched.items() if day < self._today}
+            if missing[0] not in fetched:
+                raise HistoryError(f"{symbol}: {missing[0]} was not included in the answer")
+            # An empty answer for a recent day may only mean that it is not published yet.
+            settled = self._today - _MAY_COME_LATE
+            self._save(symbol, {d: p for d, p in fetched.items() if len(p) or d < settled})
+            found |= fetched
+            self._remember(symbol, fetched)
+        return {day: found[day] for day in wanted}
+
+    def _remember(self, symbol: str, days: dict[date, DayPrices]) -> None:
+        with self._lock:
+            for day, prices in days.items():
+                self._days[(symbol, day)] = prices
+            while len(self._days) > _KEPT_IN_MEMORY:
+                self._days.popitem(last=False)
+
+    def _load(self, symbol: str, days: list[date]) -> dict[date, DayPrices]:
+        with Session(self._engine) as session:
+            rows = session.execute(
+                select(
+                    PastPrices.day,
+                    PastPrices.minutes,
+                    PastPrices.open,
+                    PastPrices.high,
+                    PastPrices.low,
+                    PastPrices.close,
+                ).where(
+                    PastPrices.source == self.source.name,
+                    PastPrices.symbol == symbol,
+                    PastPrices.day.in_(days),
+                )
+            )
+            loaded = {row[0]: DayPrices(*row[1:]) for row in rows}
+        self._remember(symbol, loaded)
+        return loaded
+
+    def _save(self, symbol: str, days: dict[date, DayPrices]) -> None:
+        if not days:
+            return
+        with Session(self._engine) as session:
+            session.execute(
+                insert(PastPrices).on_conflict_do_nothing(),
+                [
+                    {
+                        "source": self.source.name,
+                        "symbol": symbol,
+                        "day": day,
+                        "minutes": prices.minutes.tolist(),
+                        "open": prices.open.tolist(),
+                        "high": prices.high.tolist(),
+                        "low": prices.low.tolist(),
+                        "close": prices.close.tolist(),
+                    }
+                    for day, prices in days.items()
+                ],
+            )
+            session.commit()

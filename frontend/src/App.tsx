@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigate, NavLink, Route, Routes } from "react-router";
 
 import { api, ApiError } from "./api";
+import { BacktestReport } from "./pages/BacktestReport";
+import { Backtests } from "./pages/Backtests";
 import { FyersReturn } from "./pages/FyersReturn";
 import { Instruments } from "./pages/Instruments";
 import { Login } from "./pages/Login";
@@ -12,6 +14,7 @@ import { OrderHistory } from "./pages/OrderHistory";
 import { OrderTicket } from "./pages/OrderTicket";
 import { ScanEditor } from "./pages/ScanEditor";
 import { Scanner } from "./pages/Scanner";
+import { StrategyEditor } from "./pages/StrategyEditor";
 import { Trading } from "./pages/Trading";
 
 export function App() {
@@ -44,6 +47,7 @@ export function App() {
             Overview
           </NavLink>
           <NavLink to="/trading">Trading</NavLink>
+          <NavLink to="/backtests">Backtests</NavLink>
           <NavLink to="/scanner">Scanner</NavLink>
           <NavLink to="/market-data">Market data</NavLink>
           <NavLink to="/instruments">Instruments</NavLink>
@@ -61,6 +65,9 @@ export function App() {
           <Route path="/trading/new" element={<OrderTicket />} />
           <Route path="/trading/orders" element={<OrderHistory />} />
           <Route path="/trading/accounts" element={<Accounts />} />
+          <Route path="/backtests" element={<Backtests />} />
+          <Route path="/backtests/runs/:id" element={<BacktestReport />} />
+          <Route path="/backtests/:id" element={<StrategyEditor />} />
           <Route path="/scanner" element={<Scanner />} />
           <Route path="/scanner/:id" element={<ScanEditor />} />
           <Route path="/market-data" element={<MarketData />} />

@@ -1,7 +1,17 @@
 from fastapi import APIRouter, Depends, FastAPI
 from sqlalchemy import text
 
-from trading.api import alerts, auth, fyers, instruments, market_data, scanner, system, trading
+from trading.api import (
+    alerts,
+    auth,
+    backtests,
+    fyers,
+    instruments,
+    market_data,
+    scanner,
+    system,
+    trading,
+)
 from trading.api.deps import Db, current_user
 
 # The interactive docs are off because they would describe the API to anyone who can reach it.
@@ -26,6 +36,7 @@ private.include_router(market_data.router)
 private.include_router(scanner.router)
 private.include_router(alerts.router)
 private.include_router(trading.router)
+private.include_router(backtests.router)
 
 app.include_router(public)
 app.include_router(private)

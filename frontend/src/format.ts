@@ -40,6 +40,18 @@ export const formatTime = (iso: string) =>
     timeZone: "Asia/Kolkata",
   })} IST`;
 
+/** The same with the year, for lists that can span several. */
+export const formatPastTime = (iso: string) =>
+  new Date(iso).toLocaleString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "Asia/Kolkata",
+  });
+
 /** "0915-1545|1815-1916" becomes "09:15–15:45". The second range is not a trading session. */
 export const formatSession = (session: string) => {
   const match = /^(\d\d)(\d\d)-(\d\d)(\d\d)/.exec(session);
@@ -85,3 +97,16 @@ export const formatGain = (value: string, currency: "INR" | "USD") =>
 /** No colour for an amount that is shown as zero. */
 export const gainClass = (value: string) =>
   Number(value) >= 0.005 ? "up" : Number(value) <= -0.005 ? "down" : "";
+
+const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+export const WEEKDAYS = "Mon Tue Wed Thu Fri Sat Sun".split(" ");
+export const monthName = (month: number) => MONTHS[month - 1] ?? "";
+
+/** Short money for axes and small cells, such as "₹1.2L" or "$1.2K". */
+export const formatShort = (value: number, currency: "INR" | "USD") =>
+  value.toLocaleString(currency === "INR" ? "en-IN" : "en-US", {
+    style: "currency",
+    currency,
+    notation: "compact",
+    maximumFractionDigits: Math.abs(value) < 100 ? 2 : 1,
+  });
