@@ -77,7 +77,7 @@ flowchart LR
 
 ### Containers
 
-Built so far: `postgres`, `api`, `scheduler`, `web`, and a one-time `migrate` step. The dashboard and HTTPS server share one container, `web`. The others are added in the phase that needs them.
+Built so far: `postgres`, `api`, `scheduler`, `web`, `backup`, and a one-time `migrate` step. Fyers market data is split into `feed` for live prices and `collector` for option chains and past candles, so a slow download can never delay live prices. The dashboard and HTTPS server share one container, `web`. The others are added in the phase that needs them.
 
 | Container | Job |
 |---|---|
@@ -180,7 +180,7 @@ I recommend keeping 1-minute candles as well as 3-minute. You can build 3, 5 or 
 |---|---|
 | Accounts | `users`, `broker_accounts`, `broker_sessions` |
 | Instruments | `instruments`, `broker_symbols`, `contract_specs`, `trading_calendar` |
-| Market data | `candles_1m`, `candles_3m`, `option_chain_snapshots` |
+| Market data | `candles_1m`, `candles_3m`, `option_snapshots` |
 | Strategies | `strategies`, `strategy_versions`, `strategy_runs`, `signals` |
 | Orders | `order_groups`, `orders`, `order_events`, `fills`, `positions` |
 | Risk | `risk_limits`, `risk_checks`, `risk_snapshots`, `kill_switch_events` |
@@ -388,10 +388,10 @@ Each phase ends with something usable and a test it must pass. The dashboard gro
 |---|---|---|---|
 | 0 | **Accounts and checks** | Server, static IP whitelisted, API apps created, every **[verify]** item tested with small scripts | Each broker logs in from the server |
 | 1 | **Foundation (built)** | Docker setup, database, login, instrument master, CI | One command starts everything; one symbol maps to all brokers |
-| 2 | **Market data** | Live feed, 1- and 3-minute candles, option-chain snapshots, history import, **daily database backup** | 5 trading days with no unexplained gaps; a backup restores |
+| 2 | **Market data (Fyers built, live test pending)** | Live feed, 1- and 3-minute candles, option-chain snapshots, history import, **daily database backup** | 5 trading days with no unexplained gaps; a backup restores |
 | 2b | **Stock scanner** | Section 5, with the shared indicator library | Values match TradingView for 20 stocks; full scan within 10 seconds |
 | 3 | **Order engine** | Order states, queue, risk gate, kill switch, paper broker, Delta testnet | All failure tests in section 10 pass |
-| 4 | **Backtesting** | Option builder, engine, charges, reports | 10 strategies agree with AlgoTest, with every difference explained; paper and backtest agree for the same day |
+| 4 | **Backtesting** | Expired option history, option builder, engine, charges, reports | 10 strategies agree with AlgoTest, with every difference explained; paper and backtest agree for the same day |
 | 5 | **First live broker** | Fyers live at 1 lot, reconciliation, live risk screen | 20 trading days with zero unexplained differences |
 | 6 | **TradingView and multi-broker** | Webhooks, Zerodha, Kotak, Delta live, order fan-out | One alert places correctly in all accounts |
 | 7 | **Risk and analysis** | Stress grid, daily reports, OI and volatility analysis | Daily report matches broker statements |

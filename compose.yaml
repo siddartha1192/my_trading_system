@@ -65,6 +65,51 @@ services:
       interval: 60s
       start_period: 10m
 
+  feed:
+    <<: *backend
+    command: trading feed
+    mem_limit: 1g
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      # Written after each successful save, so it also covers the database.
+      test: test -n "$$(find /tmp/feed-heartbeat -mmin -2)"
+      interval: 30s
+      start_period: 30s
+
+  collector:
+    <<: *backend
+    command: trading collector
+    mem_limit: 1g
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: test -n "$$(find /tmp/collector-heartbeat -mmin -5)"
+      interval: 60s
+      start_period: 1m
+
+  backup:
+    <<: *service
+    image: timescale/timescaledb:2.32.3-pg17
+    entrypoint: [sh, /backup.sh]
+    command: [daily]
+    init: true
+    cap_drop: [ALL]
+    environment:
+      PGHOST: postgres
+      PGUSER: trading
+      PGPASSWORD: ${POSTGRES_PASSWORD:?run deploy/init-env.sh first}
+    volumes:
+      - ./deploy/backup.sh:/backup.sh:ro
+      - ./backups:/backups
+    networks: [data]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: test -n "$$(find /backups -name '*.dump' -mmin -1560)"
+      interval: 5m
+      start_period: 5m
+
   web:
     <<: *service
     image: trading-web

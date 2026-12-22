@@ -1,23 +1,20 @@
 """Runs timed jobs. For now that is the daily instrument refresh."""
 
 import logging
-import signal
-import threading
 from datetime import UTC, datetime, time, timedelta
-from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from trading.core.config import IST, get_settings
 from trading.core.db import get_engine
+from trading.core.service import run_until_stopped
 from trading.instruments.models import InstrumentSync, Market
 from trading.instruments.sync import SyncAlreadyRunning, sync_market
 
 log = logging.getLogger(__name__)
 
 RETRY_AFTER = timedelta(minutes=10)
-HEARTBEAT = Path("/tmp/scheduler-heartbeat")  # noqa: S108 - read by the container health check
 
 
 def is_due(
@@ -55,14 +52,4 @@ def run_due_jobs() -> None:
 
 
 def main() -> None:
-    stop = threading.Event()
-    for name in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(name, lambda *_: stop.set())
-    while not stop.is_set():
-        try:
-            run_due_jobs()
-            HEARTBEAT.touch()
-        except Exception:
-            # For example, the database restarting. The heartbeat goes stale if it persists.
-            log.exception("scheduled jobs failed")
-        stop.wait(30)
+    run_until_stopped("scheduler", lambda _: run_due_jobs(), every_seconds=30)

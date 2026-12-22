@@ -2,7 +2,10 @@
 
 One system for trading and analysis across Fyers, Zerodha, Kotak Neo and Delta Exchange.
 
-**It cannot place orders yet.** Phase 1 of the [plan](docs/IMPLEMENTATION_PLAN.md) is built: sign-in with two-factor authentication, the database, and a daily contract list checked across all four brokers.
+**It cannot place orders yet.** Two parts of the [plan](docs/IMPLEMENTATION_PLAN.md) are built:
+
+- **Foundation:** sign-in with two-factor authentication, the database, and a daily contract list checked across all four brokers.
+- **Fyers market data:** live prices saved as 1- and 3-minute candles, option chains every 3 minutes, past candles, and daily backups. It is tested against a simulated Fyers feed, **not yet with a real Fyers login**.
 
 ## Start it
 
@@ -27,6 +30,47 @@ docker compose run --rm api trading create-user you@example.com
 Open <http://localhost:8080>. The first contract download starts on its own and takes about a minute.
 
 Keep a copy of `.env` somewhere safe. Without `TRADING_MASTER_KEY`, stored secrets cannot be recovered.
+
+## Connect Fyers
+
+1. Open **Market data** in the dashboard. It shows a redirect address.
+2. Create an app at <https://myapi.fyers.in> with that redirect address. Allow historical data and quotes only; it does not need order permissions yet.
+3. Enter the app ID and secret in the dashboard, and choose your plan.
+4. Click **Connect Fyers** and log in. Fyers requires this once every day, so do it before 09:15.
+
+If you log in late or lose the connection, the missed candles are downloaded afterwards. Option chains cannot be recovered.
+
+| | Standard plan | Prime plan |
+|---|---|---|
+| Live prices | Main indices and your watchlist, up to 100 | Every NSE share as well, up to 5,000 |
+| Past 1-minute candles | About 1 year | 9 years or more |
+| Option chains | Nifty, Bank Nifty, Fin Nifty, Midcap Nifty and Sensex, nearest 2 expiries | The same |
+
+Each trading day after 16:05, live candles are compared with the Fyers record and corrected. The dashboard shows how many differed.
+
+## Backups
+
+The database is backed up into `backups/` each day at 17:30 IST, and the last 14 are kept. Every Sunday's backup is also restored into a temporary database to prove it works. **Copy this folder to another machine**, and keep `.env` separately: a backup is not enough without its `TRADING_MASTER_KEY`.
+
+Test the newest backup now:
+
+```bash
+docker compose run --rm backup test
+```
+
+To restore on a new server, put the old `.env` and the backup file in place, then start only the database:
+
+```bash
+docker compose up -d --wait postgres
+```
+
+Restore the file, using its real name:
+
+```bash
+docker compose run --rm --no-deps backup restore trading-2026-12-22.dump
+```
+
+Then start everything as usual.
 
 ## How contracts are checked
 
@@ -54,9 +98,11 @@ uv run pytest
 
 ## Known limits
 
-- **No automatic backups yet.** They arrive in Phase 2, before any market data worth keeping.
+- Past prices of expired options are not downloaded yet. They come with backtesting, and need Fyers Prime or another source.
+- Option chains cover the nearest 50 strikes on each side, which is the most Fyers sends.
 - MCX, currency and BSE equities are not included.
-- An exchange holiday calendar is not included; Phase 2 needs it.
+- The holiday list in `backend/trading/market_data/calendar.py` covers 2027. It came from Zerodha's website and still needs checking against the NSE circular. It must be extended each year.
+- Muhurat trading in the evening of Diwali is not recorded.
 
 ## Documents
 

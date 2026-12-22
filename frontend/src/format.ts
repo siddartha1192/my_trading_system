@@ -45,3 +45,13 @@ export const formatSession = (session: string) => {
   const match = /^(\d\d)(\d\d)-(\d\d)(\d\d)/.exec(session);
   return match ? `${match[1]}:${match[2]}–${match[3]}:${match[4]} IST` : "24 hours";
 };
+
+/** Prices keep at least two decimals: "812.50000000" becomes "812.50". */
+export const formatPrice = (value: string) => {
+  const [whole = "0", fraction = ""] = trimNumber(value).split(".");
+  return `${BigInt(whole).toLocaleString("en-IN")}.${fraction.padEnd(2, "0")}`;
+};
+
+/** Today in India, as the "2026-12-22" that date fields use. */
+export const todayInIndia = () =>
+  new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });

@@ -30,11 +30,13 @@ def signed_in(client: TestClient, engine: Engine, db: Session) -> TestClient:
 
 
 def test_everything_else_needs_a_signed_in_user(client: TestClient) -> None:
-    paths = [path for path in app.openapi()["paths"] if path not in PUBLIC]
-    assert len(paths) >= 4
-    for path in paths:
-        response = client.get(path.replace("{instrument_id}", "1"), params={"q": "nifty"})
-        assert response.status_code == 401, path
+    checked = 0
+    for path, methods in app.openapi()["paths"].items():
+        for method in methods if path not in PUBLIC else ():
+            response = client.request(method, path.replace("{instrument_id}", "1"))
+            assert response.status_code == 401, (method, path)
+            checked += 1
+    assert checked >= 14
 
 
 def test_health(client: TestClient) -> None:
@@ -80,3 +82,45 @@ def test_system_status(signed_in: TestClient) -> None:
 
 def test_migrations_match_the_models(engine: Engine) -> None:
     command.check(ALEMBIC)
+
+
+def test_fyers_setup_never_returns_the_secret(signed_in: TestClient) -> None:
+    assert signed_in.get("/api/fyers").json()["app_id"] is None
+    redirect = {"redirect_uri": "https://testserver/fyers"}
+    assert signed_in.post("/api/fyers/login", json=redirect).status_code == 409
+    details = {"app_id": "ABC123-100", "secret": "s3cret", "plan": "standard"}
+    assert signed_in.put("/api/fyers/app", json=details).status_code == 204
+    shown = signed_in.get("/api/fyers")
+    assert shown.json() == {"app_id": "ABC123-100", "plan": "standard", "connected_until": None}
+    url = signed_in.post("/api/fyers/login", json=redirect).json()["url"]
+    assert url.startswith("https://api-t1.fyers.in/api/v3/generate-authcode?client_id=ABC123-100&")
+    assert "s3cret" not in url
+    forged = {"auth_code": "x", "state": "forged"}
+    assert signed_in.post("/api/fyers/login/complete", json=forged).status_code == 400
+
+
+def test_watchlist_and_import(signed_in: TestClient) -> None:
+    index = signed_in.get("/api/instruments", params={"q": "nifty", "kind": "INDEX"}).json()[0]
+    body = {"instrument_id": index["id"]}
+    for _ in range(2):
+        assert signed_in.post("/api/market-data/watchlist", json=body).status_code == 204
+    (row,) = signed_in.get("/api/market-data/watchlist").json()
+    assert (row["key"], row["price"]) == ("NSE:NIFTY:INDEX", None)
+
+    days = {"from_day": "2026-01-01", "to_day": "2026-12-21"}
+    assert signed_in.post("/api/market-data/import", json=body | days).status_code == 204
+    backwards = {"from_day": "2026-12-21", "to_day": "2026-01-01"}
+    assert signed_in.post("/api/market-data/import", json=body | backwards).status_code == 422
+    status = signed_in.get("/api/market-data/status").json()
+    assert status["downloads_waiting"] >= 4
+    assert status["feed"]["state"] == "stopped"
+    assert signed_in.get(f"/api/market-data/candles/{index['id']}").json() == []
+
+    assert signed_in.delete(f"/api/market-data/watchlist/{index['id']}").status_code == 204
+    assert signed_in.get("/api/market-data/watchlist").json() == []
+
+
+def test_cannot_watch_what_fyers_does_not_offer(signed_in: TestClient) -> None:
+    crypto = signed_in.get("/api/instruments", params={"q": "btc"}).json()[0]
+    response = signed_in.post("/api/market-data/watchlist", json={"instrument_id": crypto["id"]})
+    assert response.status_code == 409

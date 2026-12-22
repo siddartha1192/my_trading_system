@@ -25,6 +25,16 @@ class Settings(BaseSettings):
     lockout_minutes: int = 15
     # Brokers publish the day's contract files before the market opens.
     instrument_sync_time: time = time(8, 15)
+    # Option chains recorded every three minutes, as instrument keys, and how many
+    # expiries of each. The past cannot be downloaded later, so prefer more to fewer.
+    option_chains: tuple[str, ...] = (
+        "NSE:NIFTY:INDEX",
+        "NSE:BANKNIFTY:INDEX",
+        "NSE:FINNIFTY:INDEX",
+        "NSE:MIDCPNIFTY:INDEX",
+        "BSE:SENSEX:INDEX",
+    )
+    option_chain_expiries: int = 2
 
     @field_validator("master_key")
     @classmethod

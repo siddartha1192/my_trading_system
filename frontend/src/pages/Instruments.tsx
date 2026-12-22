@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDeferredValue, useEffect, useState } from "react";
 
 import { api, type Kind } from "../api";
@@ -98,12 +98,20 @@ export function Instruments() {
 
 function Detail({ id, onClose }: { id: number; onClose: () => void }) {
   const detail = useQuery({ queryKey: ["instrument", id], queryFn: () => api.instrument(id) });
+  const queryClient = useQueryClient();
+  const watch = useMutation({
+    mutationFn: () => api.watch(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["watchlist"] }),
+  });
+  const watchlist = useQuery({ queryKey: ["watchlist"], queryFn: api.watchlist });
   if (detail.isPending) return <aside className="card muted">Loading…</aside>;
   if (detail.isError) {
     return <aside className="card notice bad">Could not load it. {detail.error.message}</aside>;
   }
   const item = detail.data;
   const spec = item.specs[0];
+  const watched = watchlist.data?.some((row) => row.id === id) ?? false;
+  const atFyers = item.brokers.some((broker) => broker.broker === "fyers" && broker.symbol);
   return (
     <aside className="card">
       <div className="heading">
@@ -112,6 +120,12 @@ function Detail({ id, onClose }: { id: number; onClose: () => void }) {
           Close
         </button>
       </div>
+      {atFyers && watchlist.isSuccess && (
+        <button className="quiet" onClick={() => watch.mutate()} disabled={watched || watch.isPending}>
+          {watched ? "In your watchlist" : "Add to watchlist"}
+        </button>
+      )}
+      {watch.isError && <p className="bad-text small">Not added. {watch.error.message}</p>}
       <dl>
         {item.kind !== "INDEX" && spec && (
           <>

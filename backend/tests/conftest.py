@@ -43,7 +43,9 @@ def engine(migrated: Engine) -> Engine:
         connection.execute(
             text(
                 "TRUNCATE audit_log, users, user_sessions, instruments, contract_specs,"
-                " broker_symbols, instrument_syncs RESTART IDENTITY"
+                " broker_symbols, instrument_syncs, broker_connections, api_pace, candles_1m,"
+                " option_snapshots, watched_instruments, history_jobs, candle_checks, feed_status"
+                " RESTART IDENTITY"
             )
         )
         connection.execute(text("ALTER TABLE audit_log ENABLE TRIGGER USER"))

@@ -46,6 +46,48 @@ export interface SystemStatus {
   }[];
 }
 
+export interface FyersConnection {
+  app_id: string | null;
+  plan: "standard" | "prime" | null;
+  connected_until: string | null;
+}
+
+export interface MarketDataStatus {
+  feed: {
+    state: "live" | "connecting" | "needs_login" | "problem" | "stopped";
+    detail: string | null;
+    last_data_at: string | null;
+    subscribed: number;
+    left_out: number;
+  };
+  last_option_snapshot: string | null;
+  downloads_waiting: number;
+  downloads_failed: { name: string; from_day: string; to_day: string; error: string | null }[];
+  last_check: {
+    day: string;
+    instruments: number;
+    compared: number;
+    price_differs: number;
+    volume_differs: number;
+    missing: number;
+  } | null;
+}
+
+export interface WatchedInstrument extends Instrument {
+  price: string | null;
+  price_at: string | null;
+}
+
+export interface Candle {
+  ts: string;
+  open: string;
+  high: string;
+  low: string;
+  close: string;
+  volume: number;
+  oi: number | null;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -69,14 +111,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.status === 204 ? (undefined as T) : ((await response.json()) as T);
 }
 
+const send = <T,>(method: "POST" | "PUT", path: string, body: unknown) =>
+  request<T>(path, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
 export const api = {
   me: () => request<{ email: string }>("/auth/me"),
   login: (credentials: { email: string; password: string; code: string }) =>
-    request<{ email: string }>("/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(credentials),
-    }),
+    send<{ email: string }>("POST", "/auth/login", credentials),
   logout: () => request<void>("/auth/logout", { method: "POST" }),
   status: () => request<SystemStatus>("/system/status"),
   search: (q: string, kind: Kind | "") => {
@@ -85,4 +130,20 @@ export const api = {
     return request<Instrument[]>(`/instruments?${params}`);
   },
   instrument: (id: number) => request<InstrumentDetail>(`/instruments/${id}`),
+  fyers: () => request<FyersConnection>("/fyers"),
+  saveFyersApp: (app: { app_id: string; secret: string; plan: string }) =>
+    send<void>("PUT", "/fyers/app", app),
+  startFyersLogin: (redirectUri: string) =>
+    send<{ url: string }>("POST", "/fyers/login", { redirect_uri: redirectUri }),
+  completeFyersLogin: (reply: { auth_code: string; state: string }) =>
+    send<void>("POST", "/fyers/login/complete", reply),
+  dataStatus: () => request<MarketDataStatus>("/market-data/status"),
+  watchlist: () => request<WatchedInstrument[]>("/market-data/watchlist"),
+  watch: (instrumentId: number) =>
+    send<void>("POST", "/market-data/watchlist", { instrument_id: instrumentId }),
+  unwatch: (instrumentId: number) =>
+    request<void>(`/market-data/watchlist/${instrumentId}`, { method: "DELETE" }),
+  importHistory: (job: { instrument_id: number; from_day: string; to_day: string }) =>
+    send<void>("POST", "/market-data/import", job),
+  candles: (id: number) => request<Candle[]>(`/market-data/candles/${id}`),
 };

@@ -11,6 +11,7 @@ from trading.auth.service import create_user
 from trading.core.db import get_engine
 from trading.instruments.models import Market
 from trading.instruments.sync import SyncAlreadyRunning, sync_market
+from trading.market_data import collector, feed
 
 
 def _create_user(email: str) -> int:
@@ -56,13 +57,20 @@ def main() -> int:
     sync = commands.add_parser("sync-instruments", help="refresh the instrument master now")
     sync.add_argument("market", nargs="*", type=Market, default=list(Market))
     commands.add_parser("scheduler", help="run timed jobs until stopped")
+    commands.add_parser("feed", help="stream live prices until stopped")
+    commands.add_parser("collector", help="fetch option chains and past candles until stopped")
 
     args = parser.parse_args()
     if args.command == "create-user":
         return _create_user(args.email)
     if args.command == "sync-instruments":
         return _sync(args.market)
-    scheduler.main()
+    if args.command == "feed":
+        feed.main(get_engine())
+    elif args.command == "collector":
+        collector.main(get_engine())
+    else:
+        scheduler.main()
     return 0
 
 

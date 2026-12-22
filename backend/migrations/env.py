@@ -2,7 +2,9 @@ from alembic import context
 
 import trading.auth.models
 import trading.core.audit
-import trading.instruments.models  # noqa: F401 - imported so every table is registered
+import trading.fyers.models
+import trading.instruments.models
+import trading.market_data.models  # noqa: F401 - imported so every table is registered
 from trading.core.db import Base, get_engine
 
 if context.is_offline_mode():

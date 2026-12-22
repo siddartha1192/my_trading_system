@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, FastAPI
 from sqlalchemy import text
 
-from trading.api import auth, instruments, system
+from trading.api import auth, fyers, instruments, market_data, system
 from trading.api.deps import Db, current_user
 
 # The interactive docs are off because they would describe the API to anyone who can reach it.
@@ -21,6 +21,8 @@ def health(db: Db) -> dict[str, str]:
 private = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
 private.include_router(instruments.router)
 private.include_router(system.router)
+private.include_router(fyers.router)
+private.include_router(market_data.router)
 
 app.include_router(public)
 app.include_router(private)

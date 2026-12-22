@@ -2,8 +2,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigate, NavLink, Route, Routes } from "react-router";
 
 import { api, ApiError } from "./api";
+import { FyersReturn } from "./pages/FyersReturn";
 import { Instruments } from "./pages/Instruments";
 import { Login } from "./pages/Login";
+import { MarketData } from "./pages/MarketData";
 import { Overview } from "./pages/Overview";
 
 export function App() {
@@ -35,6 +37,7 @@ export function App() {
           <NavLink to="/" end>
             Overview
           </NavLink>
+          <NavLink to="/market-data">Market data</NavLink>
           <NavLink to="/instruments">Instruments</NavLink>
         </nav>
         <span className="muted account">{me.data.email}</span>
@@ -46,6 +49,8 @@ export function App() {
         {logout.isError && <p className="notice bad">Sign out failed. {logout.error.message}</p>}
         <Routes>
           <Route path="/" element={<Overview />} />
+          <Route path="/market-data" element={<MarketData />} />
+          <Route path="/fyers" element={<FyersReturn />} />
           <Route path="/instruments" element={<Instruments />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
