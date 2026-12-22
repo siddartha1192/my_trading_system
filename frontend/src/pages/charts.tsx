@@ -28,6 +28,19 @@ function ticks(low: number, high: number, count: number) {
 
 function dateTicks(first: number, last: number, most: number) {
   const days = (last - first) / 86_400_000;
+  if (days < 1) {
+    const steps = Math.max(1, Math.min(most, Math.floor(days * 1440)));
+    return Array.from({ length: steps + 1 }, (_, n) => {
+      const at = first + ((last - first) * n) / steps;
+      const text = new Date(at).toLocaleTimeString("en-IN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+        timeZone: "Asia/Kolkata",
+      });
+      return { at, text };
+    });
+  }
   const options: Intl.DateTimeFormatOptions =
     days > 300 ? { month: "short", year: "2-digit" } : { day: "numeric", month: "short" };
   const count = Math.min(most, Math.max(1, Math.floor(days)));

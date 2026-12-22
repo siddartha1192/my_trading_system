@@ -116,14 +116,26 @@ class DeltaVenue:
         # The ticker's own time does not change with its price, so it cannot show that a
         # price is old. The order book's time can.
         marks = {}
+        spots: dict[str, Decimal | None] = {}
         for contract in contracts:
             try:
                 book = self.book(contract)
             except NoPrice:
                 continue
-            if (price := book.middle) is not None:
-                marks[contract.id] = Mark(price, book.at)
+            if (price := book.middle) is None:
+                continue
+            if contract.is_option and contract.underlying not in spots:
+                spots[contract.underlying] = self._spot(contract)
+            spot = spots[contract.underlying] if contract.is_option else price
+            marks[contract.id] = Mark(price, book.at, spot)
         return marks
+
+    def _spot(self, contract: Contract) -> Decimal | None:
+        try:
+            ticker = self._get(f"/v2/tickers/{contract.symbol}") or {}
+        except BrokerDown:
+            return None
+        return Decimal(str(ticker["spot_price"])) if ticker.get("spot_price") else None
 
     def margin(self, legs: Sequence[tuple[Contract, Decimal]]) -> Decimal | None:
         return None  # it has no such question to ask
@@ -169,6 +181,7 @@ class FyersVenue:
         self._rest = FyersRest(engine, client)
         self._clock = clock
         self._depths = _Remembered[tuple[dict[str, Any], datetime]](2)
+        self._underlyings = _Remembered[tuple[int, str] | None](3600)
 
     def _login(self) -> connection.Login:
         with Session(self._engine) as session:
@@ -207,16 +220,22 @@ class FyersVenue:
         )
 
     def marks(self, contracts: Sequence[Contract]) -> dict[int, Mark]:
-        """Mid prices, 50 to a call."""
+        """Mid prices, 50 to a call. The underlyings are asked for in the same calls."""
         marks: dict[int, Mark] = {}
+        names = {contract.id: self._spot_symbol(contract) for contract in contracts}
+        # Contracts on the same underlying are kept together, next to its own price.
+        ordered = sorted(contracts, key=lambda contract: names[contract.id] or "")
         try:
             login = self._login()
-            for start in range(0, len(contracts), 50):
-                part = contracts[start : start + 50]
-                quotes = self._rest.quotes(login, [contract.symbol for contract in part])
+            for start in range(0, len(ordered), 25):
+                part = ordered[start : start + 25]
+                symbols = [contract.symbol for contract in part]
+                symbols += [name for contract in part if (name := names[contract.id])]
+                quotes = self._rest.quotes(login, list(dict.fromkeys(symbols)))
                 at = self._clock()
                 for contract in part:
                     quote = quotes.get(contract.symbol) or {}
+                    spot = (quotes.get(names[contract.id] or "") or {}).get("lp")
                     bid, ask = quote.get("bid") or 0, quote.get("ask") or 0
                     price = (
                         (Decimal(str(bid)) + Decimal(str(ask))) / 2
@@ -224,7 +243,7 @@ class FyersVenue:
                         else Decimal(str(quote.get("lp") or 0))
                     )
                     if price > 0:
-                        marks[contract.id] = Mark(price, at)
+                        marks[contract.id] = Mark(price, at, Decimal(str(spot)) if spot else None)
         except (FyersError, NoPrice):
             pass  # those left out grow old, which the risk monitor reports
         return marks
@@ -241,6 +260,12 @@ class FyersVenue:
             return None
         close = self._ended_at(contract)
         return intrinsic_value(contract, close) if close is not None and close > 0 else None
+
+    def _spot_symbol(self, contract: Contract) -> str | None:
+        if contract.kind in (Kind.EQUITY, Kind.INDEX):
+            return contract.symbol
+        found = self._underlyings.get(contract.id, lambda: self._underlying(contract))
+        return found[1] if found else None
 
     def _underlying(self, contract: Contract) -> tuple[int, str] | None:
         with Session(self._engine) as session:

@@ -30,6 +30,7 @@ from trading.orders.models import (
     Trade,
 )
 from trading.orders.requests import NO_ENTRIES, active_halts, halt, request_exit
+from trading.risk.report import save_exposure
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +48,7 @@ class Monitor:
         self._make_broker = make_broker
         self._clock = clock
         self._saved: dict[int, datetime] = {}
+        self._measured: dict[int, datetime] = {}
 
     def step(self) -> None:
         with Session(self._engine) as session:
@@ -58,6 +60,7 @@ class Monitor:
             try:
                 self._price(account_id)
                 self._judge(account_id)
+                self._measure(account_id)
             except Exception as exc:  # one account's trouble must not leave others unwatched
                 log.exception("account %d could not be checked", account_id)
                 failed = exc
@@ -92,7 +95,7 @@ class Monitor:
                         Position.instrument_id == instrument_id,
                         Position.quantity != 0,
                     )
-                    .values(mark=mark.price, mark_at=mark.at)
+                    .values(mark=mark.price, mark_at=mark.at, spot=mark.spot)
                 )
             session.commit()
 
@@ -227,6 +230,19 @@ class Monitor:
             .on_conflict_do_nothing()
         )
         self._saved[account.id] = moment
+
+    def _measure(self, account_id: int) -> None:
+        """Save what the account could lose, after its stops and limits have been dealt with."""
+        moment = self._saved.get(account_id)
+        if moment is None or self._measured.get(account_id) == moment:
+            return
+        self._measured[account_id] = moment
+        try:
+            with Session(self._engine) as session:
+                save_exposure(session, account_id, moment, self._clock())
+                session.commit()
+        except Exception:  # a report must never keep the stops from being checked
+            log.exception("account %d: its risk could not be saved", account_id)
 
 
 def _row(

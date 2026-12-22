@@ -4,6 +4,7 @@ Contracts carry the Fyers name, which the rest of the system uses. These brokers
 own names for the same contracts, so names are translated here, on the way out and back.
 """
 
+import contextlib
 import logging
 import time
 from collections import deque
@@ -18,7 +19,7 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session, aliased
 
 from trading.core.config import IST
-from trading.instruments.models import Broker, BrokerSymbol, Instrument, LinkStatus
+from trading.instruments.models import Broker, BrokerSymbol, Instrument, Kind, LinkStatus
 from trading.instruments.service import blocked_reason
 from trading.orders.broker import BrokerDown, Mark, NoPrice, Terms
 from trading.orders.contracts import Contract
@@ -173,9 +174,23 @@ class AccountVenue(FyersVenue):
                 prices = self._broker.last_prices(left)
             except BrokerDown:
                 return marks  # those left out grow old, which the risk monitor reports
-            at = self._clock()
-            marks |= {key: Mark(price, at) for key, price in prices.items()}
+            at, spots = self._clock(), self._own_spots(left)
+            marks |= {
+                contract.id: Mark(prices[contract.id], at, spots.get(contract.underlying))
+                for contract in left
+                if contract.id in prices
+            }
         return marks
+
+    def _own_spots(self, contracts: Sequence[Contract]) -> dict[str, Decimal]:
+        found = {}
+        for contract in {c.underlying: c for c in contracts if c.kind != Kind.EQUITY}.values():
+            index = self._underlying(contract)
+            with contextlib.suppress(BrokerDown):  # then only its risk is not known
+                price = self._broker.underlying_price(contract, index[0] if index else None)
+                if price is not None:
+                    found[contract.underlying] = price
+        return found
 
     def margin(self, legs: Sequence[tuple[Contract, Decimal]]) -> Decimal | None:
         return self._broker.margin(legs)

@@ -74,6 +74,8 @@ class Book:
 class Mark:
     price: Decimal
     at: datetime
+    # The underlying's price at the same moment, which a contract's risk depends on.
+    spot: Decimal | None = None
 
 
 class Venue(Protocol):

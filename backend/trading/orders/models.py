@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any
@@ -117,6 +117,8 @@ class Account(Base):
     # When our positions last agreed with the broker's.
     matched_at: Mapped[datetime | None] = mapped_column(Moment)
     broker_funds: Mapped[Decimal | None] = mapped_column(Money)
+    # The last day whose result was sent as an alert.
+    reported_day: Mapped[date | None]
 
     @property
     def is_live(self) -> bool:
@@ -328,6 +330,7 @@ class Position(Base):
     fees: Mapped[Decimal] = mapped_column(Money, default=Decimal(0))
     mark: Mapped[Decimal | None] = mapped_column(Money)
     mark_at: Mapped[datetime | None] = mapped_column(Moment)
+    spot: Mapped[Decimal | None] = mapped_column(Money)  # the underlying's price at the time
 
 
 class Halt(Base):

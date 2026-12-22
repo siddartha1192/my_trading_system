@@ -54,6 +54,7 @@ class FakeVenue:
         self.settled: dict[int, Decimal] = {}
         self.frozen_at: datetime | None = None
         self.quoted: Decimal | None = None  # the broker's own margin figure
+        self.spot: Decimal | None = Decimal(88_000)
 
     def terms(self, contract: Contract) -> Terms:
         return self.rules.get(contract.id) or Terms(
@@ -76,7 +77,7 @@ class FakeVenue:
         for contract in contracts:
             book = self.book(contract)
             if book.middle is not None:
-                marks[contract.id] = Mark(book.middle, book.at)
+                marks[contract.id] = Mark(book.middle, book.at, self.spot)
         return marks
 
     def margin(self, legs: Sequence[tuple[Contract, Decimal]]) -> Decimal | None:

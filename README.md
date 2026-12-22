@@ -11,6 +11,7 @@ One system for trading and analysis across Fyers, Zerodha, Kotak Neo and Delta E
 - **Option backtesting:** a strategy builder, minute-by-minute replay with charges and slippage, and reports. BTC and ETH use Delta's real past prices. **Indian options are tested only against a simulated Fyers**, and need your login.
 - **TradingView alerts:** an alert opens, turns or closes a share, future, option or saved option strategy on one or more accounts. Tested through the web address on Delta's live prices, and against a simulated Fyers. **No alert from TradingView itself has been received yet.**
 - **Strategy lab with AI:** describe a strategy or paste one you have, test it, find its best inputs, and trade it on paper or live. Tests and paper trading ran on Delta's real prices, and on NSE shares, Nifty and Bank Nifty with a simulated Fyers. **The AI has only been tested against a simulated service**, because it needs your key.
+- **Risk reports:** what a market jump would cost now, Greeks, Value at Risk, how much of each limit is used, and a report for every day. Checked by calculating the same figures separately, on simulated NSE positions and on Delta's live prices. **No daily report has been compared with a real contract note yet.**
 - **Real accounts:** Fyers, Zerodha, Kotak Neo and Delta. They start switched off, with at most 1 lot per order.
 - **Strategies that run by themselves:** a tested strategy enters, stops, re-enters and exits by itself at live prices, and each day is compared with a backtest of the same day. It is tested on Delta's live prices, **not yet with real Fyers prices**.
 
@@ -181,6 +182,21 @@ TradingView only sends alerts to a public address with `https`, and only on paid
 - **After a stop loss,** it stays out until the chart changes side.
 - **Every order passes the risk checks,** and the kill switch stops alerts too.
 - **If every alert is refused with 403,** your server hides the sender's address, as Docker on Windows and Mac does. Allow alerts from any address in the signal's limits, and then keep its address secret.
+
+## Watch the risk
+
+**Risk** in the menu has three pages. They work for one account, or for all accounts in the same currency. Paper and real money are never added together.
+
+- **Now** shows what everything held would gain or lose if the market moved by 1% to 10% and volatility changed too. Options are priced again for each case. It also shows Greeks in money, Value at Risk from the last 500 days, how much of each limit is used, and warnings in plain words.
+- **Daily report** shows the result after charges, each strategy, orders that were refused and why, slippage, what was held overnight, and a CSV of every fill to compare with your broker's contract note.
+- **Past results** shows the account value by day, the deepest fall, the Sharpe ratio and each strategy.
+
+The main figures are saved every 3 minutes. After the close, a summary arrives as an alert, and on Telegram if it is connected: at 16:00 for India, and after midnight India time for crypto.
+
+- **Trust the stress table more than Value at Risk.** Value at Risk uses past daily moves only. It leaves out changes in volatility, so it is too low for sold options.
+- **Everything moves together** in the table for the whole account. One index can also move alone, so look at each one too.
+- **New holdings** have no Value at Risk until their past prices are downloaded, usually within a minute.
+- **It reports, it does not block.** Your limits under **Accounts and limits** are what stops new trades. A sudden gap can cost more than any of them.
 
 ## Trade real money
 

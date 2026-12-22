@@ -16,7 +16,8 @@ from trading.core.audit import record
 from trading.core.crypto import encrypt
 from trading.core.db import get_engine
 from trading.instruments.models import Instrument, Market
-from trading.orders import risk
+from trading.orders import contracts, risk
+from trading.orders.broker import BrokerDown, NoPrice, Venue
 from trading.orders.ledger import summarise, unrealised
 from trading.orders.models import (
     ACTIVE_GROUPS,
@@ -46,6 +47,8 @@ from trading.orders.requests import (
     request_exit,
 )
 from trading.orders.service import Brokers
+from trading.risk import report
+from trading.risk.exposure import Worst
 
 router = APIRouter(tags=["trading"])
 
@@ -333,6 +336,9 @@ class PreviewOut(BaseModel):
     margin: Decimal | None
     risk: Decimal | None
     worst: Decimal | None
+    # What a market move of up to 5% could do to the whole account, before and after.
+    account_worst: float | None
+    account_worst_after: float | None
 
 
 class PlacedOut(BaseModel):
@@ -366,7 +372,9 @@ def _entry(body: OrderIn) -> EntryRequest:
 def preview(db: Db, body: OrderIn, connect: Annotated[Brokers, Depends(brokers)]) -> PreviewOut:
     """Run the risk checks without placing anything."""
     account, request = _account(db, body.account_id), _entry(body)
-    result = risk.assess(db, account, request, connect.make(account).venue, datetime.now(UTC))
+    now, venue = datetime.now(UTC), connect.make(account).venue
+    result = risk.assess(db, account, request, venue, now)
+    changed = _effect(db, account, body, result.prices, venue, now)
     return PreviewOut(
         ok=not result.failures,
         checks=[CheckOut.model_validate(check) for check in result.checks],
@@ -374,6 +382,39 @@ def preview(db: Db, body: OrderIn, connect: Annotated[Brokers, Depends(brokers)]
         margin=result.margin,
         risk=result.risk,
         worst=result.worst,
+        account_worst=changed[0].result if changed else None,
+        account_worst_after=changed[1].result if changed else None,
+    )
+
+
+def _effect(
+    db: Session,
+    account: Account,
+    body: OrderIn,
+    prices: dict[int, Decimal],
+    venue: Venue,
+    now: datetime,
+) -> tuple[Worst, Worst] | None:
+    known = contracts.load(db, [leg.instrument_id for leg in body.legs], now)
+    if any(leg.instrument_id not in prices for leg in body.legs):
+        return None
+    try:
+        marks = venue.marks([known[leg.instrument_id] for leg in body.legs])
+    except (BrokerDown, NoPrice):
+        return None
+    return report.effect(
+        db,
+        account,
+        [
+            (
+                known[leg.instrument_id],
+                leg.quantity if leg.side == "buy" else -leg.quantity,
+                prices[leg.instrument_id],
+            )
+            for leg in body.legs
+        ],
+        {number: mark.spot for number, mark in marks.items()},
+        now,
     )
 
 

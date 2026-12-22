@@ -11,6 +11,7 @@ from trading.api import (
     instruments,
     lab,
     market_data,
+    risk,
     scanner,
     signals,
     system,
@@ -41,6 +42,7 @@ private.include_router(market_data.router)
 private.include_router(scanner.router)
 private.include_router(alerts.router)
 private.include_router(trading.router)
+private.include_router(risk.router)
 private.include_router(backtests.router)
 private.include_router(autoruns.router)
 private.include_router(signals.router)
