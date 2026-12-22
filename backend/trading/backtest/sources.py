@@ -230,7 +230,7 @@ class FyersSource:
             raise HistoryError("Connect Fyers on the Market data page, then run it again.")
         return login
 
-    def _ask[T](self, call: Callable[[Login], T]) -> T:
+    def _ask[T](self, call: Callable[[Login], T], *, expired: bool = False) -> T:
         for attempt in range(3):
             try:
                 return call(self._login())
@@ -246,8 +246,10 @@ class FyersSource:
             except FyersError as exc:
                 if attempt == 2:
                     raise HistoryError(
-                        f"Fyers did not give past option prices: {exc}. Most past option prices"
-                        " need Fyers Prime."
+                        f"Fyers did not give prices of expired options: {exc}. Most of them need"
+                        " Fyers Prime."
+                        if expired
+                        else f"Fyers did not give prices: {exc}. Try again in a few minutes."
                     ) from exc
                 time.sleep(attempt)
         raise AssertionError
@@ -274,7 +276,9 @@ class FyersSource:
         if first < self._today:
             symbol = self.underlying_symbol(underlying)
             until = min(last, self._today - timedelta(days=1))
-            days = self._ask(lambda login: self._rest.past_expiries(login, symbol, first, until))
+            days = self._ask(
+                lambda login: self._rest.past_expiries(login, symbol, first, until), expired=True
+            )
             found.update(days)
         if last >= self._today:
             found.update(
@@ -294,7 +298,9 @@ class FyersSource:
             ]
         else:
             index = self.underlying_symbol(underlying)
-            for symbol in self._ask(lambda login: self._rest.past_contracts(login, index, expiry)):
+            for symbol in self._ask(
+                lambda login: self._rest.past_contracts(login, index, expiry), expired=True
+            ):
                 rest = symbol.partition(":")[2].removeprefix(underlying)
                 if match := _FYERS_OPTION.match(rest):
                     symbols.append((symbol, float(match[1]), match[2]))
@@ -322,7 +328,8 @@ class FyersSource:
         last = min(last, yesterday)
         if expiry is not None and expiry < self._today:
             rows = self._ask(
-                lambda login: self._rest.past_minute_candles(login, symbol, first, last)
+                lambda login: self._rest.past_minute_candles(login, symbol, first, last),
+                expired=True,
             )
         else:
             rows = self._ask(
