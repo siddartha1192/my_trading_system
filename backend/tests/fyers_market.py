@@ -5,6 +5,7 @@ everything except Fyers' own servers.
 """
 
 import json
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -20,6 +21,7 @@ from tests.test_market_data import log_in
 from trading.autorun.prices import FyersPrices
 from trading.autorun.runner import StrategyRunner
 from trading.instruments.models import BrokerSymbol, ContractSpec, Instrument
+from trading.market_data.calendar import is_trading_day
 from trading.orders.broker import Broker
 from trading.orders.engine import AccountWorker
 from trading.orders.models import Account, AccountKind, Position, RiskLimits
@@ -51,6 +53,7 @@ class FyersExchange:
         self.next: list[str] = []  # what happens to coming orders
         self.margin = 150_000.0
         self.calls: list[str] = []
+        self.minutes: Callable[[str, int], float] = lambda symbol, _: self.prices[symbol]
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path.removeprefix("/api/v3")
@@ -84,12 +87,30 @@ class FyersExchange:
         if path == "/data/depth":
             symbol = request.url.params["symbol"]
             return httpx.Response(200, json={"s": "ok", "d": {symbol: self._depth(symbol)}})
+        if path == "/data/history":
+            return self._history(request.url.params)
         assert path == "/data/quotes", path
         rows = [
             {"n": symbol, "s": "ok", "v": self._quote(symbol)}
             for symbol in request.url.params["symbols"].split(",")
         ]
         return httpx.Response(200, json={"s": "ok", "d": rows})
+
+    def _history(self, query: Any) -> httpx.Response:
+        """Minutes that `minutes` makes up, up to the present."""
+        assert query["resolution"] == "1"
+        first, last = (date.fromisoformat(query[name]) for name in ("range_from", "range_to"))
+        now, rows = int(self._clock().timestamp()) // 60, []
+        for number in range(first.toordinal(), last.toordinal() + 1):
+            day = date.fromordinal(number)
+            if not is_trading_day(day):
+                continue
+            opened = (number - date(1970, 1, 1).toordinal()) * 1440 + 225
+            for minute in range(opened, opened + 375):
+                if minute <= now:
+                    price = self.minutes(query["symbol"], minute)
+                    rows.append([minute * 60, price, price + 1, price - 1, price, 100])
+        return httpx.Response(200, json={"s": "ok", "candles": rows})
 
     def _quote(self, symbol: str) -> dict[str, float]:
         price = self.prices[symbol]

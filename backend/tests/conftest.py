@@ -1,5 +1,7 @@
 import base64
 import os
+import threading
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -17,6 +19,7 @@ os.environ["TRADING_MASTER_KEY"] = base64.b64encode(bytes(32)).decode()
 
 from trading.api.main import app
 from trading.core.db import get_engine
+from trading.sandbox import server
 
 FIXTURES = Path(__file__).parent / "fixtures"
 ALEMBIC = Config(str(Path(__file__).parent.parent / "alembic.ini"))
@@ -53,7 +56,9 @@ def engine(migrated: Engine) -> Engine:
                 " order_groups, order_legs, orders, order_events, fills, positions, halts,"
                 " risk_snapshots, paper_orders, past_prices, past_lists, strategies,"
                 " backtest_runs, backtest_trades, auto_runs, auto_days, auto_legs,"
-                " signals, signal_accounts, webhook_events, signal_trades, signal_results"
+                " signals, signal_accounts, webhook_events, signal_trades, signal_results,"
+                " ai_settings, lab_strategies, lab_versions, lab_messages, lab_runs, lab_candles,"
+                " lab_live"
                 " RESTART IDENTITY"
             )
         )
@@ -86,3 +91,16 @@ def fixture_for(url: str) -> bytes:
     else:
         name = "delta.json"
     return (FIXTURES / name).read_bytes()
+
+
+@pytest.fixture(scope="session")
+def socket_path(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
+    path = tmp_path_factory.mktemp("box") / "jobs"
+    stop = threading.Event()
+    thread = threading.Thread(target=server.listen, args=(path, stop), daemon=True)
+    thread.start()
+    while not path.exists():
+        time.sleep(0.01)
+    yield str(path)
+    stop.set()
+    thread.join(5)

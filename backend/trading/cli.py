@@ -13,9 +13,13 @@ from trading.backtest import service as backtests
 from trading.core.db import get_engine
 from trading.instruments.models import Market
 from trading.instruments.sync import SyncAlreadyRunning, sync_market
+from trading.lab import live as lab_live
+from trading.lab import service as lab
+from trading.lab import writer
 from trading.market_data import collector, feed
 from trading.orders import service as orders
 from trading.orders.models import AccountKind
+from trading.sandbox import server as sandbox_server
 from trading.scanner import service as scanner
 from trading.signals import worker as signals
 
@@ -75,6 +79,12 @@ def main() -> int:
     commands.add_parser("strategy-runner", help="trade strategies until stopped")
     commands.add_parser("signal-worker", help="act on TradingView alerts until stopped")
 
+    sandbox = commands.add_parser("sandbox", help="run strategy code, in a sealed container")
+    sandbox.add_argument("socket")
+    commands.add_parser("lab", help="test strategies written in code until stopped")
+    commands.add_parser("ai-writer", help="let the AI write strategies until stopped")
+    commands.add_parser("lab-runner", help="trade strategies written in code until stopped")
+
     args = parser.parse_args()
     if args.command == "create-user":
         return _create_user(args.email)
@@ -94,6 +104,14 @@ def main() -> int:
         backtests.main(get_engine())
     elif args.command == "signal-worker":
         signals.main(get_engine())
+    elif args.command == "sandbox":
+        sandbox_server.main(args.socket)
+    elif args.command == "lab":
+        lab.main(get_engine())
+    elif args.command == "ai-writer":
+        writer.main(get_engine())
+    elif args.command == "lab-runner":
+        lab_live.main(get_engine())
     elif args.command == "strategy-runner":
         strategies.main(get_engine())
     else:

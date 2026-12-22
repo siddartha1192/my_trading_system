@@ -9,6 +9,7 @@ from trading.api import (
     brokers,
     fyers,
     instruments,
+    lab,
     market_data,
     scanner,
     signals,
@@ -43,6 +44,7 @@ private.include_router(trading.router)
 private.include_router(backtests.router)
 private.include_router(autoruns.router)
 private.include_router(signals.router)
+private.include_router(lab.router)
 
 app.include_router(public)
 app.include_router(private)

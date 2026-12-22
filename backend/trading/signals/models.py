@@ -29,6 +29,8 @@ Moment = DateTime(timezone=True)
 LONG, SHORT, FLAT = "long", "short", "flat"
 # What a signal does with its alerts.
 POSITION, ORDERS = "position", "orders"
+# Who sends its alerts: TradingView, or a strategy written in code (trading.lab.live).
+TRADINGVIEW, CODE = "tradingview", "code"
 
 
 class Signal(Base):
@@ -47,6 +49,7 @@ class Signal(Base):
     name: Mapped[str] = mapped_column(String(60))
     tag: Mapped[str] = mapped_column(String(40))  # its name in the order engine
     market: Mapped[str] = mapped_column(String(10))
+    source: Mapped[str] = mapped_column(String(12), default=TRADINGVIEW, server_default=TRADINGVIEW)
     # The address is the only proof of who sends an alert. Alerts are matched by its hash,
     # and the text is kept, encrypted, so that it can be shown again.
     token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
@@ -106,7 +109,7 @@ class WebhookEvent(Base):
     signal_id: Mapped[int] = mapped_column(ForeignKey(Signal.id))
     received_at: Mapped[datetime] = mapped_column(Moment)
     sender: Mapped[str] = mapped_column(String(320))  # an IP address, or the signed-in user
-    source: Mapped[str] = mapped_column(String(12))  # webhook, dashboard
+    source: Mapped[str] = mapped_column(String(12))  # webhook, dashboard, strategy
     body: Mapped[str]
     digest: Mapped[bytes] = mapped_column(LargeBinary)
     state: Mapped[str] = mapped_column(String(10))  # new, handled, ignored, refused

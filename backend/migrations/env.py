@@ -7,6 +7,7 @@ import trading.backtest.models
 import trading.core.audit
 import trading.fyers.models
 import trading.instruments.models
+import trading.lab.models
 import trading.market_data.models
 import trading.orders.models
 import trading.scanner.models

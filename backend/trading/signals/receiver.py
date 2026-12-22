@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from trading.core.config import get_settings
 from trading.core.db import get_engine
-from trading.signals.models import Signal, WebhookEvent
+from trading.signals.models import TRADINGVIEW, Signal, WebhookEvent
 
 log = logging.getLogger(__name__)
 
@@ -75,7 +75,9 @@ def _save(token: str, body: str, sender: str, now: datetime) -> tuple[int, str]:
     with Session(get_engine()) as session:
         signal = session.scalar(
             select(Signal).where(
-                Signal.token_hash == hash_token(token), Signal.removed_at.is_(None)
+                Signal.token_hash == hash_token(token),
+                Signal.removed_at.is_(None),
+                Signal.source == TRADINGVIEW,
             )
         )
         if signal is None:

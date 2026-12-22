@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from trading.api.autoruns import clean_tag, live_prices, preview
 from trading.api.deps import CurrentUser, Db
 from trading.api.trading import CheckOut, brokers
+from trading.auth.models import User
 from trading.autorun.models import AutoDay, AutoRun
 from trading.autorun.plan import loss_limit
 from trading.autorun.prices import Prices
@@ -36,6 +37,7 @@ from trading.signals.models import (
     LONG,
     ORDERS,
     POSITION,
+    TRADINGVIEW,
     Signal,
     SignalAccount,
     SignalResult,
@@ -313,7 +315,7 @@ def _describe_trades(db: Session, rows: Sequence[SignalTrade]) -> dict[int, Held
     return found
 
 
-def _describe(db: Session, signals: Sequence[Signal]) -> list[SignalOut]:
+def describe(db: Session, signals: Sequence[Signal]) -> list[SignalOut]:
     ids = [signal.id for signal in signals]
     members = _members(db, ids)
     last = dict(
@@ -370,15 +372,20 @@ def _describe(db: Session, signals: Sequence[Signal]) -> list[SignalOut]:
 
 @router.get("")
 def list_signals(db: Db) -> list[SignalOut]:
-    signals = db.scalars(select(Signal).where(Signal.removed_at.is_(None)).order_by(Signal.id))
-    return _describe(db, signals.all())
+    """Those that TradingView calls. Strategies from the lab have their own list."""
+    signals = db.scalars(
+        select(Signal)
+        .where(Signal.removed_at.is_(None), Signal.source == TRADINGVIEW)
+        .order_by(Signal.id)
+    )
+    return describe(db, signals.all())
 
 
 @router.get("/{signal_id}")
 def show(db: Db, signal_id: int) -> FullSignalOut:
     signal = _find(db, signal_id)
     token = decrypt(signal.token_encrypted, context="signal:token")
-    return FullSignalOut(**_describe(db, [signal])[0].model_dump(), path=f"/hooks/{token}")
+    return FullSignalOut(**describe(db, [signal])[0].model_dump(), path=f"/hooks/{token}")
 
 
 @router.get("/{signal_id}/events")
@@ -503,15 +510,21 @@ def _new_address(signal: Signal) -> None:
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create(db: Db, user: CurrentUser, body: SignalIn) -> dict[str, int]:
+    signal = add_signal(db, user, body, source=TRADINGVIEW)
+    db.commit()
+    return {"id": signal.id}
+
+
+def add_signal(db: Session, user: User, body: SignalIn, *, source: str) -> Signal:
     _check(db, body, set())
-    signal = Signal(tag="", is_on=True, created_by=user.email)
+    signal = Signal(tag="", is_on=True, created_by=user.email, source=source)
     _new_address(signal)
     _apply(db, signal, body)
     # Different from every strategy's, so that each has its own loss limit for the day.
-    signal.tag = f"TV{signal.id} {clean_tag(body.name)}"[:40].strip()
-    record(db, user.email, "signal.created", id=signal.id, name=signal.name)
-    db.commit()
-    return {"id": signal.id}
+    prefix = "TV" if source == TRADINGVIEW else "AI"
+    signal.tag = f"{prefix}{signal.id} {clean_tag(body.name)}"[:40].strip()
+    record(db, user.email, "signal.created", id=signal.id, name=signal.name, source=source)
+    return signal
 
 
 def _is_holding(db: Session, signal_id: int, account_ids: set[int] | None = None) -> bool:

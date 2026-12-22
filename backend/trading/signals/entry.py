@@ -22,7 +22,7 @@ from trading.orders.payoff import Leg
 from trading.orders.requests import EntryRequest, LegRequest
 from trading.orders.risk import estimate_margin
 from trading.signals import definition
-from trading.signals.models import Signal, SignalAccount, SignalTrade
+from trading.signals.models import TRADINGVIEW, Signal, SignalAccount, SignalTrade
 from trading.signals.symbols import nearest_future
 
 _NO_LIMIT = Decimal(10**15)
@@ -120,7 +120,7 @@ def make_request(
         name=name[:120],
         stop_loss=stop,
         valid_for=timedelta(seconds=signal.max_age_seconds),
-        note=f"TradingView: {signal.name}",
+        note=f"{'TradingView' if signal.source == TRADINGVIEW else 'Strategy'}: {signal.name}",
     )
 
 

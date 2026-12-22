@@ -43,6 +43,7 @@ from trading.signals.models import (
     FLAT,
     LONG,
     ORDERS,
+    TRADINGVIEW,
     Signal,
     SignalAccount,
     SignalResult,
@@ -624,7 +625,7 @@ def close_trade(
 
 
 def _by(signal: Signal) -> str:
-    return f"TradingView: {signal.name}"
+    return f"{'TradingView' if signal.source == TRADINGVIEW else 'Strategy'}: {signal.name}"
 
 
 def main(engine: Engine) -> None:

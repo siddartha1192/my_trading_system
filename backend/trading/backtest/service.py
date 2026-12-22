@@ -18,6 +18,7 @@ from trading.backtest.history import History, HistoryError, Source, Stopped
 from trading.backtest.models import BacktestRun, BacktestTrade
 from trading.backtest.sources import DeltaSource, FyersSource
 from trading.core.config import IST
+from trading.core.jobs import Watch
 from trading.core.service import heartbeat, run_until_stopped
 from trading.instruments.models import Market
 
@@ -65,7 +66,7 @@ class Backtester:
             run_id, kind = run.id, run.kind
             definition, period = run.definition, run.period
 
-        watch = _Watch(self._engine, run_id, stop)
+        watch = Watch(self._engine, BacktestRun, run_id, NAME, stop)
         values: dict[str, Any]
         rows: list[dict[str, Any]] = []
         try:
@@ -74,7 +75,7 @@ class Backtester:
             history = History(
                 self._engine, self._make_source(strategy, now), now.astimezone(IST).date()
             )
-            with watch.over(history):
+            with watch.over(history.stopped):
                 chosen = Period.model_validate(period)
                 if kind == "robustness":
                     result = _robustness(strategy, chosen, history, watch.report)
@@ -129,61 +130,6 @@ class Backtester:
                 )
                 or 1
             )
-
-
-class _Watch:
-    """Saves progress and notices a request to stop, once a second while a test runs."""
-
-    def __init__(self, engine: Engine, run_id: int, stop: threading.Event) -> None:
-        self._engine = engine
-        self._run_id = run_id
-        self._stop = stop
-        self._now: tuple[float, str] = (0.0, "Starting")
-        self._finished = threading.Event()
-        self._history: History | None = None
-        self._thread: threading.Thread | None = None
-        self.cancelled = False
-
-    def report(self, share: float, doing: str) -> None:
-        self._now = (share, doing)
-
-    def over(self, history: History) -> "_Watch":
-        self._history = history
-        return self
-
-    def __enter__(self) -> None:
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
-
-    def __exit__(self, *_: object) -> None:
-        self._finished.set()
-        assert self._thread is not None
-        self._thread.join()
-
-    def _run(self) -> None:
-        assert self._history is not None
-        while not self._finished.wait(1):
-            heartbeat(NAME)
-            if self._stop.is_set():
-                self._history.stopped.set()
-                return
-            share, doing = self._now
-            try:
-                with Session(self._engine) as session:
-                    found = session.execute(
-                        update(BacktestRun)
-                        .where(BacktestRun.id == self._run_id)
-                        .values(progress=min(int(share * 100), 99), doing=doing)
-                        .returning(BacktestRun.cancel_requested)
-                    ).first()
-                    session.commit()
-            except Exception:
-                log.exception("could not save the progress of backtest %d", self._run_id)
-                continue
-            if found is None or found.cancel_requested:
-                self.cancelled = True
-                self._history.stopped.set()
-                return
 
 
 def _robustness(
