@@ -32,6 +32,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      # The images need more room than the machine has free with its Android tools on it.
+      - run: sudo rm -rf /usr/local/lib/android && df -h /
       - run: deploy/init-env.sh
       - run: docker compose build
       - run: docker compose up --detach --wait postgres api web

@@ -60,7 +60,7 @@ nav a.active { color: var(--text); box-shadow: 0 2px var(--accent); }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th, td { padding: 0.5rem 0.75rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
 th { color: var(--muted); font-size: 0.85rem; font-weight: 500; white-space: nowrap; }
-.number { text-align: right; }
+.number { text-align: right; white-space: nowrap; }
 .pick td, .time { white-space: nowrap; }
 .pick tr[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 
