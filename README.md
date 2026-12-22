@@ -254,7 +254,7 @@ deploy/check-sandbox.sh
 
 ## Known limits
 
-- Margin for Indian trades is an estimate, and paper trades on Indian options settle at an estimated price on expiry day.
+- Margin for Indian trades is an estimate, and paper trades on Indian options settle at the average of the index from 15:00 to 15:30, which can differ a little from the official price.
 - Paper orders fill at the price on offer, but real orders also move the market and wait in line, so real results will be somewhat worse.
 - Live and paper trades in shares are charged as delivery trades, even when sold the same day. Tests in the strategy lab use the cheaper same-day charges for those.
 - Shares cannot be sold short for a day (intraday margin orders). Use the future.

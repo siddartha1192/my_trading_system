@@ -10,9 +10,11 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from trading.backtest.terms import india_exercise_tax
+from trading.core.config import IST
 from trading.fyers import connection
 from trading.fyers.rest import FyersError, FyersRest
 from trading.instruments.models import Broker, BrokerSymbol, Instrument, Kind
+from trading.market_data.calendar import CLOSE
 from trading.orders.broker import Book, BrokerDown, Level, Mark, NoPrice, Terms
 from trading.orders.contracts import Contract
 
@@ -231,13 +233,13 @@ class FyersVenue:
         return None  # Fyers would count the real positions, which a paper account does not have
 
     def settlement_price(self, contract: Contract) -> Decimal | None:
-        """Estimate it from the underlying's last price. The exchange uses an average of the
-        last half hour, so the broker's statement can differ a little."""
+        """Estimate it from the underlying's prices, so the broker's statement can differ a
+        little."""
         if contract.expires_at is None or self._clock() < contract.expires_at + timedelta(
             minutes=10
         ):
             return None
-        close = self._underlying_price(contract)
+        close = self._ended_at(contract)
         return intrinsic_value(contract, close) if close is not None and close > 0 else None
 
     def _underlying(self, contract: Contract) -> tuple[int, str] | None:
@@ -255,15 +257,19 @@ class FyersVenue:
             ).first()
         return found.tuple() if found else None
 
-    def _underlying_price(self, contract: Contract) -> Decimal | None:
-        found = self._underlying(contract)
-        if found is None:
+    def _ended_at(self, contract: Contract) -> Decimal | None:
+        """The underlying's average from 15:00 to 15:30 on the contract's last day, as the
+        exchange takes it. This can be asked days later, if the system was off."""
+        found, day = self._underlying(contract), contract.expiry
+        if found is None or day is None:
             return None
         try:
-            quote = self._rest.quotes(self._login(), [found[1]]).get(found[1]) or {}
+            rows = self._rest.minute_candles(self._login(), found[1], day, day)
         except (FyersError, NoPrice):
             return None
-        return Decimal(str(quote["lp"])) if quote.get("lp") else None
+        end = datetime.combine(day, CLOSE, IST).timestamp()
+        closes = [Decimal(str(row[4])) for row in rows if end - 1800 <= row[0] < end]
+        return (sum(closes, Decimal(0)) / len(closes)).quantize(_PAISE) if closes else None
 
     def fee(self, contract: Contract, side: str, quantity: Decimal, price: Decimal) -> Decimal:
         return india_charges(contract, side, quantity * contract.multiplier * price)

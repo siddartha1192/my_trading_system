@@ -17,6 +17,7 @@ import httpx
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session, aliased
 
+from trading.core.config import IST
 from trading.instruments.models import Broker, BrokerSymbol, Instrument, LinkStatus
 from trading.instruments.service import blocked_reason
 from trading.orders.broker import BrokerDown, Mark, NoPrice, Terms
@@ -179,9 +180,10 @@ class AccountVenue(FyersVenue):
     def margin(self, legs: Sequence[tuple[Contract, Decimal]]) -> Decimal | None:
         return self._broker.margin(legs)
 
-    def _underlying_price(self, contract: Contract) -> Decimal | None:
-        price = super()._underlying_price(contract)
-        if price is None:
+    def _ended_at(self, contract: Contract) -> Decimal | None:
+        price = super()._ended_at(contract)
+        # The broker only knows the price of now, which is of no use on a later day.
+        if price is None and contract.expiry == self._clock().astimezone(IST).date():
             index = self._underlying(contract)
             try:
                 price = self._broker.underlying_price(contract, index[0] if index else None)

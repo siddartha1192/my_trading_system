@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import Engine, select, update
@@ -13,7 +14,7 @@ from tests.test_signals import add_signal, alert, holds, results
 from trading.alerts.models import Alert
 from trading.instruments.models import BrokerSymbol, Instrument
 from trading.orders import contracts
-from trading.orders.models import Trade
+from trading.orders.models import Fill, Trade
 from trading.orders.requests import (
     BadRequest,
     EntryRequest,
@@ -122,3 +123,32 @@ def test_shares_stop_before_the_closing_auction(desk: FyersDesk, db: Session) ->
     assert contract.closed_reason(at(15, 30, today)) == "The market is closed"
     future = contracts.load(db, [desk.future], desk.clock())[desk.future]
     assert future.closed_reason(at(15, 44, today)) is None
+
+
+def test_an_option_that_ended_while_the_system_was_off(
+    desk: FyersDesk, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is settled at the prices of its own last half hour, not at those of today."""
+    call = desk.options[26_000, "CE"]
+    request_entry(
+        db,
+        EntryRequest(desk.paper.id, [LegRequest(call, "buy", Decimal(65))]),
+        key="1", source="test", by="me", now=desk.clock(),
+    )  # fmt: skip
+    db.commit()
+    desk.go()
+    assert desk.held(desk.paper) == {call: 65}
+    three = int(at(15, 0).timestamp()) // 60
+    # 26,100 until three, then 26,150 and 26,250 for a quarter of an hour each
+    desk.exchange.minutes = lambda _, minute: (
+        26_100.0 if minute < three else 26_150.0 if minute < three + 15 else 26_250.0
+    )
+    desk.exchange.prices["NSE:NIFTY50-INDEX"] = 24_000.0  # days later
+    desk.clock.now = at(11, 0, date(2027, 1, 4))
+    # The Fyers client leaves out minutes that are still to come, by the real time.
+    later = SimpleNamespace(now=lambda _: desk.clock.now)
+    monkeypatch.setattr("trading.fyers.rest.datetime", later)
+    desk.go(3, seconds=31)
+    assert desk.held(desk.paper) == {}
+    fill = db.scalars(select(Fill).where(Fill.source == "settlement")).one()
+    assert fill.price == 200
