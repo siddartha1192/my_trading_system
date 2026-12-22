@@ -31,6 +31,7 @@ export function Trading() {
         <h1>Trading</h1>
         <nav className="subnav" aria-label="Trading">
           <Link to="/trading/new">New order</Link>
+          <Link to="/trading/strategies">Running strategies</Link>
           <Link to="/trading/orders">Orders</Link>
           <Link to="/trading/accounts">Accounts and limits</Link>
         </nav>

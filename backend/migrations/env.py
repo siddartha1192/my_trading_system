@@ -2,6 +2,7 @@ from alembic import context
 
 import trading.alerts.models
 import trading.auth.models
+import trading.autorun.models
 import trading.backtest.models
 import trading.core.audit
 import trading.fyers.models

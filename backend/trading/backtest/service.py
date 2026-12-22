@@ -10,6 +10,7 @@ import httpx
 from sqlalchemy import Engine, func, insert, select, update
 from sqlalchemy.orm import Session
 
+from trading.autorun.compare import compare_next
 from trading.backtest import report, variants
 from trading.backtest.definition import Period, Strategy
 from trading.backtest.engine import Backtest, Outcome, Progress
@@ -231,7 +232,9 @@ def main(engine: Engine) -> None:
             if not recovered:
                 backtester.recover()
                 recovered = True
-            while not stop.is_set() and backtester.step(stop):
-                pass
+            while not stop.is_set() and (
+                backtester.step(stop) or compare_next(engine, make_source, datetime.now(UTC))
+            ):
+                heartbeat(NAME)
 
         run_until_stopped(NAME, work, every_seconds=1)

@@ -345,6 +345,8 @@ class AccountWorker:
             )
         )
         if group.purpose == Purpose.EXIT:
+            if group.closes_all:
+                legs = self._cover_position(group, trade, legs)
             self._trim_to_position(trade, legs, live)
         # Buying first means a sold option is never left without its cover: on the way in
         # the cover is bought first, and on the way out what was sold is bought back first.
@@ -367,6 +369,8 @@ class AccountWorker:
                     break  # an entry that cannot be completed must not grow
             if any(leg.filled < leg.quantity for leg in unfinished):
                 return True
+        if group.purpose == Purpose.EXIT and self._was_extended(group, trade):
+            return True
         self._finish(group, trade, GroupState.FILLED, "Done")
         return True
 
@@ -392,7 +396,9 @@ class AccountWorker:
             strategy=trade.strategy,
             stop_loss=trade.stop_loss,
         )
-        result = risk.assess(session, account, request, self._broker.venue, now)
+        traded = session.scalar(select(func.count()).where(Position.trade_id == trade.id))
+        adds_to = trade if traded else None
+        result = risk.assess(session, account, request, self._broker.venue, now, adds_to)
         group.checks = [
             {"name": check.name, "result": check.result, "detail": check.detail}
             for check in result.checks
@@ -402,42 +408,85 @@ class AccountWorker:
             self._finish(group, trade, GroupState.REJECTED, outcome)
             raise_alert(session, f"{trade.name}: refused by risk checks", outcome)
             return False
-        trade.margin, trade.risk = result.margin or ZERO, result.risk
+        trade.margin = result.margin or ZERO
+        if adds_to is None:
+            trade.risk = result.risk
+        elif trade.risk is not None and result.risk is not None:
+            trade.risk = max(trade.risk, result.risk)
         group.state, group.started_at = GroupState.WORKING, now
         add_event(session, group, "approved", f"Passed {len(result.checks)} risk checks")
         return True
 
     def _start_exit(self, group: OrderGroup, trade: Trade) -> bool:
         session, now = self._session, self._clock()
-        entering = session.scalar(
-            select(func.count()).where(
-                OrderGroup.trade_id == trade.id,
-                OrderGroup.purpose == Purpose.ENTRY,
-                OrderGroup.state.in_(ACTIVE_GROUPS),
+        if group.closes_all:
+            if self._is_entering(trade):
+                return False  # it has been told to stop, and then we know what there is to close
+            count = len(self._held(trade))
+            if not count:
+                self._finish(group, trade, GroupState.CANCELLED, "There was nothing to close")
+                return False
+        else:
+            count = session.scalar(select(func.count()).where(OrderLeg.group_id == group.id)) or 0
+        group.state, group.started_at = GroupState.WORKING, now
+        add_event(session, group, "started", f"Closing {count} position(s)")
+        return True
+
+    def _is_entering(self, trade: Trade) -> bool:
+        return bool(
+            self._session.scalar(
+                select(func.count()).where(
+                    OrderGroup.trade_id == trade.id,
+                    OrderGroup.purpose == Purpose.ENTRY,
+                    OrderGroup.state.in_(ACTIVE_GROUPS),
+                )
             )
         )
-        if entering:
-            return False  # it has been told to stop, and then we know what there is to close
-        held = session.scalars(
-            select(Position).where(Position.trade_id == trade.id, Position.quantity != 0)
+
+    def _held(self, trade: Trade) -> Sequence[Position]:
+        return self._session.scalars(
+            select(Position)
+            .where(Position.trade_id == trade.id, Position.quantity != 0)
+            .order_by(Position.instrument_id)
+            .execution_options(populate_existing=True)
         ).all()
-        if not held:
-            self._finish(group, trade, GroupState.CANCELLED, "There was nothing to close")
-            return False
-        for position in held:
-            session.add(
-                OrderLeg(
+
+    def _cover_position(
+        self, group: OrderGroup, trade: Trade, legs: Sequence[OrderLeg]
+    ) -> Sequence[OrderLeg]:
+        """Make an exit that closes everything include all that is held now."""
+        known = {leg.instrument_id: leg for leg in legs}
+        added = []
+        for position in self._held(trade):
+            leg = known.get(position.instrument_id)
+            if leg is None:
+                leg = OrderLeg(
                     group_id=group.id,
                     instrument_id=position.instrument_id,
                     side="sell" if position.quantity > 0 else "buy",
-                    quantity=abs(position.quantity),
+                    quantity=ZERO,
                     filled=ZERO,
                     tries=0,
                 )
+                self._session.add(leg)
+                added.append(leg)
+            leg.quantity = max(leg.quantity, leg.filled + abs(position.quantity))
+        self._session.flush()
+        return [*legs, *added]
+
+    def _was_extended(self, group: OrderGroup, trade: Trade) -> bool:
+        """Has more been asked of an exit since this step began?"""
+        session = self._session
+        session.refresh(group, with_for_update={"key_share": True})
+        if group.closes_all and (self._is_entering(trade) or self._held(trade)):
+            return True
+        return bool(
+            session.scalar(
+                select(func.count()).where(
+                    OrderLeg.group_id == group.id, OrderLeg.filled < OrderLeg.quantity
+                )
             )
-        group.state, group.started_at = GroupState.WORKING, now
-        add_event(session, group, "started", f"Closing {len(held)} position(s)")
-        return True
+        )
 
     def _trim_to_position(self, trade: Trade, legs: Sequence[OrderLeg], live: set[int]) -> None:
         """Never close more than is held, even if the position shrank for another reason."""
@@ -845,6 +894,7 @@ class AccountWorker:
                 price = None
             if price is None:
                 continue  # not published yet
+            fee = self._broker.venue.settlement_fee(contract, position.quantity, price)
             ledger.add_fill(
                 session,
                 Fill(
@@ -856,7 +906,7 @@ class AccountWorker:
                     side="sell" if position.quantity > 0 else "buy",
                     quantity=abs(position.quantity),
                     price=price,
-                    fee=ZERO,
+                    fee=fee,
                     at=now,
                 ),
                 position.multiplier,

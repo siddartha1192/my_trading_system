@@ -182,6 +182,8 @@ class OrderGroup(Base):
     on_incomplete: Mapped[str] = mapped_column(String(10), default="unwind")  # unwind, keep
     max_slippage_pct: Mapped[Decimal] = mapped_column(Percent)
     cancel_requested: Mapped[bool] = mapped_column(default=False)
+    # An exit normally closes the whole trade. Otherwise its legs say what to close.
+    closes_all: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
     # Why it was asked for, and how it ended.
     note: Mapped[str | None]
     outcome: Mapped[str | None]

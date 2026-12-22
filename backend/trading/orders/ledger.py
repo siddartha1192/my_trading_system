@@ -61,8 +61,17 @@ def add_fill(session: Session, fill: Fill, multiplier: Decimal) -> None:
     session.flush()
 
 
+def lock_trade(session: Session, trade: Trade) -> None:
+    """Hold a trade while deciding whether it is over, or adding to it.
+
+    Without this, a trade could be closed in the same moment that something is added.
+    """
+    session.refresh(trade, with_for_update={"key_share": True})
+
+
 def close_if_done(session: Session, trade: Trade, now: datetime) -> bool:
     """Close a trade that holds nothing and has nothing left to do."""
+    lock_trade(session, trade)
     if trade.closed_at is not None:
         return False
     busy = session.scalar(

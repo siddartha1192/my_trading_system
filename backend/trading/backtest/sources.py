@@ -166,7 +166,7 @@ class DeltaSource:
         return _pack(rows, each_day(first, last))  # type: ignore[arg-type]
 
 
-_INDEX_KEYS = {
+INDIA_INDEX_KEYS = {
     Underlying.NIFTY: "NSE:NIFTY:INDEX",
     Underlying.BANKNIFTY: "NSE:BANKNIFTY:INDEX",
     Underlying.FINNIFTY: "NSE:FINNIFTY:INDEX",
@@ -202,7 +202,7 @@ class FyersSource:
                     .join(BrokerSymbol, BrokerSymbol.instrument_id == Instrument.id)
                     .where(
                         BrokerSymbol.broker == Broker.FYERS,
-                        Instrument.key.in_(_INDEX_KEYS.values()),
+                        Instrument.key.in_(INDIA_INDEX_KEYS.values()),
                     )
                 ).tuples()
             }
@@ -217,7 +217,7 @@ class FyersSource:
 
     def underlying_symbol(self, underlying: Underlying) -> str:
         try:
-            return self._symbols[_INDEX_KEYS[underlying]]
+            return self._symbols[INDIA_INDEX_KEYS[underlying]]
         except KeyError:
             raise HistoryError(
                 f"{underlying} is not in the contract list yet. It is updated every morning."

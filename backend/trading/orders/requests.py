@@ -3,16 +3,17 @@ account's worker acts on it."""
 
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import Select, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from trading.core.audit import record
+from trading.orders.ledger import lock_trade
 from trading.orders.models import (
     ACTIVE_GROUPS,
     Account,
@@ -21,6 +22,7 @@ from trading.orders.models import (
     OrderEvent,
     OrderGroup,
     OrderLeg,
+    Position,
     Purpose,
     RiskLimits,
     Trade,
@@ -92,25 +94,39 @@ class EntryRequest:
 
 
 def request_entry(
-    session: Session, request: EntryRequest, *, key: str, source: str, by: str, now: datetime
+    session: Session,
+    request: EntryRequest,
+    *,
+    key: str,
+    source: str,
+    by: str,
+    now: datetime,
+    trade: Trade | None = None,
 ) -> tuple[OrderGroup, bool]:
-    """Queue a new trade. The same key returns the first request instead of a second trade."""
+    """Queue a new trade, or an addition to one of the same account.
+
+    The same key returns the first request instead of a second trade.
+    """
     request.check()
     if (existing := _with_key(session, key, request)) is not None:
         return existing, False
     limits = session.get_one(RiskLimits, request.account_id)
     try:
         with session.begin_nested():
-            trade = Trade(
-                account_id=request.account_id,
-                strategy=request.strategy,
-                name=request.name,
-                stop_loss=request.stop_loss,
-                margin=Decimal(0),
-                opened_at=now,
-            )
-            session.add(trade)
-            session.flush()
+            if trade is None:
+                trade = Trade(
+                    account_id=request.account_id,
+                    strategy=request.strategy,
+                    name=request.name,
+                    stop_loss=request.stop_loss,
+                    margin=Decimal(0),
+                    opened_at=now,
+                )
+                session.add(trade)
+                session.flush()
+            else:
+                lock_trade(session, trade)
+                trade.closed_at = None
             group = OrderGroup(
                 account_id=request.account_id,
                 trade_id=trade.id,
@@ -159,29 +175,38 @@ def _with_key(session: Session, key: str, request: EntryRequest) -> OrderGroup |
 
 
 def request_exit(
-    session: Session, trade: Trade, *, source: str, by: str, note: str, now: datetime
+    session: Session,
+    trade: Trade,
+    *,
+    source: str,
+    by: str,
+    note: str,
+    now: datetime,
+    only: Mapping[int, Decimal] | None = None,
 ) -> tuple[OrderGroup, bool]:
-    """Queue the closing of a trade. If it is already being closed, return that request.
+    """Queue the closing of a trade, or of `only` some contracts and how many of each.
 
-    The worker decides what to sell from the position it finds, once any entry still in
-    progress has stopped.
+    A trade has one exit at a time. If one is in progress, this adds to it, and closing
+    everything takes over from closing a part. When everything is closed, the worker decides
+    what to sell from the position it finds, once any entry still in progress has stopped.
     """
-    session.execute(
-        update(OrderGroup)
-        .where(
-            OrderGroup.trade_id == trade.id,
-            OrderGroup.purpose == Purpose.ENTRY,
-            OrderGroup.state.in_(ACTIVE_GROUPS),
+    if only is None:
+        session.execute(
+            update(OrderGroup)
+            .where(
+                OrderGroup.trade_id == trade.id,
+                OrderGroup.purpose == Purpose.ENTRY,
+                OrderGroup.state.in_(ACTIVE_GROUPS),
+            )
+            .values(cancel_requested=True)
         )
-        .values(cancel_requested=True)
-    )
     limits = session.get_one(RiskLimits, trade.account_id)
     active = select(OrderGroup).where(
         OrderGroup.trade_id == trade.id,
         OrderGroup.purpose == Purpose.EXIT,
         OrderGroup.state.in_(ACTIVE_GROUPS),
     )
-    if (existing := session.scalar(active)) is not None:
+    if (existing := _add_to_exit(session, active, note, only)) is not None:
         return existing, False
     try:
         with session.begin_nested():
@@ -198,17 +223,66 @@ def request_exit(
                 on_incomplete="keep",
                 max_slippage_pct=limits.max_slippage_pct,
                 cancel_requested=False,
+                closes_all=only is None,
                 note=note,
                 created_at=now,
             )
             session.add(group)
             session.flush()
+            if only is not None:
+                _add_exit_legs(session, group, only)
             add_event(session, group, "requested", note)
     except IntegrityError:
-        if (existing := session.scalar(active)) is None:
+        if (existing := _add_to_exit(session, active, note, only)) is None:
             raise
         return existing, False
     return group, True
+
+
+def _add_to_exit(
+    session: Session,
+    active: Select[OrderGroup],
+    note: str,
+    only: Mapping[int, Decimal] | None,
+) -> OrderGroup | None:
+    # The lock keeps the worker from finishing the exit before it has seen the addition.
+    group = session.scalar(
+        active.with_for_update(key_share=True).execution_options(populate_existing=True)
+    )
+    if group is None or group.closes_all:
+        return group
+    if only is None:
+        group.closes_all = True
+    else:
+        _add_exit_legs(session, group, only)
+    add_event(session, group, "extended", note)
+    session.flush()
+    return group
+
+
+def _add_exit_legs(session: Session, group: OrderGroup, only: Mapping[int, Decimal]) -> None:
+    for instrument_id, quantity in only.items():
+        leg = session.scalar(
+            select(OrderLeg)
+            .where(OrderLeg.group_id == group.id, OrderLeg.instrument_id == instrument_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if leg is not None:
+            leg.quantity += quantity
+            continue
+        held = session.get_one(Position, (group.trade_id, instrument_id), populate_existing=True)
+        session.add(
+            OrderLeg(
+                group_id=group.id,
+                instrument_id=instrument_id,
+                side="sell" if held.quantity > 0 else "buy",
+                quantity=quantity,
+                filled=Decimal(0),
+                tries=0,
+            )
+        )
+    session.flush()
 
 
 def add_event(

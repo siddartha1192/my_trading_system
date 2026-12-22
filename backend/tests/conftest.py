@@ -50,7 +50,7 @@ def engine(migrated: Engine) -> Engine:
                 " alerts, telegram_link, broker_accounts, account_problems, risk_limits, trades,"
                 " order_groups, order_legs, orders, order_events, fills, positions, halts,"
                 " risk_snapshots, paper_orders, past_prices, past_lists, strategies,"
-                " backtest_runs, backtest_trades"
+                " backtest_runs, backtest_trades, auto_runs, auto_days, auto_legs"
                 " RESTART IDENTITY"
             )
         )

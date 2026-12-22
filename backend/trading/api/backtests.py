@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from trading.api.deps import CurrentUser, Db
+from trading.autorun.models import UNFINISHED, AutoDay, AutoRun
 from trading.backtest.definition import Period, Strategy, Underlying
 from trading.backtest.models import BacktestRun, BacktestTrade, SavedStrategy
 from trading.backtest.templates import templates
@@ -220,8 +221,17 @@ def change_strategy(db: Db, user: CurrentUser, strategy_id: int, body: StrategyI
 
 @router.delete("/strategies/{strategy_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_strategy(db: Db, user: CurrentUser, strategy_id: int) -> None:
-    """Also deletes its tests. One that is running stops within a few seconds."""
+    """Also deletes its tests and paper results. A test that is running stops in seconds."""
     saved = _find(db, strategy_id)
+    unfinished = select(AutoDay.run_id).where(AutoDay.state.in_(UNFINISHED))
+    if db.scalar(
+        select(AutoRun.id)
+        .where(AutoRun.strategy_id == strategy_id, AutoRun.is_on | AutoRun.id.in_(unfinished))
+        .limit(1)
+    ):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "It is trading by itself. Stop that and let its trade end."
+        )
     record(db, user.email, "strategy.deleted", id=strategy_id, name=saved.name)
     db.delete(saved)
     db.commit()

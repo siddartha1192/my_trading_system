@@ -439,13 +439,14 @@ function Editor({
           <button value="save" className="quiet" disabled={save.isPending}>
             Save only
           </button>
+          {saved && <Link to={`/backtests/${saved.id}/start`}>Run it on paper</Link>}
           {saved && (
             <button
               type="button"
               className="quiet"
               disabled={remove.isPending}
               onClick={() => {
-                if (window.confirm(`Delete “${saved.name}” and all of its tests?`))
+                if (window.confirm(`Delete “${saved.name}” and all of its tests and paper results?`))
                   remove.mutate(saved.id);
               }}
             >

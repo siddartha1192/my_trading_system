@@ -15,7 +15,7 @@ from trading.instruments.models import Kind, Market
 from trading.orders import contracts
 from trading.orders.broker import Book, BrokerDown, NoPrice, Terms, Venue
 from trading.orders.contracts import Contract
-from trading.orders.ledger import summarise
+from trading.orders.ledger import Figures, summarise
 from trading.orders.models import (
     Account,
     AccountProblem,
@@ -23,6 +23,7 @@ from trading.orders.models import (
     Position,
     Purpose,
     RiskLimits,
+    Trade,
 )
 from trading.orders.payoff import Leg, has_naked_option, worst_loss
 from trading.orders.requests import EntryRequest, active_halts, halt_for
@@ -66,8 +67,12 @@ def assess(
     request: EntryRequest,
     venue: Venue,
     now: datetime,
+    adds_to: Trade | None = None,
 ) -> Assessment:
-    """Run every check, so that the user sees all the reasons at once."""
+    """Run every check, so that the user sees all the reasons at once.
+
+    What is added to an open trade is judged together with what that trade holds.
+    """
     result = Assessment()
     limits = session.get_one(RiskLimits, account.id)
     _check_account(session, account, request, limits, now, result)
@@ -98,7 +103,7 @@ def assess(
             result.prices[contract.id] = price
             legs.append(Leg(contract, signed, price))
     if len(legs) == len(request.legs):
-        _check_money(session, account, request, limits, legs, now, result)
+        _check_money(session, account, request, limits, legs, now, result, adds_to)
     return result
 
 
@@ -217,6 +222,29 @@ def estimate_margin(legs: Sequence[Leg], worst: Decimal | None) -> Decimal:
     return margin if worst is None else min(margin, worst)
 
 
+def _already_in(session: Session, trade: Trade, now: datetime) -> tuple[list[Leg], Decimal]:
+    """Return what a trade holds, and its profit from what it has closed."""
+    positions = session.scalars(select(Position).where(Position.trade_id == trade.id)).all()
+    known = contracts.load(session, (item.instrument_id for item in positions), now)
+    legs = [
+        Leg(
+            replace(known[item.instrument_id], multiplier=item.multiplier),
+            item.quantity,
+            item.average_price,
+        )
+        for item in positions
+        if item.quantity
+    ]
+    return legs, sum((item.realised - item.fees for item in positions), Decimal(0))
+
+
+def trade_limit(figures: Figures, limits: RiskLimits) -> tuple[Decimal, bool]:
+    """The most one new trade may lose now, and whether a deep fall has halved it."""
+    allowed = figures.equity * limits.risk_per_trade_pct / 100
+    halved = figures.drawdown_pct >= limits.drawdown_halve_pct
+    return allowed / 2 if halved else allowed, halved
+
+
 def _check_money(
     session: Session,
     account: Account,
@@ -225,6 +253,7 @@ def _check_money(
     legs: Sequence[Leg],
     now: datetime,
     result: Assessment,
+    adds_to: Trade | None,
 ) -> None:
     summary = summarise(session, account, now)
     figures = summary.account
@@ -234,6 +263,10 @@ def _check_money(
         result.add("Capital", False, "This account has nothing left to trade with")
         return
 
+    booked = Decimal(0)
+    if adds_to is not None:
+        held, booked = _already_in(session, adds_to, now)
+        legs = [*legs, *held]
     if has_naked_option(legs):
         result.add(
             "Sold options",
@@ -241,13 +274,13 @@ def _check_money(
             "Sells an option without buying one to cover it",
         )
 
-    result.worst = worst_loss(legs)
+    worst = worst_loss(legs)
+    result.worst = None if worst is None else max(worst - booked, Decimal(0))
     candidates = [loss for loss in (result.worst, request.stop_loss) if loss is not None]
-    share = limits.risk_per_trade_pct
-    halved = figures.drawdown_pct >= limits.drawdown_halve_pct
-    if halved:
-        share /= 2
-    allowed = equity * share / 100
+    allowed, halved = trade_limit(figures, limits)
+    if adds_to is not None and adds_to.risk is not None:
+        # Its first loss lowers the capital a little, but the whole trade was approved.
+        allowed = max(allowed, adds_to.risk)
     because = f", halved because the account is down {figures.drawdown_pct:.1f}%" if halved else ""
     if not candidates:
         result.add("Risk", False, "Its loss has no limit, so it needs a stop loss")
@@ -259,8 +292,8 @@ def _check_money(
             f"Could lose {result.risk:,.2f} {money}, limit {allowed:,.2f}{because}",
         )
 
-    result.margin = estimate_margin(legs, result.worst)
-    used = figures.margin + result.margin
+    result.margin = estimate_margin(legs, worst)
+    used = figures.margin + result.margin - (adds_to.margin if adds_to is not None else 0)
     ceiling = equity * limits.margin_used_pct / 100
     result.add("Margin", used <= ceiling, f"Would use {used:,.2f} {money}, limit {ceiling:,.2f}")
     if account.broker_funds is not None:

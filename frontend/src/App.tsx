@@ -4,6 +4,8 @@ import { Navigate, NavLink, Route, Routes } from "react-router";
 import { api, ApiError } from "./api";
 import { BacktestReport } from "./pages/BacktestReport";
 import { Backtests } from "./pages/Backtests";
+import { AutoRunPage, AutoRuns } from "./pages/AutoRuns";
+import { AutoRunStart } from "./pages/AutoRunStart";
 import { FyersReturn } from "./pages/FyersReturn";
 import { Instruments } from "./pages/Instruments";
 import { Login } from "./pages/Login";
@@ -65,6 +67,9 @@ export function App() {
           <Route path="/trading/new" element={<OrderTicket />} />
           <Route path="/trading/orders" element={<OrderHistory />} />
           <Route path="/trading/accounts" element={<Accounts />} />
+          <Route path="/trading/strategies" element={<AutoRuns />} />
+          <Route path="/trading/strategies/:id" element={<AutoRunPage />} />
+          <Route path="/backtests/:id/start" element={<AutoRunStart />} />
           <Route path="/backtests" element={<Backtests />} />
           <Route path="/backtests/runs/:id" element={<BacktestReport />} />
           <Route path="/backtests/:id" element={<StrategyEditor />} />

@@ -113,6 +113,18 @@ services:
       start_period: 1m
       start_interval: 2s
 
+  strategy-runner:
+    <<: *backend
+    command: trading strategy-runner
+    mem_limit: 512m
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: test -n "$$(find /tmp/strategies-heartbeat -mmin -2)"
+      interval: 30s
+      start_period: 30s
+      start_interval: 2s
+
   order-worker-paper: &order-worker
     <<: *backend
     command: trading order-worker paper

@@ -84,6 +84,9 @@ class FakeVenue:
     def fee(self, contract: Contract, side: str, quantity: Decimal, price: Decimal) -> Decimal:
         return Decimal("0.1")
 
+    def settlement_fee(self, contract: Contract, held: Decimal, price: Decimal) -> Decimal:
+        return Decimal("0.2") if price else Decimal(0)
+
 
 class Killed(BaseException):
     """The process dying: no handler runs."""
@@ -134,7 +137,15 @@ class FlakyBroker(PaperBroker):
         return self.outside
 
 
-def add_crypto(db: Session, symbol: str, strike: str | None = None, side: str = "CE") -> int:
+def add_crypto(
+    db: Session,
+    symbol: str,
+    strike: str | None = None,
+    side: str = "CE",
+    expires: datetime = EXPIRY,
+    *,
+    commit: bool = True,
+) -> int:
     option = strike is not None
     row = Instrument(
         key=f"DELTA:{symbol}",
@@ -143,8 +154,8 @@ def add_crypto(db: Session, symbol: str, strike: str | None = None, side: str = 
         kind="OPT" if option else "PERP",
         underlying="BTC",
         name=symbol,
-        expiry=EXPIRY.date() if option else None,
-        expires_at=EXPIRY if option else None,
+        expiry=expires.date() if option else None,
+        expires_at=expires if option else None,
         strike=Decimal(strike) if strike else None,
         option_type=side if option else None,
         trading_session="24x7",
@@ -173,7 +184,8 @@ def add_crypto(db: Session, symbol: str, strike: str | None = None, side: str = 
             verified_at=START,
         )
     )
-    db.commit()
+    if commit:
+        db.commit()
     return row.id
 
 

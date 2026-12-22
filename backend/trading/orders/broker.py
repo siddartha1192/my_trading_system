@@ -85,6 +85,9 @@ class Venue(Protocol):
     def settlement_price(self, contract: Contract) -> Decimal | None: ...
     def fee(self, contract: Contract, side: str, quantity: Decimal, price: Decimal) -> Decimal: ...
 
+    def settlement_fee(self, contract: Contract, held: Decimal, price: Decimal) -> Decimal:
+        """What it costs to have `held` settled at expiry. Sold contracts are negative."""
+
 
 @dataclass(frozen=True, slots=True)
 class Ticket:

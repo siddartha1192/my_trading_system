@@ -1,0 +1,217 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
+
+import { type Account, api, type AutoPlan, type SavedStrategy } from "../api";
+import { formatMoney, formatPrice } from "../format";
+import { useBacktestOptions } from "./Backtests";
+import { useAccounts } from "./Trading";
+
+/** Choose an account and a loss limit, look at what it would do now, and start it. */
+export function AutoRunStart() {
+  const id = Number(useParams().id);
+  const options = useBacktestOptions();
+  const accounts = useAccounts();
+  const saved = useQuery({ queryKey: ["strategy", String(id)], queryFn: () => api.strategy(id) });
+  const problem = options.error ?? accounts.error ?? saved.error;
+  if (problem && !(options.data && accounts.data && saved.data)) {
+    return (
+      <p className="notice bad">
+        This strategy is unavailable. {problem.message}{" "}
+        <Link to="/backtests">See all strategies</Link>
+      </p>
+    );
+  }
+  if (!options.data || !accounts.data || !saved.data) return <p className="muted">Loading…</p>;
+  const { underlying } = saved.data.definition;
+  const market = options.data.underlyings.find((item) => item.key === underlying)?.market;
+  const usable = accounts.data.filter(
+    (account) => account.kind === "paper" && account.is_active && account.market === market,
+  );
+  return (
+    <>
+      <p>
+        <Link to={`/backtests/${id}`}>{saved.data.name}</Link>
+      </p>
+      <h1>Run it on paper</h1>
+      <p className="muted">
+        It enters at {saved.data.definition.enter_at.slice(0, 5)} India time by itself and follows
+        the same rules as the backtest, with live prices and no real money. The next day, its result
+        is shown beside a backtest of the same day.
+      </p>
+      {usable.length === 0 ? (
+        <p className="notice">
+          It needs a paper account for {market === "crypto" ? "crypto" : "India"}.{" "}
+          <Link to="/trading/accounts">Add one</Link>, then come back.
+        </p>
+      ) : (
+        <StartForm strategy={saved.data} accounts={usable} india={market === "india"} />
+      )}
+    </>
+  );
+}
+
+const allowedLoss = (account: Account) =>
+  Math.floor(Number(account.equity) * Number(account.limits.risk_per_trade_pct)) / 100;
+
+function StartForm({
+  strategy,
+  accounts,
+  india,
+}: {
+  strategy: SavedStrategy;
+  accounts: Account[];
+  india: boolean;
+}) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [accountId, setAccountId] = useState(accounts[0]?.id ?? 0);
+  const account = accounts.find((item) => item.id === accountId) ?? accounts[0];
+  const [loss, setLoss] = useState(() => (account ? String(allowedLoss(account)) : ""));
+  const [slippage, setSlippage] = useState(String(strategy.last_run?.period.slippage_pct ?? 1));
+  const body = {
+    strategy_id: strategy.id,
+    account_id: accountId,
+    max_loss: loss,
+    slippage_pct: Number(slippage),
+  };
+  const check = useMutation({ mutationFn: () => api.checkAutoRun(body) });
+  const start = useMutation({
+    mutationFn: () => api.startAutoRun(body),
+    onSuccess: async ({ id }) => {
+      await queryClient.invalidateQueries({ queryKey: ["autoruns"] });
+      await navigate(`/trading/strategies/${id}`);
+    },
+  });
+  if (!account) return null;
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const button = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
+    if (button?.value === "check") {
+      start.reset();
+      check.mutate();
+    } else start.mutate();
+  };
+  const problem = start.error ?? check.error;
+  return (
+    <form onSubmit={submit} style={{ marginTop: "1.5rem" }}>
+      <div className="fields">
+        <label>
+          Account
+          <select
+            value={accountId}
+            onChange={(event) => {
+              const next = accounts.find((item) => item.id === Number(event.target.value));
+              if (!next) return;
+              setAccountId(next.id);
+              setLoss(String(allowedLoss(next)));
+              check.reset();
+            }}
+          >
+            {accounts.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Most a trade may lose, in {account.currency}
+          <input
+            type="number"
+            step="0.01"
+            min="0.01"
+            required
+            value={loss}
+            onChange={(event) => setLoss(event.target.value)}
+          />
+        </label>
+        <label>
+          Slippage in the comparison, %
+          <input
+            type="number"
+            step="any"
+            min="0"
+            max="25"
+            required
+            value={slippage}
+            onChange={(event) => setSlippage(event.target.value)}
+          />
+        </label>
+      </div>
+      <p className="muted small">
+        The whole trade is closed if it loses that much, on top of the strategy&apos;s own stops. If
+        the account has less later, the limit falls with it. {account.name} allows{" "}
+        {formatMoney(String(allowedLoss(account)), account.currency)} per trade, which you can
+        change under <Link to="/trading/accounts">Accounts and limits</Link>.
+      </p>
+      {problem && <p className="bad-text">That did not work. {problem.message}.</p>}
+      <div className="row" style={{ marginTop: "1rem" }}>
+        <button disabled={start.isPending || check.isPending}>Start</button>
+        <button value="check" className="quiet" disabled={start.isPending || check.isPending}>
+          {check.isPending ? "Checking…" : "Check what it would do now"}
+        </button>
+      </div>
+      {check.data && !check.isPending && <PlanView plan={check.data} india={india} />}
+    </form>
+  );
+}
+
+function PlanView({ plan, india }: { plan: AutoPlan; india: boolean }) {
+  if (plan.problem) {
+    return (
+      <p className="notice" style={{ marginTop: "1.5rem" }}>
+        Nothing could be chosen just now. {plan.problem}.
+        {india && " Indian options only have live prices while the market is open."}
+      </p>
+    );
+  }
+  const failed = plan.checks.filter((item) => item.result === "fail");
+  const warned = plan.checks.filter((item) => item.result === "warn");
+  return (
+    <section style={{ marginTop: "1.5rem" }}>
+      <h2>If it entered now</h2>
+      <div className="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Option</th>
+              <th>Side</th>
+              <th className="number">Lots</th>
+              <th className="number">Price</th>
+            </tr>
+          </thead>
+          <tbody>
+            {plan.legs.map((leg, index) => (
+              <tr key={index}>
+                <td className="time">{leg.symbol}</td>
+                <td>{leg.side === "buy" ? "Buy" : "Sell"}</td>
+                <td className="number">{leg.lots}</td>
+                <td className="number">{leg.price ? formatPrice(leg.price) : "–"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {failed.length > 0 ? (
+        <div className="notice bad">
+          <strong>The risk checks would refuse it:</strong>
+          <ul>
+            {failed.map((item, index) => (
+              <li key={index}>
+                {item.name}: {item.detail}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <p>All {plan.checks.length} risk checks would pass. They run again at every entry.</p>
+      )}
+      {warned.map((item, index) => (
+        <p key={index} className="notice">
+          {item.detail}
+        </p>
+      ))}
+    </section>
+  );
+}

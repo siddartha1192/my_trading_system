@@ -33,7 +33,7 @@ const REASONS: Record<string, string> = {
   "overall target": "Overall target",
 };
 const PAGE = 50;
-const reasonName = (reason: string) => REASONS[reason] ?? reason;
+export const reasonName = (reason: string) => REASONS[reason] ?? reason;
 
 const money = (value: number | null, currency: Currency) =>
   value === null ? "–" : formatMoney(String(value), currency);

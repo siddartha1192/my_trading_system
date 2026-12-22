@@ -295,6 +295,89 @@ export interface AccountChange {
   api_secret?: string;
 }
 
+export interface AutoLeg {
+  leg: number;
+  symbol: string;
+  side: "buy" | "sell";
+  kind: "CE" | "PE";
+  strike: number;
+  expiry: string;
+  lots: number;
+  state: "opening" | "open" | "closing" | "closed" | "failed";
+  opened_at: string | null;
+  opened_price: number | null;
+  stop: number | null;
+  target: number | null;
+  last: number | null;
+  closed_at: string | null;
+  closed_price: number | null;
+  reason: string | null;
+  fees: number;
+  net: number;
+  waits: boolean;
+}
+
+/** A backtest of the same day. */
+export type AutoComparison =
+  | { status: "skipped" | "failed"; reason: string }
+  | ({ status: "traded" } & Omit<BacktestTrade, "number">);
+
+export interface AutoDay {
+  id: number;
+  day: string;
+  state: "entering" | "open" | "leaving" | "done" | "skipped";
+  reason: string | null;
+  entered_at: string | null;
+  exited_at: string | null;
+  ends_at: string | null;
+  stop: number | null;
+  target: number | null;
+  worst: number;
+  net: string;
+  fees: string;
+  legs: AutoLeg[];
+  comparison: AutoComparison | null;
+}
+
+/** A strategy that trades by itself on one account. */
+export interface AutoRun {
+  id: number;
+  strategy_id: number;
+  account_id: number;
+  account: string;
+  currency: Currency;
+  name: string;
+  underlying: string;
+  enter_at: string;
+  is_on: boolean;
+  is_running: boolean;
+  is_outdated: boolean;
+  problem: string | null;
+  max_loss: string;
+  slippage_pct: number;
+  started_at: string;
+  stopped_at: string | null;
+  trades: number;
+  net: string;
+  today: AutoDay | null;
+}
+
+export interface AutoRunStart {
+  strategy_id: number;
+  account_id: number;
+  max_loss: string;
+  slippage_pct: number;
+}
+
+export interface AutoPlan {
+  ok: boolean;
+  problem: string | null;
+  spot: number | null;
+  days_to_expiry: number | null;
+  legs: { symbol: string; side: "buy" | "sell"; lots: number; price: string | null }[];
+  checks: Check[];
+}
+
 export interface OrderDraft {
   account_id: number;
   name: string;
@@ -659,6 +742,13 @@ export const api = {
       definition,
       period,
     }),
+  autoRuns: () => request<AutoRun[]>("/autoruns"),
+  autoRun: (id: number) =>
+    request<AutoRun & { definition: StrategyDefinition; days: AutoDay[] }>(`/autoruns/${id}`),
+  checkAutoRun: (body: AutoRunStart) => send<AutoPlan>("POST", "/autoruns/check", body),
+  startAutoRun: (body: AutoRunStart) => send<{ id: number }>("POST", "/autoruns", body),
+  stopAutoRun: (id: number, close: boolean) =>
+    send<void>("POST", `/autoruns/${id}/stop`, { close }),
   backtest: (id: number) => request<FullBacktestRun>(`/backtests/runs/${id}`),
   cancelBacktest: (id: number) => request<void>(`/backtests/runs/${id}/cancel`, { method: "POST" }),
   backtestTrades: (id: number, offset: number) =>

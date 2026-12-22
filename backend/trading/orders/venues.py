@@ -9,6 +9,7 @@ import httpx
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
+from trading.backtest.terms import india_exercise_tax
 from trading.fyers import connection
 from trading.fyers.rest import FyersError, FyersRest
 from trading.instruments.models import Broker, BrokerSymbol, Instrument, Kind
@@ -138,6 +139,17 @@ class DeltaVenue:
         cap = Decimal(str((product.get("product_specs") or {}).get("premium_commission_rate") or 1))
         return min(size * spot * rate, size * price * cap) * _GST
 
+    def settlement_fee(self, contract: Contract, held: Decimal, price: Decimal) -> Decimal:
+        """The same as for a trade, on the price of the underlying at expiry."""
+        if not contract.is_option or contract.strike is None or price <= 0:
+            return Decimal(0)
+        product = self.product(contract) or {}
+        size = abs(held) * contract.multiplier
+        spot = contract.strike + (price if contract.option_type == "CE" else -price)
+        rate = Decimal(product.get("taker_commission_rate") or "0.0005")
+        cap = Decimal(str((product.get("product_specs") or {}).get("premium_commission_rate") or 1))
+        return min(size * spot * rate, size * price * cap) * _GST
+
 
 class FyersVenue:
     """Indian prices from the user's Fyers login."""
@@ -240,6 +252,13 @@ class FyersVenue:
 
     def fee(self, contract: Contract, side: str, quantity: Decimal, price: Decimal) -> Decimal:
         return india_charges(contract, side, quantity * contract.multiplier * price)
+
+    def settlement_fee(self, contract: Contract, held: Decimal, price: Decimal) -> Decimal:
+        """Only the holder of an option that ends in the money pays, as a tax."""
+        if held <= 0 or not contract.is_option or contract.expiry is None:
+            return Decimal(0)
+        value = float(held * contract.multiplier * price)
+        return Decimal(str(india_exercise_tax(value, contract.expiry))).quantize(_PAISE)
 
 
 def intrinsic_value(contract: Contract, underlying: Decimal) -> Decimal:

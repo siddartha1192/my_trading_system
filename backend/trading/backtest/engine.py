@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import date, time, timedelta
 from decimal import Decimal
 
-from trading.backtest import pricing, terms
+from trading.backtest import pricing, rules, terms
 from trading.backtest.definition import Leg, Period, Strategy, Underlying
 from trading.backtest.history import (
     Candle,
@@ -30,22 +30,18 @@ from trading.backtest.history import (
     from_minute,
     midnight,
 )
+from trading.backtest.rules import FILL_WITHIN, FURTHEST, LegLimits, Missing, TradeLimits
 from trading.instruments.models import Kind, Market
 from trading.market_data.calendar import is_trading_day
 from trading.orders import payoff
 from trading.orders.contracts import Contract
 from trading.orders.risk import estimate_margin
 
+STILL_OPEN = "It would still be open today"
 _FRESH = 5  # minutes. Older prices do not count as the price now.
-_FILL_WITHIN = 5
 _FEWEST_MINUTES = 300  # fewer in a day means that index prices are missing
-_FURTHEST = 0.4  # strikes further from the money than this are never looked at
 _INDIA_TICK = 0.05
 _CRYPTO_FLOOR = 0.00007  # of the underlying: the usual cost of trading a cheap Delta option
-
-
-class Missing(Exception):
-    """This day cannot be tested. The message says why."""
 
 
 @dataclass(slots=True)
@@ -251,9 +247,7 @@ class Backtest:
         if not self.is_india:
             return (expiry - day).days
         known = sum(day < item <= expiry for item in self._days)
-        after = max(day, self._days[-1])
-        later = (after + timedelta(days=n) for n in range(1, (expiry - after).days + 1))
-        return known + sum(is_trading_day(item) for item in later)
+        return known + rules.trading_days_until(max(day, self._days[-1]), expiry)
 
     def exit_minute(self, option: Option, day: date) -> int:
         """When a contract opened by the trade of this day is closed at the latest."""
@@ -266,10 +260,10 @@ class Backtest:
                 index = bisect_right(self._days, day) - 1 + after
                 end_day = self._days[index] if index < len(self._days) else None
             if end_day is None:
-                raise Missing("It would still be open today")
+                raise Missing(STILL_OPEN)
             end = min(_at(end_day, self.strategy.exit_at), option.expires_at)
         if day_of(end) > self._history.last_day:
-            raise Missing("It would still be open today")
+            raise Missing(STILL_OPEN)
         return end
 
     def minutes(self, start: int, end: int) -> list[int]:
@@ -301,19 +295,10 @@ class Backtest:
         return price if price is not None else float(prices.open[0])
 
     def _expiry(self, leg: Leg, day: date, minute: int) -> date:
-        cutoff = 15 * 60 + 30 if self.is_india else 17 * 60 + 30
-        first = day if minute < midnight(day) + cutoff else day + timedelta(days=1)
+        since = minute - midnight(day)
         if not self.is_india:
-            match leg.expiry:
-                case "nearest":
-                    return first
-                case "next":
-                    return first + timedelta(days=1)
-                case "weekly":
-                    return first + timedelta(days=(4 - first.weekday()) % 7)
-                case "monthly":
-                    friday = _last_friday(first)
-                    return friday if friday >= first else _last_friday(friday + timedelta(days=7))
+            return rules.crypto_expiry(leg, day, since)
+        first = rules.first_india_expiry(day, since)
         years = [first.year] + ([first.year + 1] if first.month >= 11 else [])
         upcoming = [
             item
@@ -321,12 +306,7 @@ class Backtest:
             for item in self._history.expiries(self._underlying, year)
             if item >= first
         ]
-        if leg.expiry == "monthly":
-            upcoming = sorted({(item.year, item.month): item for item in upcoming}.values())
-        index = 1 if leg.expiry == "next" else 0
-        if len(upcoming) <= index:
-            raise Missing("No expiry was found")
-        return upcoming[index]
+        return rules.india_expiry(leg, upcoming)
 
     def choose(self, leg: Leg, day: date, minute: int) -> Option:
         """Pick a contract with what was known just before `minute`, for the trade of `day`."""
@@ -338,23 +318,15 @@ class Backtest:
                 for option in self._history.contracts(self._underlying, expiry)
                 if option.kind == leg.option
                 and (option.listed_at is None or option.listed_at < minute)
-                and abs(option.strike / spot - 1) <= _FURTHEST
+                and abs(option.strike / spot - 1) <= FURTHEST
             ),
             key=lambda option: option.strike,
         )
         if not options:
             raise Missing(f"No {leg.option} contracts were found for {expiry:%d %b %Y}")
-        away = 1 if leg.option == "CE" else -1
-        rule = leg.strike
-        if rule.by in ("premium", "delta"):
+        if leg.strike.by in ("premium", "delta"):
             return self._by_price(leg, options, day, minute, spot)
-        aim = spot * (1 + away * rule.value / 100) if rule.by == "percent" else spot
-        chosen = min(range(len(options)), key=lambda n: abs(options[n].strike - aim))
-        if rule.by == "steps":
-            chosen += away * int(rule.value)
-        if not 0 <= chosen < len(options):
-            raise Missing(f"No strike was listed {abs(int(rule.value))} steps away")
-        return options[chosen]
+        return options[rules.pick_strike(leg, [option.strike for option in options], spot)]
 
     def _by_price(
         self, leg: Leg, options: list[Option], day: date, minute: int, spot: float
@@ -447,9 +419,7 @@ class _Open:
     ends_at: int
     checks_from: int  # stops count from this minute
     reentries: int
-    stop: float | None
-    target: float | None
-    best: float  # the best price so far, for a trailing stop
+    limits: LegLimits
     last: float  # the latest price
 
 
@@ -471,7 +441,7 @@ class Replay:
             option = test.choose(leg, self._day, self._start)
             end = test.exit_minute(option, self._day)
             candles = test.candles(option, self._day, end)
-            soon = range(self._start, min(self._start + _FILL_WITHIN, end))
+            soon = range(self._start, min(self._start + FILL_WITHIN, end))
             minute = next((each for each in soon if each in candles), None)
             if minute is None:
                 raise Missing(f"{_name(option)} did not trade at {clock(self._start)}")
@@ -480,9 +450,9 @@ class Replay:
         expiry = self._open[0].option.expiry
         legs = [_as_payoff(leg) for leg in self._open]
         margin = float(estimate_margin(legs, payoff.worst_loss(legs)))
-        stop, target = self._limits()
+        premium = sum(leg.sign * leg.units * leg.opened_price for leg in self._results())
+        limits = TradeLimits.at_entry(strategy, premium)
 
-        worst = peak = 0.0
         leaving = ""
         last = max(leg.ends_at for leg in self._open)
         for minute in [*test.minutes(self._start, last), last]:
@@ -495,12 +465,7 @@ class Replay:
             self._check_legs(minute)
             if minute < entered:
                 continue
-            result = self._result()
-            worst, peak = min(worst, result), max(peak, result)
-            if stop is not None and result <= (peak if strategy.trail else 0) - stop:
-                leaving = "overall stop"
-            elif target is not None and result >= target:
-                leaving = "overall target"
+            leaving = limits.check(self._result()) or leaving
 
         closed = sorted(self._closed, key=lambda leg: (leg.opened_at, leg.leg))
         final = max(closed, key=lambda leg: leg.closed_at)
@@ -511,22 +476,14 @@ class Replay:
             entered_at=entered,
             exited_at=final.closed_at,
             reason=final.reason,
-            worst=min(worst, sum(leg.net for leg in closed)),
+            worst=min(limits.worst, sum(leg.net for leg in closed)),
             margin=margin,
             spot=test.spot(self._start),
             legs=closed,
         )
 
-    def _limits(self) -> tuple[float | None, float | None]:
-        """The stop and target for all legs together, in money."""
-        strategy, scale = self._strategy, 1.0
-        if strategy.limit_unit == "premium":
-            results = [leg.result for leg in self._open]
-            scale = abs(sum(leg.sign * leg.units * leg.opened_price for leg in results)) / 100
-        return (
-            strategy.stop * scale if strategy.stop else None,
-            strategy.target * scale if strategy.target else None,
-        )
+    def _results(self) -> list[LegResult]:
+        return [leg.result for leg in self._open]
 
     def _enter(
         self,
@@ -557,9 +514,6 @@ class Replay:
             slippage=lost * units,
             fees=self._test.fee(option, leg.side, units, paid, minute),
         )
-        against = 1 if leg.side == "sell" else -1
-        stop = paid * (1 + against * leg.stop_pct / 100) if leg.stop_pct is not None else None
-        target = paid * (1 - against * leg.target_pct / 100) if leg.target_pct is not None else None
         self._open.append(
             _Open(
                 result=result,
@@ -568,9 +522,7 @@ class Replay:
                 ends_at=ends_at,
                 checks_from=minute + midway,
                 reentries=reentries,
-                stop=stop,
-                target=target,
-                best=paid,
+                limits=LegLimits.at_entry(leg, paid),
                 last=price,
             )
         )
@@ -587,7 +539,7 @@ class Replay:
 
     def _exit_at_market(self, leg: _Open, minute: int, reason: str) -> None:
         """Take the first price from now on, or the last one if none follows soon."""
-        soon = range(minute, minute + _FILL_WITHIN)
+        soon = range(minute, minute + FILL_WITHIN)
         price = next((leg.candles[each][0] for each in soon if each in leg.candles), leg.last)
         self._exit(leg, minute, price, reason)
 
@@ -628,24 +580,17 @@ class Replay:
             opened, high, low, leg.last = candle
             if minute < leg.checks_from:
                 continue
-            sold = leg.result.side == "sell"
-            if leg.stop is not None and (high >= leg.stop if sold else low <= leg.stop):
-                price = max(leg.stop, opened) if sold else min(leg.stop, opened)
-                self._exit(leg, minute, price, "stop")
+            if (found := leg.limits.check(opened, high, low)) is None:
+                continue
+            reason, price = found
+            self._exit(leg, minute, price, reason)
+            if reason == "stop":
                 stopped = True
                 if leg.reentries:
                     self._waiting.append(leg)
-            elif leg.target is not None and (low <= leg.target if sold else high >= leg.target):
-                self._exit(leg, minute, leg.target, "target")
-            elif self._strategy.legs[leg.result.leg].trail and leg.stop is not None:
-                best = min(leg.best, low) if sold else max(leg.best, high)
-                leg.stop += best - leg.best
-                leg.best = best
         if stopped and self._strategy.move_to_cost:
             for leg in self._open:
-                cost, sold = leg.result.opened_price, leg.result.side == "sell"
-                if leg.stop is None or (cost < leg.stop if sold else cost > leg.stop):
-                    leg.stop = cost
+                leg.limits.move_to_cost()
 
     def _reopen(self, minute: int) -> None:
         for old in list(self._waiting):
@@ -665,7 +610,7 @@ class Replay:
             price, high, low, _ = candle
             if rule.reenter == "at_cost":
                 cost = old.result.opened_price
-                if low > cost if rule.side == "sell" else high < cost:
+                if not rules.is_back_at_cost(rule, cost, high, low):
                     continue
                 price = min(price, cost) if rule.side == "sell" else max(price, cost)
             self._waiting.remove(old)
@@ -689,11 +634,6 @@ def _at(day: date, moment: time) -> int:
 
 def _name(option: Option) -> str:
     return f"{option.underlying} {option.strike:g} {option.kind} {option.expiry:%d %b %Y}"
-
-
-def _last_friday(day: date) -> date:
-    last = (day.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
-    return last - timedelta(days=(last.weekday() - 4) % 7)
 
 
 def _as_payoff(leg: _Open) -> payoff.Leg:

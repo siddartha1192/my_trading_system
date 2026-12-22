@@ -4,6 +4,7 @@ from sqlalchemy import text
 from trading.api import (
     alerts,
     auth,
+    autoruns,
     backtests,
     fyers,
     instruments,
@@ -37,6 +38,7 @@ private.include_router(scanner.router)
 private.include_router(alerts.router)
 private.include_router(trading.router)
 private.include_router(backtests.router)
+private.include_router(autoruns.router)
 
 app.include_router(public)
 app.include_router(private)

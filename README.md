@@ -2,13 +2,14 @@
 
 One system for trading and analysis across Fyers, Zerodha, Kotak Neo and Delta Exchange.
 
-**It cannot trade real money yet.** Five parts of the [plan](docs/IMPLEMENTATION_PLAN.md) are built:
+**It cannot trade real money yet.** Six parts of the [plan](docs/IMPLEMENTATION_PLAN.md) are built:
 
 - **Foundation:** sign-in with two-factor authentication, the database, and a daily contract list checked across all four brokers.
 - **Fyers market data:** live prices saved as 1- and 3-minute candles, option chains every 3 minutes, past candles, and daily backups. It is tested against a simulated Fyers feed, **not yet with a real Fyers login**.
 - **Stock scanner:** technical filters over every NSE share, with alerts and a test on past prices.
 - **Order engine:** paper trading at live prices and Delta's testnet, with multi-leg orders, a queue that survives crashes, risk limits and a kill switch. Paper trading is tested on Delta's live prices. **Real testnet orders and Indian prices are not tested yet**, because both need your logins.
 - **Option backtesting:** a strategy builder, minute-by-minute replay with charges and slippage, and reports. BTC and ETH use Delta's real past prices. **Indian options are tested only against a simulated Fyers**, and need your login.
+- **Running strategies on paper:** a tested strategy enters, stops, re-enters and exits by itself at live prices, and each day is compared with a backtest of the same day. It is tested on Delta's live prices, **not yet with real Fyers prices**.
 
 ## Start it
 
@@ -107,6 +108,24 @@ Prices are downloaded the first time and then kept. A year of a two-leg BTC stra
 
 Every order pays 1% slippage unless you change it. Indian tests use the lot sizes and taxes of each day. Days with missing prices are left out and listed.
 
+## Let a strategy run on paper
+
+1. Add a paper account under **Trading → Accounts and limits**. If the strategy sells options without buying others as cover, allow that in the account's limits.
+2. Open the saved strategy under **Backtests** and press **Run it on paper**.
+3. Choose the account and the most one trade may lose. **Check what it would do now** shows the options it would pick and every risk check.
+4. Press **Start**.
+
+It then trades every day at its entry time. Follow it under **Trading → Running strategies**.
+
+- **Same rules as the backtest.** One piece of code decides strikes, stops, trailing, re-entries and exits for both. The live version looks about once a second, the backtest once a minute.
+- **Late is not on time.** If the system is down, or prices are missing, for the 5 minutes after the entry time, that day is skipped and you are told why. A trade is never entered late.
+- **After a restart** it carries on with the open trade. A stop that was passed while it was down is carried out at the price of that moment.
+- **Your limits still apply.** Every entry passes the risk checks, and the kill switch stops these strategies too.
+- **Stop** takes no new trades and lets the open one finish by its rules. **Stop and close the open trade** ends both.
+- **Editing the strategy** does not change one that is running. Stop it and start it again.
+
+After midnight India time, each day is backtested with the real prices of that day and shown beside the paper result.
+
 ## Backups
 
 The database is backed up into `backups/` each day at 17:30 IST, and the last 14 are kept. Every Sunday's backup is also restored into a temporary database to prove it works. **Copy this folder to another machine**, and keep `.env` separately: a backup is not enough without its `TRADING_MASTER_KEY`.
@@ -162,8 +181,8 @@ uv run pytest
 - Shares are charged as delivery trades, even when sold the same day.
 - Orders above an exchange's freeze quantity are not split for Indian contracts yet.
 - Stop losses are watched by this system, not placed at the broker.
-- Backtests are not yet compared with AlgoTest, or with paper trades of the same day.
-- A tested strategy cannot run by itself yet. Place its orders from **Trading**.
+- Backtests are not yet compared with AlgoTest.
+- Strategies run by themselves on paper accounts only.
 - Backtests cover options on indices, BTC and ETH only. There are no share options, futures legs or entries based on indicators.
 - BTC and ETH backtests use Delta's calculated mark price, not trades. Its exact fee at expiry could not be confirmed, so the usual fee is charged.
 - Lot sizes of Fin Nifty, Midcap Nifty and Sensex in their first months could not be confirmed. The report says so when a test uses Nifty, Bank Nifty or Fin Nifty before March 2021, Midcap Nifty before April 2023, or Sensex before October 2024.
