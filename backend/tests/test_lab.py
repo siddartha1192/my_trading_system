@@ -399,3 +399,38 @@ def test_what_a_share_costs(db: Session) -> None:
 def test_dates(db: Session) -> None:
     with pytest.raises(ValueError, match="first day"):
         settings(first=date(2026, 5, 1), last=date(2026, 4, 1))
+
+
+def test_a_lost_sandbox_is_waited_for(
+    engine: Engine, db: Session, exchange: Exchange, socket_path: str
+) -> None:
+    """The first connection breaks in the middle, and the second try finds nobody there."""
+    item = add_bitcoin(db)
+    run_id = ask(db, CROSS, "test", bitcoin_test(item.id))
+
+    class Cut(Sandbox):
+        def prices(self, bars: Bars) -> None:
+            assert self._socket is not None
+            self._socket.shutdown(2)
+            self._path = socket_path + "-gone"
+            super().prices(bars)
+
+    boxes = [Cut(socket_path), Sandbox(socket_path + "-gone"), Sandbox(socket_path)]
+    with exchange.client as client:
+        worker = LabWorker(
+            engine,
+            lambda: BarStore(engine, client, lambda: NOW),
+            lambda: boxes.pop(0),
+            lambda: NOW,
+            pause=0,
+        )
+        states = [finish(db, worker, run_id).status for _ in range(3)]
+        assert states == ["waiting", "waiting", "done"]
+
+        db.get_one(LabRun, run_id).status = "waiting"
+        db.commit()
+        boxes.append(Sandbox(socket_path + "-gone"))
+        run = finish(db, worker, run_id)
+        assert (run.status, run.error) == (
+            "failed", "The part that runs strategies is not running. Try again in a minute.",
+        )  # fmt: skip

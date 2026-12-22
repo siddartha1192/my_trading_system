@@ -33,8 +33,10 @@ class LabWorker:
         make_store: Callable[[], BarStore],
         make_box: Callable[[], Sandbox] = Sandbox,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        pause: float = 15,  # seconds before another try when the sandbox is down
     ) -> None:
         self._engine = engine
+        self._pause = pause
         self._make_store = make_store
         self._make_box = make_box
         self._clock = clock
@@ -67,7 +69,7 @@ class LabWorker:
             run.progress, run.doing = 0, "Starting"
             code = session.get_one(LabVersion, run.version_id).code
             session.commit()
-            run_id, kind, settings = run.id, run.kind, run.settings
+            run_id, kind, settings, attempt = run.id, run.kind, run.settings, run.attempts
         watch = Watch(self._engine, LabRun, run_id, NAME, stop)
         store = self._make_store()
         values: dict[str, Any]
@@ -82,7 +84,11 @@ class LabWorker:
         except Stopped:
             values = {"status": "cancelled" if watch.cancelled else "waiting"}
         except SandboxDown as exc:
-            values = {"status": "failed", "error": f"{exc}. Try again in a minute."}
+            if attempt < _MOST_ATTEMPTS:
+                stop.wait(self._pause)
+                values = {"status": "waiting"}
+            else:
+                values = {"status": "failed", "error": f"{exc}. Try again in a minute."}
         except (HistoryError, StrategyFailed, ValueError) as exc:
             values = {"status": "failed", "error": str(exc)}
         except Exception:
@@ -91,7 +97,7 @@ class LabWorker:
                 "status": "failed",
                 "error": "Something went wrong. The server log has details.",
             }
-        if values["status"] == "waiting":
+        if values["status"] == "waiting" and stop.is_set():
             values["attempts"] = LabRun.attempts - 1  # a restart is not its fault
         else:
             values["finished_at"] = self._clock()

@@ -102,12 +102,23 @@ class Sandbox:
             raise StrategyFailed(f"It took longer than {seconds:.0f} seconds") from exc
         except (wire.Broken, OSError) as exc:
             self._socket.close()
+            if not self._is_up():  # then it is not the strategy's fault
+                raise SandboxDown("The part that runs strategies is not running") from exc
             raise StrategyFailed(
                 "It stopped before it was done. It may need too much memory"
             ) from exc
         if "error" in reply:
             raise StrategyFailed(str(reply["error"])[:1000])
         return reply, found
+
+    def _is_up(self) -> bool:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(5)
+            try:
+                connection.connect(self._path)
+            except OSError:
+                return False
+        return True
 
     def load(self, code: str) -> list[dict[str, Any]]:
         reply, _ = self._ask({"do": "load", "code": code})
