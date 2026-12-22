@@ -38,6 +38,12 @@ docker compose run --rm api trading create-user you@example.com
 
 Open <http://localhost:8080>. The first contract download starts on its own and takes about a minute.
 
+If it says `service "migrate" didn't complete successfully`, the reason and the fix are here:
+
+```bash
+docker compose logs migrate
+```
+
 Keep a copy of `.env` somewhere safe. Without `TRADING_MASTER_KEY`, stored secrets cannot be recovered.
 
 ## Connect Fyers
