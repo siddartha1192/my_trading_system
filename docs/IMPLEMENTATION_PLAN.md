@@ -231,7 +231,15 @@ Filters combine with AND, OR and NOT, and can **mix timeframes**: "daily close a
 - **One indicator library** is shared by scanner, strategies, backtests and charts, so RSI has the same value everywhere.
 - **Speed target:** all NSE equities scanned within 10 seconds of each candle closing.
 
-Scanning every NSE stock live needs a feed for about 3,600 equities. That fits Fyers Prime (5,000 symbols) or Zerodha (3 connections of 3,000), not Fyers Standard (100).
+Scanning every NSE stock on intraday bars needs a feed for about 3,600 equities. That fits Fyers Prime (5,000 symbols) or Zerodha (3 connections of 3,000), not Fyers Standard (100). Daily and weekly scans work on either plan, because quotes for the whole market take only about 75 requests.
+
+### What was built, and what was not
+
+- **Source of daily prices:** Fyers quotes and history. NSE publishes better daily files, but its website terms prohibit automated downloads, so the system does not use them.
+- **Left for later:** the F&O filters, sector and index lists, scan to trade (Phase 3 onwards) and AI help (Phase 8).
+- **Delisted stocks:** shares are kept from the day you start collecting. Earlier ones are missing, and the dashboard says so next to every past result.
+- **Speed:** on 3,600 simulated shares, a daily scan took about 1 second. A scan over five timeframes took 2 seconds once past prices were loaded, which happens before the market opens.
+- **Still open:** comparing values with TradingView for 20 stocks, which needs a real Fyers login.
 
 ---
 

@@ -34,6 +34,13 @@ def is_trading_day(day: date) -> bool:
     return day.weekday() < 5 and day not in _HOLIDAYS
 
 
+def last_trading_day(before: date) -> date:
+    day = before - timedelta(days=1)
+    while not is_trading_day(day):
+        day -= timedelta(days=1)
+    return day
+
+
 def is_open(now: datetime, close: time = CLOSE) -> bool:
     local = now.astimezone(IST)
     return is_trading_day(local.date()) and OPEN <= local.time() < close

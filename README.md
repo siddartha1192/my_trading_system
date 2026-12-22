@@ -2,10 +2,11 @@
 
 One system for trading and analysis across Fyers, Zerodha, Kotak Neo and Delta Exchange.
 
-**It cannot place orders yet.** Two parts of the [plan](docs/IMPLEMENTATION_PLAN.md) are built:
+**It cannot place orders yet.** Three parts of the [plan](docs/IMPLEMENTATION_PLAN.md) are built:
 
 - **Foundation:** sign-in with two-factor authentication, the database, and a daily contract list checked across all four brokers.
 - **Fyers market data:** live prices saved as 1- and 3-minute candles, option chains every 3 minutes, past candles, and daily backups. It is tested against a simulated Fyers feed, **not yet with a real Fyers login**.
+- **Stock scanner:** technical filters over every NSE share, with alerts and a test on past prices.
 
 ## Start it
 
@@ -47,6 +48,24 @@ If you log in late or lose the connection, the missed candles are downloaded aft
 | Option chains | Nifty, Bank Nifty, Fin Nifty, Midcap Nifty and Sensex, nearest 2 expiries | The same |
 
 Each trading day after 16:05, live candles are compared with the Fyers record and corrected. The dashboard shows how many differed.
+
+## Scan for shares
+
+Open **Scanner**. Start from a ready-made scan or build your own from about 40 filters, such as RSI, Supertrend, volume and breakouts. Rules can be grouped with all, any or none, and can mix timeframes from 3 minutes to a week.
+
+- **Try it now** shows today's matches and the value behind each rule.
+- **Test on the past** shows what happened 1, 5 and 20 trading days after each signal in the last 2 years, next to the average share in the same list. Costs are not included.
+- **Save** runs the scan again whenever new prices arrive. Turn on alerts to be told about new matches, on the dashboard or in Telegram.
+
+Daily prices come from Fyers and work on both plans:
+
+| | Standard plan | Prime plan |
+|---|---|---|
+| First download of past days | About 2 trading days for the latest year, about a week for all 3 | Under an hour |
+| Today's prices for every share | Every 30 minutes, and after the close | Every 3 minutes, and after the close |
+| Scans on 3-minute to 1-hour bars | Only your watchlist | Every NSE share |
+
+By default, a scan uses completed bars only, so a daily scan changes once a day, shortly after 16:00.
 
 ## Backups
 
@@ -99,6 +118,9 @@ uv run pytest
 ## Known limits
 
 - Past prices of expired options are not downloaded yet. They come with backtesting, and need Fyers Prime or another source.
+- Scans cannot filter on open interest or implied volatility yet, or on index membership such as Nifty 500. Paste a list of symbols instead.
+- The scan test on past prices misses shares that left the exchange before you started collecting data, so its results look better than they really were.
+- Scan values are checked against TA-Lib, but not yet against TradingView with real prices.
 - Option chains cover the nearest 50 strikes on each side, which is the most Fyers sends.
 - MCX, currency and BSE equities are not included.
 - The holiday list in `backend/trading/market_data/calendar.py` covers 2027. It came from Zerodha's website and still needs checking against the NSE circular. It must be extended each year.

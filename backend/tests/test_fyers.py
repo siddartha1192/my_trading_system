@@ -12,12 +12,20 @@ from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
 
 from trading.fyers import connection
+from trading.fyers import rest as rest_module
 from trading.fyers.connection import PLANS, Login, LoginRejected, Plan
 from trading.fyers.models import BrokerConnection
-from trading.fyers.rest import FyersError, FyersRest, LimitReached, LoginExpired, wait_for_turn
+from trading.fyers.rest import (
+    BulkLimitReached,
+    FyersError,
+    FyersRest,
+    LimitReached,
+    LoginExpired,
+    wait_for_turn,
+)
 
 NOW = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
-FAST = Plan(symbols=100, seconds_between_calls=0.0, calls_per_day=1000)
+FAST = Plan(100, 0.0, 1000, 1000, 30)
 LOGIN = Login("ABC-100", "token", FAST)
 
 
@@ -130,20 +138,23 @@ def test_the_minute_in_progress_is_left_out(engine: Engine) -> None:
 
 
 def test_calls_are_spaced_out(engine: Engine) -> None:
-    plan = Plan(symbols=1, seconds_between_calls=0.1, calls_per_day=1000)
+    plan = Plan(1, 0.1, 1000, 1000, 30)
     started = time.monotonic()
     for _ in range(4):
         wait_for_turn(engine, plan)
     assert 0.3 <= time.monotonic() - started < 1
 
 
-def test_bulk_work_stops_before_the_daily_limit(engine: Engine) -> None:
-    plan = Plan(symbols=1, seconds_between_calls=0, calls_per_day=10)
+def test_bulk_work_stops_before_the_daily_limit(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rest_module, "is_trading_day", lambda _: True)
+    plan = Plan(1, 0, 10, 7, 30)
     for _ in range(7):
-        wait_for_turn(engine, plan, day_share=0.7)
+        wait_for_turn(engine, plan, bulk=True)
     for _ in range(3):  # refused calls do not use up the rest of the day
-        with pytest.raises(LimitReached):
-            wait_for_turn(engine, plan, day_share=0.7)
+        with pytest.raises(BulkLimitReached):
+            wait_for_turn(engine, plan, bulk=True)
     for _ in range(3):
         wait_for_turn(engine, plan)
     with pytest.raises(LimitReached):

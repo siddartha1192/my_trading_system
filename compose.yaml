@@ -88,6 +88,17 @@ services:
       interval: 60s
       start_period: 1m
 
+  scanner:
+    <<: *backend
+    command: trading scanner
+    mem_limit: 4g # holds three years of prices for every NSE share
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: test -n "$$(find /tmp/scanner-heartbeat -mmin -5)"
+      interval: 60s
+      start_period: 2m
+
   backup:
     <<: *service
     image: timescale/timescaledb:2.32.3-pg17

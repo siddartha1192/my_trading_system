@@ -37,7 +37,7 @@ from trading.market_data.universe import choose
 
 DAY = date(2026, 12, 22)
 TEN = datetime.combine(DAY, time(10), IST)
-LOGIN = Login("ABC-100", "token", Plan(100, 0.0, 100_000))
+LOGIN = Login("ABC-100", "token", Plan(100, 0.0, 100_000, 100_000, 30))
 
 
 @pytest.fixture
@@ -87,14 +87,14 @@ def test_indices_come_first_then_the_watchlist(synced: Session) -> None:
     symbols = [item.symbol for item in universe.subscriptions]
     assert symbols[-1] == symbol
     assert "NSE:NIFTY50-INDEX" in symbols[:-1]
-    smaller = choose(synced, Plan(len(symbols) - 1, 0, 0), TEN)
+    smaller = choose(synced, Plan(len(symbols) - 1, 0, 0, 0, 30), TEN)
     assert (len(smaller.subscriptions), smaller.left_out) == (len(symbols) - 1, 1)
 
 
 def test_every_share_only_on_a_plan_with_room(synced: Session) -> None:
     share, symbol, _ = a_share(synced)
     assert symbol not in [s.symbol for s in choose(synced, LOGIN.plan, TEN).subscriptions]
-    assert symbol in [s.symbol for s in choose(synced, Plan(5000, 0, 0), TEN).subscriptions]
+    assert symbol in [s.symbol for s in choose(synced, Plan(5000, 0, 0, 0, 30), TEN).subscriptions]
 
 
 # --- storing candles
@@ -268,6 +268,8 @@ def test_records_each_chain_once(engine: Engine, synced: Session) -> None:
     def reply(request: httpx.Request) -> Any:
         if request.url.path.endswith("/history"):
             return {"s": "no_data", "candles": []}
+        if request.url.path.endswith("/quotes"):
+            return {"s": "ok", "d": []}
         if request.url.params["symbol"] != "NSE:NIFTY50-INDEX":
             return {"s": "error", "code": -300, "message": "not today"}
         asked.append(request.url.params["timestamp"])

@@ -111,6 +111,50 @@ class CandleCheck(Base):
     missing: Mapped[int] = mapped_column(default=0)
 
 
+class DailyCandle(Base):
+    """One trading day. Kept for shares that are later delisted."""
+
+    __tablename__ = "candles_daily"
+
+    instrument_id: Mapped[int] = mapped_column(ForeignKey("instruments.id"), primary_key=True)
+    day: Mapped[date] = mapped_column(primary_key=True)
+    open: Mapped[Decimal] = mapped_column(Price)
+    high: Mapped[Decimal] = mapped_column(Price)
+    low: Mapped[Decimal] = mapped_column(Price)
+    close: Mapped[Decimal] = mapped_column(Price)
+    volume: Mapped[int] = mapped_column(BigInteger)
+    is_final: Mapped[bool]  # False while the day is still trading
+    # "quote" was taken from the day's last quote; "history" is the broker's own record.
+    source: Mapped[str] = mapped_column(String(7))
+
+
+class DailyCoverage(Base):
+    """The unbroken range of days we hold for an instrument, including days it did not trade."""
+
+    __tablename__ = "daily_coverage"
+
+    instrument_id: Mapped[int] = mapped_column(ForeignKey("instruments.id"), primary_key=True)
+    from_day: Mapped[date | None]
+    to_day: Mapped[date | None]
+    attempts: Mapped[int] = mapped_column(SmallInteger, default=0)
+    retry_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error: Mapped[str | None]
+    # Prices are downloaded again after a split, at most once a day.
+    restarted_on: Mapped[date | None]
+
+
+class MarketSnapshot(Base):
+    """One pass over the quotes of the whole market."""
+
+    __tablename__ = "market_snapshots"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    day: Mapped[date]
+    finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    is_final: Mapped[bool]
+    shares: Mapped[int]
+
+
 class FeedStatus(Base):
     __tablename__ = "feed_status"
 

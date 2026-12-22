@@ -1,5 +1,6 @@
 import logging
 import time
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -9,6 +10,7 @@ from sqlalchemy import Engine, text
 from trading.core.config import IST
 from trading.fyers.connection import Login, Plan
 from trading.instruments.models import Broker
+from trading.market_data.calendar import is_trading_day
 
 log = logging.getLogger(__name__)
 
@@ -31,13 +33,19 @@ class LimitReached(FyersError):
     pass
 
 
-def wait_for_turn(engine: Engine, plan: Plan, *, day_share: float = 1.0) -> None:
+class BulkLimitReached(LimitReached):
+    """Downloads of old data must wait for tomorrow. Live work can continue."""
+
+
+def wait_for_turn(engine: Engine, plan: Plan, *, bulk: bool = False) -> None:
     """Block until this call may be made.
 
     Calls are spaced evenly, which satisfies the per-second and per-minute limits however
     Fyers measures them. The schedule is in the database, so restarts and other processes
-    are counted. `day_share` lets bulk work stop early and leave calls for live work.
+    are counted. `bulk` marks downloads of old data, which leave calls for live work.
     """
+    today = datetime.now(IST).date()
+    limit = plan.bulk_calls_per_day if bulk and is_trading_day(today) else plan.calls_per_day
     with engine.begin() as connection:
         delay, count = connection.execute(
             text("""
@@ -51,11 +59,13 @@ def wait_for_turn(engine: Engine, plan: Plan, *, day_share: float = 1.0) -> None
             {
                 "broker": Broker.FYERS,
                 "gap": timedelta(seconds=plan.seconds_between_calls),
-                "today": datetime.now(IST).date(),
+                "today": today,
             },
         ).one()
-        if count > plan.calls_per_day * day_share:
+        if count > limit:
             connection.rollback()  # the call is not made, so it is not counted
+            if bulk:
+                raise BulkLimitReached("Old data can continue tomorrow")
             raise LimitReached("Today's share of Fyers calls is used up")
         if delay > _LONGEST_WAIT:
             connection.rollback()
@@ -78,9 +88,9 @@ class FyersRest:
         self._client = client
 
     def _get(
-        self, login: Login, path: str, params: dict[str, str], *, day_share: float = 1.0
+        self, login: Login, path: str, params: dict[str, str], *, bulk: bool = False
     ) -> dict[str, Any]:
-        wait_for_turn(self._engine, login.plan, day_share=day_share)
+        wait_for_turn(self._engine, login.plan, bulk=bulk)
         try:
             response = self._client.get(
                 f"{DATA}{path}",
@@ -109,7 +119,7 @@ class FyersRest:
         return body
 
     def minute_candles(
-        self, login: Login, symbol: str, first: date, last: date, *, day_share: float = 1.0
+        self, login: Login, symbol: str, first: date, last: date, *, bulk: bool = False
     ) -> list[list[Any]]:
         """Return completed 1-minute candles as [epoch, open, high, low, close, volume, oi?]."""
         body = self._get(
@@ -124,11 +134,43 @@ class FyersRest:
                 "cont_flag": "0",
                 "oi_flag": "1",
             },
-            day_share=day_share,
+            bulk=bulk,
         )
         # The minute in progress is included in the reply, but is not final yet.
         current_minute = int(datetime.now(UTC).timestamp()) // 60 * 60
         return [row for row in body.get("candles") or [] if row[0] < current_minute]
+
+    def daily_candles(
+        self, login: Login, symbol: str, first: date, last: date
+    ) -> list[tuple[date, list[Any]]]:
+        """Return daily candles as (day, [open, high, low, close, volume])."""
+        body = self._get(
+            login,
+            "/history",
+            {
+                "symbol": symbol,
+                "resolution": "1D",
+                "date_format": "1",
+                "range_from": first.isoformat(),
+                "range_to": last.isoformat(),
+                "cont_flag": "0",
+            },
+            bulk=True,
+        )
+        days = (
+            (datetime.fromtimestamp(row[0], IST).date(), row[1:6])
+            for row in body.get("candles") or []
+        )
+        return [(day, values) for day, values in days if first <= day <= last]
+
+    def quotes(self, login: Login, symbols: Sequence[str]) -> dict[str, dict[str, Any]]:
+        """Return today's prices so far, for up to 50 symbols. Unknown ones are left out."""
+        body = self._get(login, "/quotes", {"symbols": ",".join(symbols)})
+        return {
+            row["n"]: row["v"]
+            for row in body.get("d") or []
+            if row.get("s") == "ok" and isinstance(row.get("v"), dict)
+        }
 
     def option_chain(self, login: Login, symbol: str, expiry: str = "") -> dict[str, Any]:
         """Return the chain for one expiry. An empty `expiry` means the nearest."""

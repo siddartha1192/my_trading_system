@@ -44,7 +44,9 @@ def engine(migrated: Engine) -> Engine:
             text(
                 "TRUNCATE audit_log, users, user_sessions, instruments, contract_specs,"
                 " broker_symbols, instrument_syncs, broker_connections, api_pace, candles_1m,"
-                " option_snapshots, watched_instruments, history_jobs, candle_checks, feed_status"
+                " option_snapshots, watched_instruments, history_jobs, candle_checks, feed_status,"
+                " candles_daily, daily_coverage, market_snapshots, scans, scan_matches, scan_runs,"
+                " alerts, telegram_link"
                 " RESTART IDENTITY"
             )
         )

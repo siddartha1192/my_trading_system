@@ -1,3 +1,5 @@
+import re
+
 import pyotp
 import pytest
 from alembic import command
@@ -33,10 +35,10 @@ def test_everything_else_needs_a_signed_in_user(client: TestClient) -> None:
     checked = 0
     for path, methods in app.openapi()["paths"].items():
         for method in methods if path not in PUBLIC else ():
-            response = client.request(method, path.replace("{instrument_id}", "1"))
+            response = client.request(method, re.sub(r"\{\w+\}", "1", path))
             assert response.status_code == 401, (method, path)
             checked += 1
-    assert checked >= 14
+    assert checked >= 28
 
 
 def test_health(client: TestClient) -> None:
@@ -124,3 +126,42 @@ def test_cannot_watch_what_fyers_does_not_offer(signed_in: TestClient) -> None:
     crypto = signed_in.get("/api/instruments", params={"q": "btc"}).json()[0]
     response = signed_in.post("/api/market-data/watchlist", json={"instrument_id": crypto["id"]})
     assert response.status_code == 409
+
+
+def test_scans_can_be_saved_changed_and_deleted(signed_in: TestClient) -> None:
+    catalog = signed_in.get("/api/scanner/catalog").json()
+    assert {"rsi", "supertrend"} <= {item["key"] for item in catalog["indicators"]}
+    body = {"name": "Breakout", "definition": catalog["templates"][0]["definition"]}
+    scan_id = signed_in.post("/api/scanner/scans", json=body).json()["id"]
+    again = signed_in.post("/api/scanner/scans", json=body)
+    assert (again.status_code, "already" in again.json()["detail"]) == (409, True)
+
+    url = f"/api/scanner/scans/{scan_id}"
+    assert signed_in.put(url, json=body | {"alerts": True}).status_code == 204
+    (scan,) = signed_in.get("/api/scanner/scans").json()
+    assert (scan["name"], scan["alerts"], scan["matches"]) == ("Breakout", True, 0)
+    assert scan["definition"] == body["definition"]
+    assert signed_in.get(f"{url}/matches").json() == []
+
+    broken = {"rules": {"type": "group", "match": "all", "items": []}}
+    assert signed_in.put(url, json=body | {"definition": broken}).status_code == 422
+    assert signed_in.delete(url).status_code == 204
+    assert signed_in.delete(url).status_code == 404
+
+
+def test_a_scan_can_be_requested(signed_in: TestClient) -> None:
+    definition = signed_in.get("/api/scanner/catalog").json()["templates"][0]["definition"]
+    body = {"kind": "try", "definition": definition}
+    run = signed_in.post("/api/scanner/runs", json=body).json()
+    shown = signed_in.get(f"/api/scanner/runs/{run['id']}").json()
+    assert (shown["status"], shown["result"]) == ("waiting", None)
+    ready = signed_in.get("/api/scanner/readiness").json()
+    assert (ready["shares"] > 0, ready["with_history"]) == (True, 0)
+
+
+def test_telegram_token_is_never_returned(signed_in: TestClient) -> None:
+    empty = {"bot_name": None, "code": None, "connected": False}
+    assert signed_in.get("/api/alerts/telegram").json() == empty
+    response = signed_in.put("/api/alerts/telegram", json={"token": "nonsense"})
+    assert response.status_code == 400
+    assert signed_in.get("/api/alerts").json() == []

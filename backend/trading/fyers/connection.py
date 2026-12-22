@@ -27,11 +27,27 @@ class Plan:
     symbols: int
     seconds_between_calls: float
     calls_per_day: int
+    # On a trading day, downloads of old data stop here so that live work always has calls.
+    bulk_calls_per_day: int
+    # How often the whole market is quoted, 50 shares to a call.
+    minutes_between_sweeps: int
 
 
 PLANS = {
-    "standard": Plan(symbols=100, seconds_between_calls=1.5, calls_per_day=4_500),
-    "prime": Plan(symbols=5_000, seconds_between_calls=0.15, calls_per_day=450_000),
+    "standard": Plan(
+        symbols=100,
+        seconds_between_calls=1.5,
+        calls_per_day=4_500,
+        bulk_calls_per_day=1_900,
+        minutes_between_sweeps=30,
+    ),
+    "prime": Plan(
+        symbols=5_000,
+        seconds_between_calls=0.15,
+        calls_per_day=450_000,
+        bulk_calls_per_day=400_000,
+        minutes_between_sweeps=3,
+    ),
 }
 
 

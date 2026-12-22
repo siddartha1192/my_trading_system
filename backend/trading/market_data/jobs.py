@@ -2,7 +2,7 @@ import logging
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, select, text, true, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -17,8 +17,6 @@ log = logging.getLogger(__name__)
 REPAIR, CHECK, IMPORT = ("repair", 0), ("check", 1), ("import", 2)
 MAX_DAYS_PER_CALL = 100
 _MAX_ATTEMPTS = 5
-# Bulk downloads stop here, which leaves calls for repairs and option chains.
-_BULK_SHARE = 0.7
 
 
 def queue_repair(
@@ -93,7 +91,7 @@ def queue_daily_check(session: Session, instruments: list[int], day: date) -> bo
     return True
 
 
-def run_next(session: Session, rest: FyersRest, login: Login) -> bool:
+def run_next(session: Session, rest: FyersRest, login: Login, *, imports: bool = True) -> bool:
     """Do one waiting download. Returns False if there was none.
 
     The job's row stays locked while it runs. If this process dies, the database releases
@@ -101,7 +99,11 @@ def run_next(session: Session, rest: FyersRest, login: Login) -> bool:
     """
     job = session.scalar(
         select(HistoryJob)
-        .where(HistoryJob.status == "waiting", HistoryJob.run_after <= func.now())
+        .where(
+            HistoryJob.status == "waiting",
+            HistoryJob.run_after <= func.now(),
+            true() if imports else HistoryJob.kind != IMPORT[0],
+        )
         .order_by(HistoryJob.priority, HistoryJob.id)
         .limit(1)
         .with_for_update(skip_locked=True)
@@ -118,8 +120,8 @@ def run_next(session: Session, rest: FyersRest, login: Login) -> bool:
     try:
         if symbol is None:
             raise FyersError("Not available at Fyers")
-        share = _BULK_SHARE if job.kind == IMPORT[0] else 1.0
-        rows = rest.minute_candles(login, symbol, job.from_day, job.to_day, day_share=share)
+        bulk = job.kind == IMPORT[0]
+        rows = rest.minute_candles(login, symbol, job.from_day, job.to_day, bulk=bulk)
     except (LoginExpired, LimitReached):
         session.rollback()  # not this job's fault, so it is not counted against it
         raise

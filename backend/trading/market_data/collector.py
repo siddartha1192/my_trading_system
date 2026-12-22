@@ -1,4 +1,4 @@
-"""Everything fetched by request: option chains every 3 minutes, and past candles."""
+"""Everything fetched by request: option chains, quotes of the whole market, past candles."""
 
 import logging
 import threading
@@ -12,10 +12,11 @@ from trading.core.config import IST, get_settings
 from trading.core.service import heartbeat, run_until_stopped
 from trading.fyers import connection
 from trading.fyers.connection import Login
-from trading.fyers.rest import FyersError, FyersRest, LimitReached, LoginExpired
+from trading.fyers.rest import BulkLimitReached, FyersError, FyersRest, LimitReached, LoginExpired
 from trading.instruments.models import Broker, BrokerSymbol, Instrument, LinkStatus
 from trading.market_data import chains, jobs
 from trading.market_data.calendar import is_trading_day
+from trading.market_data.daily import DailyCollector
 from trading.market_data.models import HistoryJob, OptionSnapshot
 from trading.market_data.universe import choose
 
@@ -31,6 +32,8 @@ class Collector:
         self._rest = rest
         self._last_slot: datetime | None = None
         self._checked: date | None = None
+        self._daily = DailyCollector(engine, rest)
+        self._bulk_paused: date | None = None
 
     def step(self, now: datetime) -> bool:
         """Do the most urgent piece of work. Returns False if there was nothing to do."""
@@ -56,8 +59,20 @@ class Collector:
             self._last_slot = slot  # a slot that fails is not retried late
             self._record_chains(session, login, slot)
             return True
+        if self._daily.sweep(session, login, now):
+            return True
         self._queue_daily_check(session, login, now)
-        return jobs.run_next(session, self._rest, login)
+        today = now.astimezone(IST).date()
+        bulk = self._bulk_paused != today
+        try:
+            if jobs.run_next(session, self._rest, login, imports=bulk):
+                return True
+            return bulk and self._daily.fill_history(session, login, today)
+        except BulkLimitReached as exc:
+            session.rollback()
+            self._bulk_paused = today
+            log.info("%s", exc)
+            return True
 
     def _record_chains(self, session: Session, login: Login, slot: datetime) -> None:
         settings = get_settings()

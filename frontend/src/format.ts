@@ -1,4 +1,4 @@
-import type { Broker, Kind, Market } from "./api";
+import type { Broker, Kind, Market, Unit } from "./api";
 
 export const BROKER_NAMES: Record<Broker, string> = {
   fyers: "Fyers",
@@ -55,3 +55,17 @@ export const formatPrice = (value: string) => {
 /** Today in India, as the "2026-12-22" that date fields use. */
 export const todayInIndia = () =>
   new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+
+/** A signed percentage, such as "+2.35%". */
+export const formatChange = (value: number) => {
+  const rounded = Number(value.toFixed(2)) || 0; // turns -0 into 0
+  return `${rounded > 0 ? "+" : ""}${rounded.toFixed(2)}%`;
+};
+
+export const formatValue = (value: number, unit: Unit) => {
+  const digits = unit === "volume" || unit === "rupees" ? 0 : 2;
+  return value.toLocaleString("en-IN", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+};

@@ -35,6 +35,8 @@ class Settings(BaseSettings):
         "BSE:SENSEX:INDEX",
     )
     option_chain_expiries: int = 2
+    # Daily candles kept for the scanner. A 200-day average needs almost a year by itself.
+    daily_history_years: int = 3
 
     @field_validator("master_key")
     @classmethod

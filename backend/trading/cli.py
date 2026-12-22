@@ -12,6 +12,7 @@ from trading.core.db import get_engine
 from trading.instruments.models import Market
 from trading.instruments.sync import SyncAlreadyRunning, sync_market
 from trading.market_data import collector, feed
+from trading.scanner import service as scanner
 
 
 def _create_user(email: str) -> int:
@@ -58,6 +59,7 @@ def main() -> int:
     sync.add_argument("market", nargs="*", type=Market, default=list(Market))
     commands.add_parser("scheduler", help="run timed jobs until stopped")
     commands.add_parser("feed", help="stream live prices until stopped")
+    commands.add_parser("scanner", help="run scans and send alerts until stopped")
     commands.add_parser("collector", help="fetch option chains and past candles until stopped")
 
     args = parser.parse_args()
@@ -69,6 +71,8 @@ def main() -> int:
         feed.main(get_engine())
     elif args.command == "collector":
         collector.main(get_engine())
+    elif args.command == "scanner":
+        scanner.main(get_engine())
     else:
         scheduler.main()
     return 0
