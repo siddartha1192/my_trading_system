@@ -172,6 +172,14 @@ class FyersRest:
             if row.get("s") == "ok" and isinstance(row.get("v"), dict)
         }
 
+    def depth(self, login: Login, symbol: str) -> dict[str, Any]:
+        """Return the best five bids and asks, and today's price limits."""
+        body = self._get(login, "/depth", {"symbol": symbol, "ohlcv_flag": "1"})
+        found = (body.get("d") or {}).get(symbol)
+        if not isinstance(found, dict):
+            raise FyersError(f"No prices for {symbol}")
+        return found
+
     def option_chain(self, login: Login, symbol: str, expiry: str = "") -> dict[str, Any]:
         """Return the chain for one expiry. An empty `expiry` means the nearest."""
         body = self._get(

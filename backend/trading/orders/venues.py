@@ -1,0 +1,290 @@
+import threading
+import time
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+import httpx
+from sqlalchemy import Engine, select
+from sqlalchemy.orm import Session
+
+from trading.fyers import connection
+from trading.fyers.rest import FyersError, FyersRest
+from trading.instruments.models import Broker, BrokerSymbol, Instrument, Kind
+from trading.orders.broker import Book, BrokerDown, Level, Mark, NoPrice, Terms
+from trading.orders.contracts import Contract
+
+DELTA_LIVE = "https://api.india.delta.exchange"
+DELTA_TESTNET = "https://cdn-ind.testnet.deltaex.org"
+_GST = Decimal("1.18")
+_PAISE = Decimal("0.01")
+
+
+class _Remembered[T]:
+    """Keeps recent answers, so that one decision does not ask the same thing repeatedly."""
+
+    def __init__(self, seconds: float) -> None:
+        self._seconds = seconds
+        self._saved: dict[int, tuple[float, T]] = {}
+        self._lock = threading.Lock()
+
+    def get(self, key: int, ask: Callable[[], T]) -> T:
+        now = time.monotonic()
+        with self._lock:
+            saved = self._saved.get(key)
+        if saved is not None and now - saved[0] < self._seconds:
+            return saved[1]
+        value = ask()
+        with self._lock:
+            self._saved[key] = (time.monotonic(), value)
+        return value
+
+
+class DeltaVenue:
+    """Delta Exchange India's public data, from the live exchange or its testnet."""
+
+    def __init__(self, client: httpx.Client, address: str = DELTA_LIVE) -> None:
+        self._client = client
+        self._address = address
+        self._products = _Remembered[dict[str, Any] | None](600)
+        self._tickers = _Remembered[dict[str, Any]](20)
+
+    def _get(self, path: str) -> Any:
+        """Return the result, or None if there is no such thing."""
+        try:
+            response = self._client.get(f"{self._address}{path}", timeout=10)
+            body = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise BrokerDown(f"Delta did not answer ({type(exc).__name__})") from exc
+        if response.status_code == 404:
+            return None
+        if response.status_code != 200 or not isinstance(body, dict) or not body.get("success"):
+            raise BrokerDown(f"Delta answered with an error ({response.status_code})")
+        return body["result"]
+
+    def product(self, contract: Contract) -> dict[str, Any] | None:
+        return self._products.get(contract.id, lambda: self._get(f"/v2/products/{contract.symbol}"))
+
+    def _ticker(self, contract: Contract) -> dict[str, Any]:
+        return self._tickers.get(
+            contract.id, lambda: self._get(f"/v2/tickers/{contract.symbol}") or {}
+        )
+
+    def terms(self, contract: Contract) -> Terms:
+        product = self.product(contract)
+        if product is None:
+            return Terms(contract.lot, contract.tick, contract.multiplier, "Not listed there")
+        specs = product.get("product_specs") or {}
+        blocked = None
+        if product["state"] != "live" or product["trading_status"] != "operational":
+            blocked = f"Not trading normally ({product['trading_status']})"
+        elif specs.get("only_reduce_only_orders_allowed"):
+            blocked = "Only closing orders are allowed"
+        elif product.get("notional_type") != "vanilla":
+            blocked = "Its value is worked out in a way we do not support"
+        band = self._ticker(contract).get("price_band") or {}
+        low, high = band.get("lower_limit"), band.get("upper_limit")
+        limit = product.get("position_size_limit")
+        return Terms(
+            lot=Decimal(1),
+            tick=Decimal(product["tick_size"]),
+            multiplier=Decimal(product["contract_value"]),
+            blocked=blocked,
+            max_position=Decimal(limit) if limit else None,
+            lowest_price=Decimal(low) if low else None,
+            highest_price=Decimal(high) if high else None,
+        )
+
+    def book(self, contract: Contract) -> Book:
+        try:
+            result = self._get(f"/v2/l2orderbook/{contract.symbol}?depth=20")
+        except BrokerDown as exc:
+            raise NoPrice(str(exc)) from exc
+        if result is None:
+            raise NoPrice("Not listed there")
+        return Book(
+            bids=_levels(result.get("buy"), "size"),
+            asks=_levels(result.get("sell"), "size"),
+            at=datetime.fromtimestamp(result["last_updated_at"] / 1_000_000, UTC),
+        )
+
+    def marks(self, contracts: Sequence[Contract]) -> dict[int, Mark]:
+        # The ticker's own time does not change with its price, so it cannot show that a
+        # price is old. The order book's time can.
+        marks = {}
+        for contract in contracts:
+            try:
+                book = self.book(contract)
+            except NoPrice:
+                continue
+            if (price := book.middle) is not None:
+                marks[contract.id] = Mark(price, book.at)
+        return marks
+
+    def settlement_price(self, contract: Contract) -> Decimal | None:
+        product = self._get(f"/v2/products/{contract.symbol}")
+        price = (product or {}).get("settlement_price")
+        return Decimal(price) if price else None
+
+    def fee(self, contract: Contract, side: str, quantity: Decimal, price: Decimal) -> Decimal:
+        product = self.product(contract) or {}
+        size = quantity * contract.multiplier
+        rate = Decimal(product.get("taker_commission_rate") or "0.0005")
+        if not contract.is_option:
+            return size * price * rate * _GST
+        # Options are charged on the value of the underlying, up to a share of the premium.
+        spot = Decimal(str(self._ticker(contract).get("spot_price") or contract.strike or price))
+        cap = Decimal(str((product.get("product_specs") or {}).get("premium_commission_rate") or 1))
+        return min(size * spot * rate, size * price * cap) * _GST
+
+
+class FyersVenue:
+    """Indian prices from the user's Fyers login."""
+
+    def __init__(
+        self,
+        engine: Engine,
+        client: httpx.Client,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._engine = engine
+        self._rest = FyersRest(engine, client)
+        self._clock = clock
+        self._depths = _Remembered[tuple[dict[str, Any], datetime]](2)
+
+    def _login(self) -> connection.Login:
+        with Session(self._engine) as session:
+            login = connection.current_login(session, self._clock())
+        if login is None:
+            raise NoPrice("Connect Fyers to get prices")
+        return login
+
+    def _depth(self, contract: Contract) -> tuple[dict[str, Any], datetime]:
+        def ask() -> tuple[dict[str, Any], datetime]:
+            try:
+                return self._rest.depth(self._login(), contract.symbol), self._clock()
+            except FyersError as exc:
+                raise NoPrice(str(exc)) from exc
+
+        return self._depths.get(contract.id, ask)
+
+    def terms(self, contract: Contract) -> Terms:
+        depth, _ = self._depth(contract)
+        low, high = depth.get("lower_ckt"), depth.get("upper_ckt")
+        return Terms(
+            contract.lot,
+            contract.tick,
+            contract.multiplier,
+            lowest_price=Decimal(str(low)) if low else None,
+            highest_price=Decimal(str(high)) if high else None,
+        )
+
+    def book(self, contract: Contract) -> Book:
+        depth, at = self._depth(contract)
+        return Book(
+            bids=_levels(depth.get("bids"), "volume"),
+            asks=_levels(depth.get("ask"), "volume"),
+            at=at,
+        )
+
+    def marks(self, contracts: Sequence[Contract]) -> dict[int, Mark]:
+        """Mid prices, 50 to a call."""
+        marks: dict[int, Mark] = {}
+        try:
+            login = self._login()
+            for start in range(0, len(contracts), 50):
+                part = contracts[start : start + 50]
+                quotes = self._rest.quotes(login, [contract.symbol for contract in part])
+                at = self._clock()
+                for contract in part:
+                    quote = quotes.get(contract.symbol) or {}
+                    bid, ask = quote.get("bid") or 0, quote.get("ask") or 0
+                    price = (
+                        (Decimal(str(bid)) + Decimal(str(ask))) / 2
+                        if bid > 0 and ask > 0
+                        else Decimal(str(quote.get("lp") or 0))
+                    )
+                    if price > 0:
+                        marks[contract.id] = Mark(price, at)
+        except (FyersError, NoPrice):
+            pass  # those left out grow old, which the risk monitor reports
+        return marks
+
+    def settlement_price(self, contract: Contract) -> Decimal | None:
+        """Estimate it from the underlying's close, which paper trading can live with."""
+        if contract.expires_at is None or self._clock() < contract.expires_at + timedelta(
+            minutes=10
+        ):
+            return None
+        with Session(self._engine) as session:
+            symbol = session.scalar(
+                select(BrokerSymbol.symbol)
+                .join(Instrument, Instrument.id == BrokerSymbol.instrument_id)
+                .where(
+                    BrokerSymbol.broker == Broker.FYERS,
+                    Instrument.underlying == contract.underlying,
+                    Instrument.kind.in_([Kind.INDEX, Kind.EQUITY]),
+                )
+                .order_by(Instrument.kind.desc(), Instrument.exchange.desc())
+                .limit(1)
+            )
+        if symbol is None:
+            return None
+        try:
+            quote = self._rest.quotes(self._login(), [symbol]).get(symbol) or {}
+        except (FyersError, NoPrice):
+            return None
+        close = Decimal(str(quote.get("lp") or 0))
+        return intrinsic_value(contract, close) if close > 0 else None
+
+    def fee(self, contract: Contract, side: str, quantity: Decimal, price: Decimal) -> Decimal:
+        return india_charges(contract, side, quantity * contract.multiplier * price)
+
+
+def intrinsic_value(contract: Contract, underlying: Decimal) -> Decimal:
+    if contract.strike is None:
+        return underlying
+    gain = (
+        underlying - contract.strike
+        if contract.option_type == "CE"
+        else (contract.strike - underlying)
+    )
+    return max(gain, Decimal(0))
+
+
+def india_charges(contract: Contract, side: str, value: Decimal) -> Decimal:
+    """Brokerage and taxes on one order.
+
+    From https://fyers.in/charges-list on 22 December 2026. Shares are charged as
+    delivery, the dearer of the two rates.
+    """
+    bse = contract.exchange in ("BSE", "BFO")
+    percent = value / 100
+    if contract.is_option:
+        brokerage = Decimal(20)
+        exchange = percent * (Decimal("0.0325") if bse else Decimal("0.0355299"))
+        clearing = percent * Decimal("0.009")
+        tax = percent * Decimal("0.15") if side == "sell" else Decimal(0)
+        stamp = Decimal("0.003")
+    elif contract.kind == Kind.FUTURE:
+        brokerage = min(Decimal(20), percent * Decimal("0.03"))
+        exchange = percent * Decimal("0.0018299")
+        clearing = percent * Decimal("0.0005")
+        tax = percent * Decimal("0.05") if side == "sell" else Decimal(0)
+        stamp = Decimal("0.002")
+    else:
+        brokerage = min(Decimal(20), percent * Decimal("0.3"))
+        exchange = percent * (Decimal("0.00375") if bse else Decimal("0.0030699"))
+        clearing = Decimal(0)
+        tax = percent * Decimal("0.1")
+        stamp = Decimal("0.015")
+    sebi = percent * Decimal("0.0001")
+    duty = percent * stamp if side == "buy" else Decimal(0)
+    total = (brokerage + exchange + clearing + sebi) * _GST + tax + duty
+    return total.quantize(_PAISE)
+
+
+def _levels(rows: Any, size: str) -> tuple[Level, ...]:
+    levels = (Level(Decimal(str(row["price"])), Decimal(str(row[size]))) for row in rows or [])
+    return tuple(level for level in levels if level.price > 0 and level.size > 0)

@@ -40,17 +40,21 @@ def migrated() -> Engine:
 def engine(migrated: Engine) -> Engine:
     with migrated.begin() as connection:
         connection.execute(text("ALTER TABLE audit_log DISABLE TRIGGER USER"))
+        connection.execute(text("ALTER TABLE order_events DISABLE TRIGGER USER"))
         connection.execute(
             text(
                 "TRUNCATE audit_log, users, user_sessions, instruments, contract_specs,"
                 " broker_symbols, instrument_syncs, broker_connections, api_pace, candles_1m,"
                 " option_snapshots, watched_instruments, history_jobs, candle_checks, feed_status,"
                 " candles_daily, daily_coverage, market_snapshots, scans, scan_matches, scan_runs,"
-                " alerts, telegram_link"
+                " alerts, telegram_link, broker_accounts, account_problems, risk_limits, trades,"
+                " order_groups, order_legs, orders, order_events, fills, positions, halts,"
+                " risk_snapshots, paper_orders"
                 " RESTART IDENTITY"
             )
         )
         connection.execute(text("ALTER TABLE audit_log ENABLE TRIGGER USER"))
+        connection.execute(text("ALTER TABLE order_events ENABLE TRIGGER USER"))
     return migrated
 
 

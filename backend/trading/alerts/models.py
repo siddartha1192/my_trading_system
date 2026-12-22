@@ -42,3 +42,5 @@ class TelegramLink(Base):
     # The user sends this to the bot, which proves which chat is theirs.
     code: Mapped[str | None] = mapped_column(String(12))
     chat_id: Mapped[int | None] = mapped_column(BigInteger)
+    # The last message we acted on.
+    last_update_id: Mapped[int | None] = mapped_column(BigInteger)

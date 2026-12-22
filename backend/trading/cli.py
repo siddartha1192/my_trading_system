@@ -12,6 +12,8 @@ from trading.core.db import get_engine
 from trading.instruments.models import Market
 from trading.instruments.sync import SyncAlreadyRunning, sync_market
 from trading.market_data import collector, feed
+from trading.orders import service as orders
+from trading.orders.models import AccountKind
 from trading.scanner import service as scanner
 
 
@@ -62,6 +64,10 @@ def main() -> int:
     commands.add_parser("scanner", help="run scans and send alerts until stopped")
     commands.add_parser("collector", help="fetch option chains and past candles until stopped")
 
+    worker = commands.add_parser("order-worker", help="place orders for one kind of account")
+    worker.add_argument("kind", type=AccountKind, choices=list(AccountKind))
+    commands.add_parser("risk-monitor", help="watch open trades and enforce limits until stopped")
+
     args = parser.parse_args()
     if args.command == "create-user":
         return _create_user(args.email)
@@ -71,6 +77,10 @@ def main() -> int:
         feed.main(get_engine())
     elif args.command == "collector":
         collector.main(get_engine())
+    elif args.command == "order-worker":
+        orders.run_worker(get_engine(), args.kind)
+    elif args.command == "risk-monitor":
+        orders.run_monitor(get_engine())
     elif args.command == "scanner":
         scanner.main(get_engine())
     else:

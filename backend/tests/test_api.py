@@ -16,10 +16,7 @@ from trading.instruments.sync import sync_market
 PUBLIC = {"/api/health", "/api/auth/login", "/api/auth/logout"}
 
 
-@pytest.fixture
-def signed_in(client: TestClient, engine: Engine, db: Session) -> TestClient:
-    for market in Market:
-        sync_market(engine, market, fixture_for)
+def sign_in(client: TestClient, db: Session) -> None:
     totp = pyotp.parse_uri(create_user(db, "trader@example.com", "correct horse battery"))
     assert isinstance(totp, pyotp.TOTP)
     body = {
@@ -28,6 +25,13 @@ def signed_in(client: TestClient, engine: Engine, db: Session) -> TestClient:
         "code": totp.now(),
     }
     assert client.post("/api/auth/login", json=body).status_code == 200
+
+
+@pytest.fixture
+def signed_in(client: TestClient, engine: Engine, db: Session) -> TestClient:
+    for market in Market:
+        sync_market(engine, market, fixture_for)
+    sign_in(client, db)
     return client
 
 
@@ -38,7 +42,7 @@ def test_everything_else_needs_a_signed_in_user(client: TestClient) -> None:
             response = client.request(method, re.sub(r"\{\w+\}", "1", path))
             assert response.status_code == 401, (method, path)
             checked += 1
-    assert checked >= 28
+    assert checked >= 43
 
 
 def test_health(client: TestClient) -> None:

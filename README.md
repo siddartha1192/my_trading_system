@@ -2,11 +2,12 @@
 
 One system for trading and analysis across Fyers, Zerodha, Kotak Neo and Delta Exchange.
 
-**It cannot place orders yet.** Three parts of the [plan](docs/IMPLEMENTATION_PLAN.md) are built:
+**It cannot trade real money yet.** Four parts of the [plan](docs/IMPLEMENTATION_PLAN.md) are built:
 
 - **Foundation:** sign-in with two-factor authentication, the database, and a daily contract list checked across all four brokers.
 - **Fyers market data:** live prices saved as 1- and 3-minute candles, option chains every 3 minutes, past candles, and daily backups. It is tested against a simulated Fyers feed, **not yet with a real Fyers login**.
 - **Stock scanner:** technical filters over every NSE share, with alerts and a test on past prices.
+- **Order engine:** paper trading at live prices and Delta's testnet, with multi-leg orders, a queue that survives crashes, risk limits and a kill switch. Paper trading is tested on Delta's live prices. **Real testnet orders and Indian prices are not tested yet**, because both need your logins.
 
 ## Start it
 
@@ -67,6 +68,25 @@ Daily prices come from Fyers and work on both plans:
 
 By default, a scan uses completed bars only, so a daily scan changes once a day, shortly after 16:00.
 
+## Trade on paper
+
+Open **Trading**, then **Accounts and limits**, and add an account:
+
+| Type | Prices | What you need |
+|---|---|---|
+| Paper, crypto | Delta's live order book | Nothing |
+| Paper, India | Fyers' live order book | Today's Fyers login |
+| Delta testnet | Delta's own test exchange | A demo API key that allows this server's Indian IP address |
+
+Then choose **New order**, add up to 8 contracts and press **Check order**. It shows every risk check and the most the trade can lose. Nothing is sent until you press **Place order**.
+
+- **Limits:** by default 1% of capital at risk per trade, new trades stop after a 3% loss in a day, and options cannot be sold without cover. Change them per account.
+- **Stop loss:** it covers the whole trade, in money. It works only while this system is running, and the price can jump past it.
+- **Kill switch:** blocks new trades, also cancels entries in progress, or closes everything. In Telegram, send `/status`, `/stop`, `/cancel` or `/closeall yes`. Resume from the dashboard.
+- **If the broker and this system disagree**, new trades on that account pause until they match, or until you accept the broker's record.
+
+**Orders** shows each step of every order with its time.
+
 ## Backups
 
 The database is backed up into `backups/` each day at 17:30 IST, and the last 14 are kept. Every Sunday's backup is also restored into a temporary database to prove it works. **Copy this folder to another machine**, and keep `.env` separately: a backup is not enough without its `TRADING_MASTER_KEY`.
@@ -116,6 +136,12 @@ uv run pytest
 ```
 
 ## Known limits
+
+- Margin for Indian trades is an estimate, and paper trades on Indian options settle at an estimated price on expiry day.
+- Paper orders fill at the price on offer, but real orders also move the market and wait in line, so real results will be somewhat worse.
+- Shares are charged as delivery trades, even when sold the same day.
+- Orders above an exchange's freeze quantity are not split for Indian contracts yet.
+- Stop losses are watched by this system, not placed at the broker.
 
 - Past prices of expired options are not downloaded yet. They come with backtesting, and need Fyers Prime or another source.
 - Scans cannot filter on open interest or implied volatility yet, or on index membership such as Nifty 500. Paste a list of symbols instead.

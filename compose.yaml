@@ -99,6 +99,36 @@ services:
       interval: 60s
       start_period: 2m
 
+  order-worker-paper: &order-worker
+    <<: *backend
+    command: trading order-worker paper
+    mem_limit: 512m
+    stop_grace_period: 40s # lets an order in progress finish
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      # Stops being written if any account's orders are no longer being handled.
+      test: test -n "$$(find /tmp/worker-heartbeat -mmin -2)"
+      interval: 30s
+      start_period: 30s
+      start_interval: 2s
+
+  order-worker-delta:
+    <<: *order-worker
+    command: trading order-worker delta_testnet
+
+  risk-monitor:
+    <<: *backend
+    command: trading risk-monitor
+    mem_limit: 512m
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: test -n "$$(find /tmp/monitor-heartbeat -mmin -2)"
+      interval: 30s
+      start_period: 30s
+      start_interval: 2s
+
   backup:
     <<: *service
     image: timescale/timescaledb:2.32.3-pg17

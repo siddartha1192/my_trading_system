@@ -34,7 +34,7 @@ def raise_alert(session: Session, title: str, body: str) -> None:
     session.add(Alert(title=title[:200], body=body, telegram="waiting" if linked else "off"))
 
 
-def _call(client: httpx.Client, token: str, method: str, **params: Any) -> Any:
+def call(client: httpx.Client, token: str, method: str, **params: Any) -> Any:
     try:
         response = client.post(f"{API}/bot{token}/{method}", json=params, timeout=10)
         body = response.json()
@@ -51,12 +51,13 @@ def _call(client: httpx.Client, token: str, method: str, **params: Any) -> Any:
 def save_bot(session: Session, client: httpx.Client, token: str) -> None:
     if not re.fullmatch(r"\d{5,20}:[\w-]{20,100}", token, re.ASCII):
         raise TelegramError("That is not a bot token. BotFather shows it as 123456789:ABC…")
-    bot = _call(client, token, "getMe")
+    bot = call(client, token, "getMe")
     link = session.get(TelegramLink, 1) or TelegramLink(id=1)
     link.bot_name = str(bot["username"])
     link.token_encrypted = encrypt(token, context="telegram:token")
     link.code = f"{secrets.randbelow(10**8):08d}"
     link.chat_id = None
+    link.last_update_id = None
     session.add(link)
 
 
@@ -66,11 +67,12 @@ def find_chat(session: Session, client: httpx.Client) -> bool:
     if link is None or link.code is None:
         return False
     token = decrypt(link.token_encrypted, context="telegram:token")
-    for update in _call(client, token, "getUpdates", allowed_updates=["message"]):
+    for update in call(client, token, "getUpdates", allowed_updates=["message"]):
         message = update.get("message") or {}
         if str(message.get("text") or "").strip() == link.code:
             link.chat_id, link.code = int(message["chat"]["id"]), None
-            _call(client, token, "sendMessage", chat_id=link.chat_id, text="Alerts are connected.")
+            link.last_update_id = int(update["update_id"])
+            call(client, token, "sendMessage", chat_id=link.chat_id, text="Alerts are connected.")
             return True
     return False
 
@@ -99,7 +101,7 @@ def send_waiting(session: Session, client: httpx.Client) -> None:
         if len(message) > _LONGEST:
             message = message[: _LONGEST - 1] + "…"
         try:
-            _call(client, token, "sendMessage", chat_id=link.chat_id, text=message)
+            call(client, token, "sendMessage", chat_id=link.chat_id, text=message)
             alert.telegram = "sent"
         except TelegramError as exc:
             alert.attempts += 1

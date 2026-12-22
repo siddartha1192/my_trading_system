@@ -46,6 +46,155 @@ export interface SystemStatus {
   }[];
 }
 
+export interface Limits {
+  risk_per_trade_pct: string;
+  strategy_day_loss_pct: string;
+  day_loss_pct: string;
+  drawdown_halve_pct: string;
+  drawdown_stop_pct: string;
+  margin_used_pct: string;
+  max_slippage_pct: string;
+  max_entries_per_minute: number;
+  allow_naked_options: boolean;
+}
+
+export interface Account {
+  id: number;
+  name: string;
+  kind: "paper" | "delta_testnet";
+  market: Market;
+  currency: "INR" | "USD";
+  capital: string;
+  is_active: boolean;
+  worker_running: boolean;
+  matched_at: string | null;
+  broker_funds: string | null;
+  problems: { code: string; message: string; since: string; accept_broker: boolean }[];
+  limits: Limits;
+  equity: string;
+  day_pnl: string;
+  pnl: string;
+  fees: string;
+  margin: string;
+  drawdown_pct: string;
+  is_stale: boolean;
+}
+
+export interface NewAccount {
+  name: string;
+  kind: Account["kind"];
+  market: Market;
+  capital: string;
+  api_key?: string;
+  api_secret?: string;
+}
+
+export interface AccountChange {
+  capital?: string;
+  limits?: Limits;
+  is_active?: boolean;
+  api_key?: string;
+  api_secret?: string;
+}
+
+export interface OrderDraft {
+  account_id: number;
+  name: string;
+  strategy: string;
+  legs: {
+    instrument_id: number;
+    side: "buy" | "sell";
+    quantity: string;
+    limit_price: string | null;
+  }[];
+  stop_loss: string | null;
+  on_incomplete: "unwind" | "keep";
+  valid_minutes: number;
+}
+
+export interface Check {
+  name: string;
+  result: "ok" | "warn" | "fail";
+  detail: string;
+}
+
+export interface OrderPreview {
+  ok: boolean;
+  checks: Check[];
+  prices: Record<string, string>;
+  margin: string | null;
+  risk: string | null;
+  worst: string | null;
+}
+
+export interface OrderGroup {
+  id: number;
+  account_id: number;
+  trade_id: number;
+  trade: string;
+  strategy: string;
+  purpose: "entry" | "exit";
+  source: string;
+  state:
+    | "queued"
+    | "working"
+    | "filled"
+    | "partial"
+    | "rejected"
+    | "expired"
+    | "cancelled"
+    | "failed";
+  note: string | null;
+  outcome: string | null;
+  cancel_requested: boolean;
+  created_at: string;
+  finished_at: string | null;
+  legs: {
+    instrument: string;
+    side: "buy" | "sell";
+    quantity: string;
+    filled: string;
+    average_price: string | null;
+    failure: string | null;
+  }[];
+}
+
+export interface Trade {
+  id: number;
+  account_id: number;
+  name: string;
+  strategy: string;
+  stop_loss: string | null;
+  risk: string | null;
+  margin: string;
+  opened_at: string;
+  closed_at: string | null;
+  is_closing: boolean;
+  pnl: string;
+  fees: string;
+  positions: {
+    instrument_id: number;
+    instrument: string;
+    quantity: string;
+    average_price: string;
+    mark: string | null;
+    mark_at: string | null;
+    pnl: string;
+  }[];
+}
+
+export interface Halt {
+  id: number;
+  level: 1 | 2 | 3;
+  account_id: number | null;
+  strategy: string | null;
+  reason: string;
+  rule: string | null;
+  set_by: string;
+  set_at: string;
+  until: string | null;
+}
+
 export interface FyersConnection {
   app_id: string | null;
   plan: "standard" | "prime" | null;
@@ -256,7 +405,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.status === 204 ? (undefined as T) : ((await response.json()) as T);
 }
 
-const send = <T,>(method: "POST" | "PUT", path: string, body: unknown) =>
+const send = <T,>(method: "POST" | "PUT" | "PATCH", path: string, body: unknown) =>
   request<T>(path, {
     method,
     headers: { "Content-Type": "application/json" },
@@ -269,9 +418,10 @@ export const api = {
     send<{ email: string }>("POST", "/auth/login", credentials),
   logout: () => request<void>("/auth/logout", { method: "POST" }),
   status: () => request<SystemStatus>("/system/status"),
-  search: (q: string, kind: Kind | "") => {
+  search: (q: string, kind: Kind | "", exchange?: string) => {
     const params = new URLSearchParams({ q });
     if (kind) params.set("kind", kind);
+    if (exchange) params.set("exchange", exchange);
     return request<Instrument[]>(`/instruments?${params}`);
   },
   instrument: (id: number) => request<InstrumentDetail>(`/instruments/${id}`),
@@ -311,5 +461,27 @@ export const api = {
   saveTelegramBot: (token: string) => send<void>("PUT", "/alerts/telegram", { token }),
   linkTelegram: () => request<TelegramLink>("/alerts/telegram/link", { method: "POST" }),
   disconnectTelegram: () => request<void>("/alerts/telegram", { method: "DELETE" }),
+  accounts: () => request<Account[]>("/accounts"),
+  createAccount: (account: NewAccount) => send<Account>("POST", "/accounts", account),
+  changeAccount: (id: number, change: AccountChange) =>
+    send<Account>("PATCH", `/accounts/${id}`, change),
+  acceptBroker: (id: number) => send<void>("POST", `/accounts/${id}/accept-broker`, {}),
+  previewOrder: (order: OrderDraft) => send<OrderPreview>("POST", "/orders/preview", order),
+  placeOrder: (order: OrderDraft & { key: string }) =>
+    send<{ group_id: number; is_new: boolean }>("POST", "/orders", order),
+  orders: () => request<OrderGroup[]>("/orders"),
+  orderHistory: (id: number) =>
+    request<{ events: { at: string; what: string; detail: string }[]; checks: Check[] }>(
+      `/orders/${id}`,
+    ),
+  cancelOrder: (id: number) => send<void>("POST", `/orders/${id}/cancel`, {}),
+  trades: (closed: boolean) => request<Trade[]>(`/trades?closed=${closed}`),
+  closeTrade: (id: number) => send<void>("POST", `/trades/${id}/close`, {}),
+  changeStop: (id: number, stopLoss: string) =>
+    send<void>("PUT", `/trades/${id}/stop`, { stop_loss: stopLoss }),
+  halts: () => request<Halt[]>("/halts"),
+  setHalt: (halt: { level: number; account_id: number | null }) =>
+    send<Halt>("POST", "/halts", halt),
+  resume: (id: number) => request<void>(`/halts/${id}`, { method: "DELETE" }),
   candles: (id: number) => request<Candle[]>(`/market-data/candles/${id}`),
 };

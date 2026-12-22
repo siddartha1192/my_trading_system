@@ -69,3 +69,19 @@ export const formatValue = (value: number, unit: Unit) => {
     maximumFractionDigits: digits,
   });
 };
+
+/** Money for reading, such as "₹1,25,000.00" or "$1,250.00". */
+export const formatMoney = (value: string, currency: "INR" | "USD") =>
+  Number(value).toLocaleString("en-IN", { style: "currency", currency });
+
+/** The same with a plus sign on gains. */
+export const formatGain = (value: string, currency: "INR" | "USD") =>
+  Number(value).toLocaleString("en-IN", {
+    style: "currency",
+    currency,
+    signDisplay: "exceptZero",
+  });
+
+/** No colour for an amount that is shown as zero. */
+export const gainClass = (value: string) =>
+  Number(value) >= 0.005 ? "up" : Number(value) <= -0.005 ? "down" : "";

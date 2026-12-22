@@ -130,3 +130,19 @@ textarea { font: inherit; border-radius: 6px; padding: 0.5rem 0.75rem; backgroun
 .up { color: var(--good); }
 .down { color: var(--bad); }
 .card .link { margin-top: 0.5rem; }
+
+nav { flex-wrap: wrap; }
+button.danger { background: var(--bad); color: light-dark(#fff, #2b0603); }
+.subnav { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; }
+.kill { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.kill select { padding: 0.35rem 0.5rem; }
+.legs { display: grid; gap: 0.75rem; }
+.leg { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; }
+.leg label { display: grid; gap: 0.15rem; color: var(--muted); font-size: 0.8rem; }
+.leg input, .leg select { padding: 0.35rem 0.5rem; height: 2.25rem; }
+.leg input { width: 8rem; }
+.leg .what { flex: 1 1 14rem; align-self: center; overflow-wrap: anywhere; }
+.checks { list-style: none; padding: 0; margin: 0.5rem 0; display: grid; gap: 0.35rem; }
+.checks li { display: grid; grid-template-columns: 5rem 1fr; gap: 0.75rem; align-items: start; }
+.fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 1rem; margin: 0.75rem 0; }
+.fields label { display: grid; gap: 0.25rem; align-content: end; }

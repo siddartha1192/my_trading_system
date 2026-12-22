@@ -39,10 +39,13 @@ def connect(db: Session, telegram: Telegram) -> None:
     db.commit()
     link = db.get(TelegramLink, 1)
     assert link is not None
-    stranger = {"message": {"text": "hello", "chat": {"id": 666}}}
+    stranger = {"update_id": 1, "message": {"text": "hello", "chat": {"id": 666}}}
     telegram.updates = [stranger]
     assert not service.find_chat(db, telegram.client)
-    telegram.updates = [stranger, {"message": {"text": f" {link.code} ", "chat": {"id": 42}}}]
+    telegram.updates = [
+        stranger,
+        {"update_id": 2, "message": {"text": f" {link.code} ", "chat": {"id": 42}}},
+    ]
     assert service.find_chat(db, telegram.client)
     db.commit()
     telegram.sent.clear()

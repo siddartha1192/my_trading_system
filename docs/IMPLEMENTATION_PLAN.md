@@ -4,7 +4,7 @@ Brokers: Fyers, Zerodha, Kotak Neo, Delta Exchange India.
 Stack: Python, React, Postgres, Docker.
 External facts were checked on 22 December 2026. Items marked **[verify]** could not be confirmed and are Phase 0 tasks.
 
-**Status:** Phase 1 is built. See the [README](../README.md) to run it, and the
+**Status:** Phases 1, 2, 2b and 3 are built. No real money can be traded yet. Phase 2 still needs its 5 days with a real Fyers login, and Phase 3 its first orders on Delta's testnet. See the [README](../README.md) to run it, and the
 [competitor analysis](COMPETITOR_ANALYSIS.md) for why we build rather than buy.
 
 **Assumption:** this system trades only your own accounts (and possibly immediate family). Offering it to other people is a different regulatory category; see section 1.
@@ -67,8 +67,6 @@ flowchart LR
   Q --> W3[worker: Kotak]
   Q --> W4[worker: Delta]
   W1 & W2 & W3 & W4 <--> BR[Brokers]
-  RC[reconciler] <--> BR
-  RC --> PG
   RD --> RK[risk-monitor]
   RK -->|kill switch| Q
 ```
@@ -77,7 +75,7 @@ flowchart LR
 
 ### Containers
 
-Built so far: `postgres`, `api`, `scheduler`, `web`, `backup`, and a one-time `migrate` step. Fyers market data is split into `feed` for live prices and `collector` for option chains and past candles, so a slow download can never delay live prices. The dashboard and HTTPS server share one container, `web`. The others are added in the phase that needs them.
+Built so far: `postgres`, `api`, `scheduler`, `scanner`, `order-worker-paper`, `order-worker-delta`, `risk-monitor`, `web`, `backup`, and a one-time `migrate` step. Fyers market data is split into `feed` for live prices and `collector` for option chains and past candles, so a slow download can never delay live prices. The dashboard and HTTPS server share one container, `web`. The others are added in the phase that needs them.
 
 | Container | Job |
 |---|---|
@@ -87,7 +85,6 @@ Built so far: `postgres`, `api`, `scheduler`, `web`, `backup`, and a one-time `m
 | `market-data` | Broker feeds, candles, option-chain snapshots |
 | `strategy-runner` | Runs live and paper strategies |
 | `order-worker-*` | One per broker, so a Kotak outage cannot delay Zerodha |
-| `reconciler` | Compares our records with each broker's |
 | `risk-monitor` | Live P&L, Greeks, limits, kill switch |
 | `backtest-worker` | Backtests, with CPU and memory caps |
 | `scheduler` | Instrument download, reports, backups |
@@ -121,7 +118,7 @@ No system can guarantee exactly-once delivery to a broker: a request can time ou
 CREATED -> RISK_APPROVED -> SUBMITTING -> OPEN -> PARTIAL -> FILLED
         -> RISK_REJECTED        |           |-> CANCELLED / REJECTED
         -> EXPIRED              v
-                             UNKNOWN -> resolved by reconciler
+                             UNKNOWN -> resolved by the worker
 ```
 
 ### The rules
@@ -130,7 +127,7 @@ CREATED -> RISK_APPROVED -> SUBMITTING -> OPEN -> PARTIAL -> FILLED
 2. **Deduplicate at entry.** A unique key per signal means the same alert received twice creates one order.
 3. **One active worker per broker account**, enforced by a database lock. This keeps orders in sequence and rate limits accurate.
 4. **Mark `SUBMITTING` before calling the broker**, with our reference in the tag.
-5. **On timeout or crash, never resend blindly.** The order becomes `UNKNOWN`. The reconciler searches the broker's order book for our reference, then either links it or, once absence is confirmed, allows a retry. If it stays unclear, trading on that account pauses and you are alerted.
+5. **On timeout or crash, never resend blindly.** The order becomes `UNKNOWN`. The worker searches the broker's order book for our reference, then either links it or, once absence is confirmed, allows a retry. If it stays unclear, trading on that account pauses and you are alerted.
 6. **Every signal has an expiry.** An entry delayed by two minutes may be a bad trade. Expired entries are dropped and reported. Exits do not expire; they escalate.
 7. **Reconcile constantly**: every 30–60 seconds in market hours, on every worker start, and at end of day. The broker's record always wins.
 
@@ -145,6 +142,18 @@ CREATED -> RISK_APPROVED -> SUBMITTING -> OPEN -> PARTIAL -> FILLED
 ### Multiple brokers
 
 One signal becomes one independent order group per account, sized by fixed lots, by capital share or by risk percentage. One broker failing does not block the others; the dashboard shows the mismatch and offers to fix it.
+
+### What was built, and what was not
+
+- **The queue is a Postgres table**, not Redis. Saving the order and queueing it are then one step, so neither can happen without the other.
+- **Reconciling is done by each account's own worker**, not by a separate container. The worker holds the account's lock, so nothing else can change the account while it compares. A lost order is looked up for 30 seconds before it counts as never having arrived.
+- **A difference must be seen twice** before it pauses an account, because brokers can take seconds to show a new position. You then choose when to take over the broker's record.
+- **Market orders are sent as limit orders** that cancel at once if not filled. They start at the current price and move up to the slippage limit, over at most 5 tries. Exits never give up: they widen, and warn you after 60 seconds.
+- **Each position belongs to a trade**, so two strategies can hold opposite sides of one contract.
+- **Only two kinds of account exist**, paper and Delta testnet, and the database itself refuses any other. Phase 5 has to change that on purpose.
+- **Paper trading fills at the live order book**, only up to the size on offer, and charges real fees and taxes. Indian margin is an estimate, and so is Indian expiry settlement.
+- **Checked by killing it:** on Delta's live prices, two rounds of 25 paper trades each, with the worker killed three times and the database restarted once per round. Every order was filled exactly once.
+- **Still open:** orders on Delta's real testnet, which needs your demo API key and an Indian IP address. NSE freeze quantities are not known to the system yet, so it does not split Indian orders; that must come before Phase 5.
 
 ### TradingView alerts
 
@@ -183,7 +192,7 @@ I recommend keeping 1-minute candles as well as 3-minute. You can build 3, 5 or 
 | Market data | `candles_1m`, `candles_3m`, `option_snapshots` |
 | Strategies | `strategies`, `strategy_versions`, `strategy_runs`, `signals` |
 | Orders | `order_groups`, `orders`, `order_events`, `fills`, `positions` |
-| Risk | `risk_limits`, `risk_checks`, `risk_snapshots`, `kill_switch_events` |
+| Risk | `risk_limits`, `risk_snapshots`, `halts` (kill switch); check results are saved with each order |
 | Backtests | `backtest_runs`, `backtest_trades`, `backtest_metrics` |
 | Other | `webhook_events`, `charge_rates`, `copilot_actions`, `audit_log` |
 
@@ -299,7 +308,11 @@ Orders that reduce risk skip the exposure and loss limits, so a limit can never 
 | Naked short options | Off by default |
 | Crypto | Its own capital pool and limits |
 
+**Built in Phase 3:** all of these, plus a limit on new trades per minute. A trade whose loss has no limit is refused unless it has a stop loss. The risk monitor enforces the stop for the whole trade, and a stop can only be moved closer.
+
 ### Live risk screen
+
+Built so far: P&L after charges, margin and drawdown by account, and P&L by strategy, saved every 3 minutes. The rest comes in Phases 5 and 7.
 
 - P&L by account, strategy and underlying, after charges
 - Net delta, gamma, theta and vega
@@ -314,7 +327,7 @@ Orders that reduce risk skip the exposure and loss limits, so a limit can never 
 2. Cancel open entry orders
 3. Close all positions, hedges last
 
-Available per strategy, per account and globally, from the dashboard and by Telegram.
+The dashboard can stop one account or all of them, and Telegram stops all of them. The daily loss limit stops one strategy by itself. Trading can only be resumed from the dashboard, and a daily loss stop only ends at midnight.
 
 ### If the server itself fails
 
@@ -397,8 +410,8 @@ Each phase ends with something usable and a test it must pass. The dashboard gro
 | 0 | **Accounts and checks** | Server, static IP whitelisted, API apps created, every **[verify]** item tested with small scripts | Each broker logs in from the server |
 | 1 | **Foundation (built)** | Docker setup, database, login, instrument master, CI | One command starts everything; one symbol maps to all brokers |
 | 2 | **Market data (Fyers built, live test pending)** | Live feed, 1- and 3-minute candles, option-chain snapshots, history import, **daily database backup** | 5 trading days with no unexplained gaps; a backup restores |
-| 2b | **Stock scanner** | Section 5, with the shared indicator library | Values match TradingView for 20 stocks; full scan within 10 seconds |
-| 3 | **Order engine** | Order states, queue, risk gate, kill switch, paper broker, Delta testnet | All failure tests in section 10 pass |
+| 2b | **Stock scanner (built, TradingView check pending)** | Section 5, with the shared indicator library | Values match TradingView for 20 stocks; full scan within 10 seconds |
+| 3 | **Order engine (built, real testnet orders pending)** | Order states, queue, risk gate, kill switch, paper broker, Delta testnet | All failure tests in section 10 pass |
 | 4 | **Backtesting** | Expired option history, option builder, engine, charges, reports | 10 strategies agree with AlgoTest, with every difference explained; paper and backtest agree for the same day |
 | 5 | **First live broker** | Fyers live at 1 lot, reconciliation, live risk screen | 20 trading days with zero unexplained differences |
 | 6 | **TradingView and multi-broker** | Webhooks, Zerodha, Kotak, Delta live, order fan-out | One alert places correctly in all accounts |

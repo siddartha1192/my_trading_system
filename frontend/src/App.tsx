@@ -7,8 +7,12 @@ import { Instruments } from "./pages/Instruments";
 import { Login } from "./pages/Login";
 import { MarketData } from "./pages/MarketData";
 import { Overview } from "./pages/Overview";
+import { Accounts } from "./pages/Accounts";
+import { OrderHistory } from "./pages/OrderHistory";
+import { OrderTicket } from "./pages/OrderTicket";
 import { ScanEditor } from "./pages/ScanEditor";
 import { Scanner } from "./pages/Scanner";
+import { Trading } from "./pages/Trading";
 
 export function App() {
   const queryClient = useQueryClient();
@@ -39,6 +43,7 @@ export function App() {
           <NavLink to="/" end>
             Overview
           </NavLink>
+          <NavLink to="/trading">Trading</NavLink>
           <NavLink to="/scanner">Scanner</NavLink>
           <NavLink to="/market-data">Market data</NavLink>
           <NavLink to="/instruments">Instruments</NavLink>
@@ -52,6 +57,10 @@ export function App() {
         {logout.isError && <p className="notice bad">Sign out failed. {logout.error.message}</p>}
         <Routes>
           <Route path="/" element={<Overview />} />
+          <Route path="/trading" element={<Trading />} />
+          <Route path="/trading/new" element={<OrderTicket />} />
+          <Route path="/trading/orders" element={<OrderHistory />} />
+          <Route path="/trading/accounts" element={<Accounts />} />
           <Route path="/scanner" element={<Scanner />} />
           <Route path="/scanner/:id" element={<ScanEditor />} />
           <Route path="/market-data" element={<MarketData />} />
