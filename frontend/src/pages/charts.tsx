@@ -16,7 +16,7 @@ export interface Mark extends Point {
 }
 
 /** Round steps that people can read: 1, 2 or 5 times a power of ten. */
-function ticks(low: number, high: number, count: number) {
+export function ticks(low: number, high: number, count: number) {
   const rough = (high - low || 1) / count;
   const power = 10 ** Math.floor(Math.log10(rough));
   const step = [1, 2, 5, 10].map((n) => n * power).find((n) => n >= rough) ?? rough;

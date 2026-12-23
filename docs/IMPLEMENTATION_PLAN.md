@@ -90,7 +90,7 @@ flowchart LR
 
 ### Containers
 
-Built so far: `postgres`, `api`, `scheduler`, `scanner`, `backtester`, `strategy-runner`, `webhook`, `signal-worker`, `order-worker-paper`, `order-worker-delta`, `order-worker-fyers-live`, `order-worker-delta-live`, `risk-monitor`, `web`, `backup`, and a one-time `migrate` step. Fyers market data is split into `feed` for live prices and `collector` for option chains and past candles, so a slow download can never delay live prices. The dashboard and HTTPS server share one container, `web`. The others are added in the phase that needs them.
+Built so far: `postgres`, `api`, `scheduler`, `scanner`, `backtester`, `simulator`, `strategy-runner`, `webhook`, `signal-worker`, `order-worker-paper`, `order-worker-delta`, `order-worker-fyers-live`, `order-worker-delta-live`, `risk-monitor`, `web`, `backup`, and a one-time `migrate` step. Fyers market data is split into `feed` for live prices and `collector` for option chains and past candles, so a slow download can never delay live prices. The dashboard and HTTPS server share one container, `web`. The others are added in the phase that needs them.
 
 | Container | Job |
 |---|---|
@@ -103,6 +103,7 @@ Built so far: `postgres`, `api`, `scheduler`, `scanner`, `backtester`, `strategy
 | `order-worker-*` | One per broker, so a Kotak outage cannot delay Zerodha |
 | `risk-monitor` | Live P&L, Greeks, limits, kill switch |
 | `backtest-worker` | Backtests, with CPU and memory caps |
+| `simulator` | Downloads past prices that the option simulator needs, once |
 | `scheduler` | Instrument download, reports, backups |
 | `copilot` | Answers questions and writes drafts. Looks things up through a read-only database connection |
 | `postgres`, `redis` | Storage, live cache |
@@ -218,6 +219,7 @@ I recommend keeping 1-minute candles as well as 3-minute. You can build 3, 5 or 
 | Orders | `order_groups`, `orders`, `order_events`, `fills`, `positions` |
 | Risk | `risk_limits`, `risk_snapshots`, `halts` (kill switch); check results are saved with each order |
 | Backtests | `backtest_runs`, `backtest_trades`, `backtest_metrics` |
+| Simulator | `simulator_loads`, `simulations` |
 | Other | `webhook_events`, `charge_rates`, `copilot_chats`, `copilot_questions`, `copilot_drafts`, `audit_log` |
 
 Two details prevent expensive bugs:
@@ -314,6 +316,20 @@ All of the above, except the Python class, results by volatility and the steps i
 - **Checked** against results worked out by hand, and against a separate short calculation of 31 real days of a BTC short straddle, which gave the same result every day.
 - **Returns do not compound,** because the number of lots is fixed. The report shows a yearly rate instead of CAGR.
 - **Still to do:** the AlgoTest comparison, the Python class, indicator entries and share options.
+
+### Built after Phase 4: the option simulator
+
+A past option chain with a clock, for practising by hand. The code is in `backend/trading/simulator`.
+
+- **The page never causes a download by itself.** The `api` answers only from saved prices. If some are missing, it queues one download for the `simulator` container, and the page asks again only until that is done. The same request is never queued twice, and a failed one waits for you.
+- **The time of day is not part of what is downloaded.** So moving the clock within a day needs nothing new.
+- **Recorded chains come first.** They have open interest and need no login. A day that was recorded only in part is used only if the whole day cannot be downloaded.
+- **No look-ahead:** a minute counts only once it is over, and the choice of strikes shown does not tell which way the price will go.
+- **One set of sums.** Charges, settlement and margin are those of the backtest and the order engine. Greeks are checked against how the price really changes, and the chance of profit against 400,000 random outcomes.
+
+Fixed with it: tests on past prices asked the broker again on every run for days without trading and for lists of contracts that had not expired. These answers are now kept for 6 hours, and for good once they are final. Running strategies shared no price calls, so each one added about 20 a minute. They now share them.
+
+**Still to do:** the Fyers Standard plan can run out of calls during a day with open trades. Taking the prices of held options from the live feed (`feed`) instead of asking for them would solve that.
 
 ### Built after Phase 4: running on paper
 
@@ -449,6 +465,7 @@ flowchart LR
 | Positions and orders | All brokers together, with a full timeline per order |
 | Strategies | Start, stop, mode, allocation, live versus expected |
 | Backtests | Run, compare, reports |
+| Simulator | Past option chains minute by minute, positions, payoff, Greeks (section 6) |
 | Scanner | Build, save and run scans; live matches; history test (section 5) |
 | Risk | Everything in section 7 |
 | Analysis | Charts, OI build-up, volatility rank |
@@ -507,7 +524,7 @@ compose.yaml      every container
 backend/
   trading/        built: core, auth, instruments, api, scheduler, cli
                   market_data, fyers, indicators, scanner, orders, backtest,
-                  autorun, signals, brokers, lab, sandbox, copilot
+                  simulator, autorun, signals, brokers, lab, sandbox, copilot
                   next:  monitoring, volatility analysis
   migrations/     database changes
   tests/
