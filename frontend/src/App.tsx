@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Navigate, NavLink, Route, Routes } from "react-router";
+import { Navigate, Route, Routes } from "react-router";
 
 import { api, ApiError } from "./api";
 import { BacktestReport } from "./pages/BacktestReport";
@@ -7,7 +7,7 @@ import { Backtests } from "./pages/Backtests";
 import { AutoRunPage, AutoRuns } from "./pages/AutoRuns";
 import { AutoRunStart } from "./pages/AutoRunStart";
 import { ZerodhaReturn } from "./pages/Brokers";
-import { CopilotProvider, CopilotToggle } from "./pages/Copilot";
+import { CopilotProvider } from "./pages/Copilot";
 import { CopilotSettings } from "./pages/CopilotSettings";
 import { FyersReturn } from "./pages/FyersReturn";
 import { Instruments } from "./pages/Instruments";
@@ -31,6 +31,8 @@ import { SignalPage, Signals } from "./pages/Signals";
 import { Simulator } from "./pages/Simulator";
 import { StrategyEditor } from "./pages/StrategyEditor";
 import { Trading } from "./pages/Trading";
+import { Shell } from "./Shell";
+import { Loading } from "./ui";
 
 export function App() {
   const queryClient = useQueryClient();
@@ -43,7 +45,13 @@ export function App() {
     },
   });
 
-  if (me.isPending) return <p className="page muted">Loading…</p>;
+  if (me.isPending) {
+    return (
+      <div className="page">
+        <Loading />
+      </div>
+    );
+  }
   if (me.isError) {
     if (me.error instanceof ApiError && me.error.status === 401) return <Login />;
     return (
@@ -55,29 +63,11 @@ export function App() {
   }
   return (
     <CopilotProvider>
-      <header>
-        <strong>Trading System</strong>
-        <nav>
-          <NavLink to="/" end>
-            Overview
-          </NavLink>
-          <NavLink to="/trading">Trading</NavLink>
-          <NavLink to="/risk">Risk</NavLink>
-          <NavLink to="/lab">Strategy lab</NavLink>
-          <NavLink to="/signals">TradingView</NavLink>
-          <NavLink to="/simulator">Simulator</NavLink>
-          <NavLink to="/backtests">Backtests</NavLink>
-          <NavLink to="/scanner">Scanner</NavLink>
-          <NavLink to="/market-data">Market data</NavLink>
-          <NavLink to="/instruments">Instruments</NavLink>
-        </nav>
-        <CopilotToggle />
-        <span className="muted account">{me.data.email}</span>
-        <button className="quiet" onClick={() => logout.mutate()} disabled={logout.isPending}>
-          Sign out
-        </button>
-      </header>
-      <main className="page">
+      <Shell
+        email={me.data.email}
+        onSignOut={() => logout.mutate()}
+        isLeaving={logout.isPending}
+      >
         {logout.isError && <p className="notice bad">Sign out failed. {logout.error.message}</p>}
         <Routes>
           <Route path="/" element={<Overview />} />
@@ -114,7 +104,7 @@ export function App() {
           <Route path="/instruments" element={<Instruments />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
-      </main>
+      </Shell>
     </CopilotProvider>
   );
 }

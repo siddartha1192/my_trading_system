@@ -24,6 +24,7 @@ import {
   formatShort,
   gainClass,
 } from "../format";
+import { Loading } from "../ui";
 import { LineChart } from "./charts";
 import { InterestChart, PayoffChart } from "./SimulatorCharts";
 
@@ -76,7 +77,7 @@ export function Simulator() {
     queryFn: api.simulatorOptions,
     staleTime: 60_000,
   });
-  if (options.isPending) return <p className="muted">Loading…</p>;
+  if (options.isPending) return <Loading />;
   if (options.isError) return <p className="notice bad">{options.error.message}</p>;
   const fresh: Clock = {
     // Bitcoin needs no login, so there is something to see at once.
@@ -220,7 +221,7 @@ function Desk({
   return (
     <div className="simulator">
       <h1 className="unseen">Option simulator</h1>
-      <div className="clock">
+      <div className="clock card">
         <select
           aria-label="Underlying"
           value={setup.underlying}
@@ -367,7 +368,7 @@ function Facts({ view, currency }: { view: SimulatorView; currency: Currency }) 
   const ratio = chain?.call_oi && chain.put_oi ? chain.put_oi / chain.call_oi : null;
   const money = (value: number) => formatMoney(String(value), currency);
   return (
-    <div className="facts">
+    <div className="facts card">
       <span>
         <span>Spot</span> <strong>{money(view.spot)}</strong>{" "}
         <span className={change < 0 ? "down" : "up"}>

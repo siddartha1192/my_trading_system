@@ -1,4 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Bell } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
@@ -12,6 +13,7 @@ import {
   type SignalTrade,
 } from "../api";
 import { formatGain, formatPrice, formatTime, gainClass, trimNumber } from "../format";
+import { Back, Empty, Loading, Title } from "../ui";
 import { Checks } from "./OrderHistory";
 
 const TRADE_STATE: Record<SignalTrade["state"], string> = {
@@ -49,8 +51,8 @@ export function Signals() {
   return (
     <>
       <div className="heading">
-        <h1>TradingView</h1>
-        <Link to="/signals/new">New signal</Link>
+        <Title>TradingView</Title>
+        <Link to="/signals/new" className="button">New signal</Link>
       </div>
       <p className="muted">
         A signal gives TradingView an address to send its alerts to, and says what each alert trades
@@ -60,10 +62,17 @@ export function Signals() {
         <p className="notice bad">Signals are unavailable. {signals.error.message}</p>
       )}
       {signals.data?.length === 0 && (
-        <p className="notice">
-          None yet. <Link to="/signals/new">Create your first signal</Link> on a paper account, and
-          send it a test alert before you connect TradingView.
-        </p>
+        <Empty
+          icon={Bell}
+          title="No signals yet"
+          actions={
+            <Link to="/signals/new" className="button">
+              Create your first signal
+            </Link>
+          }
+        >
+          Use a paper account, and send it a test alert before you connect TradingView.
+        </Empty>
       )}
       {signals.data && signals.data.length > 0 && (
         <div className="scroll">
@@ -141,12 +150,10 @@ export function SignalPage() {
       </p>
     );
   }
-  if (!signal.data) return <p className="muted">Loading…</p>;
+  if (!signal.data) return <Loading />;
   return (
     <>
-      <p>
-        <Link to="/signals">TradingView</Link>
-      </p>
+      <Back to="/signals">TradingView</Back>
       <Heading signal={signal.data} />
       <Settings signal={signal.data} />
       <Held signal={signal.data} />
@@ -178,7 +185,7 @@ function Heading({ signal }: { signal: FullSignal }) {
   return (
     <>
       <div className="heading">
-        <h1>{signal.name}</h1>
+        <Title>{signal.name}</Title>
         <span className={`tag ${signal.is_on ? "good" : ""}`}>{signal.is_on ? "On" : "Off"}</span>
       </div>
       <div className="row" style={{ marginBottom: "0.75rem" }}>
@@ -201,7 +208,9 @@ function Heading({ signal }: { signal: FullSignal }) {
             Close and switch off
           </button>
         )}
-        <Link to={`/signals/${signal.id}/edit`}>Edit</Link>
+        <Link className="button quiet" to={`/signals/${signal.id}/edit`}>
+          Edit
+        </Link>
         {!holds && (
           <button
             className="quiet"

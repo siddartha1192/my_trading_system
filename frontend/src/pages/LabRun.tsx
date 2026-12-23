@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Hourglass, Target, TrendingDown, Wallet } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
@@ -23,6 +24,7 @@ import {
   formatPrice,
   formatShort,
 } from "../format";
+import { Back, Loading, Title } from "../ui";
 import { Ask } from "./Copilot";
 import { Gain, Groups, money, Months, percent, ratio, Tile } from "./BacktestReport";
 import { GainBar, LineChart } from "./charts";
@@ -64,16 +66,14 @@ export function LabRun() {
       </p>
     );
   }
-  if (!run.data) return <p className="muted">Loading…</p>;
+  if (!run.data) return <Loading />;
   const { settings, kind } = run.data;
   return (
     <>
-      <p>
-        <Link to={`/lab/${run.data.strategy_id}`}>{run.data.strategy_name}</Link>
-      </p>
-      <h1>
+      <Back to={`/lab/${run.data.strategy_id}`}>{run.data.strategy_name}</Back>
+      <Title>
         {kind === "test" ? "Test" : "Best inputs"} on {run.data.symbol}
-      </h1>
+      </Title>
       <p className="muted">
         Version {run.data.version}, {settings.timeframe} bars, {formatDate(settings.first)} to{" "}
         {formatDate(settings.last)}, slippage {settings.slippage_pct}% per order
@@ -170,27 +170,29 @@ function Report({ run, report }: { run: Run; report: LabReport }) {
   return (
     <>
       <section className="grid" aria-label="Summary">
-        <Tile
+        <Tile icon={Wallet} hue="indigo"
           label="Result after costs"
           note={`${formatChange(summary.return_pct)} of ${money(report.capital, currency)}`}
         >
           <Gain value={summary.net} currency={currency} />
         </Tile>
-        <Tile
+        <Tile icon={Hourglass} hue="sky"
           label="Buying and holding instead"
           note={`The strategy was in the market ${percent(summary.in_market_pct, 0)} of the time`}
         >
           {formatChange(summary.hold_pct)}
         </Tile>
-        <Tile label="Deepest fall" note={percent(summary.max_drawdown_pct)}>
+        <Tile icon={TrendingDown} hue="amber" label="Deepest fall" note={percent(summary.max_drawdown_pct)}>
           {money(summary.max_drawdown, currency)}
         </Tile>
-        <Tile label="Trades that gained" note={`${formatCount(summary.trades)} trades`}>
+        <Tile icon={Target} hue="teal" label="Trades that gained" note={`${formatCount(summary.trades)} trades`}>
           {percent(summary.win_rate, 0)}
         </Tile>
       </section>
       <div className="row" style={{ marginBottom: "2rem", alignItems: "center" }}>
-        <Link to={`/lab/runs/${run.id}/live`}>Trade this on paper or live</Link>
+        <Link className="button" to={`/lab/runs/${run.id}/live`}>
+          Trade this on paper or live
+        </Link>
       </div>
       <Checks checks={report.checks} />
       {report.notes.length > 0 && (

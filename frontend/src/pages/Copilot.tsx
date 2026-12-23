@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Sparkles } from "lucide-react";
 import {
   createContext,
   type KeyboardEvent,
@@ -19,6 +20,7 @@ import {
   type CopilotScanDraft,
 } from "../api";
 import { formatCount, formatMoney, formatPrice, formatTime } from "../format";
+import { Loading } from "../ui";
 
 interface Shared {
   isOpen: boolean;
@@ -69,8 +71,14 @@ export function CopilotProvider({ children }: { children: ReactNode }) {
 export function CopilotToggle() {
   const { isOpen, setOpen } = useShared();
   return (
-    <button aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
-      Co-pilot
+    <button
+      className="quiet copilot-toggle"
+      aria-label="Co-pilot"
+      aria-expanded={isOpen}
+      onClick={() => setOpen(!isOpen)}
+    >
+      <Sparkles aria-hidden="true" />
+      <span className="word">Co-pilot</span>
     </button>
   );
 }
@@ -328,7 +336,7 @@ function Earlier({
     },
   });
   if (chats.isError) return <p className="bad-text">Not available. {chats.error.message}</p>;
-  if (!chats.data) return <p className="muted">Loading…</p>;
+  if (!chats.data) return <Loading />;
   if (chats.data.length === 0) return <p className="muted">There are no conversations yet.</p>;
   return (
     <>
@@ -537,7 +545,7 @@ export function Brief() {
   }
   const question = brief.data?.questions[0];
   return (
-    <section className="card" style={{ maxWidth: "52rem" }}>
+    <section className="card">
       <div className="heading">
         <h2>Morning brief</h2>
         <div className="row">

@@ -4,6 +4,7 @@ import { Link } from "react-router";
 
 import { type Account, api, type Limits, type NewAccount } from "../api";
 import { formatMoney, formatTime, trimNumber } from "../format";
+import { Title, TradingNav } from "../ui";
 import { BrokerLogins } from "./Brokers";
 import { LiveTag } from "./Signals";
 import { ACCOUNT_KINDS, useAccounts } from "./Trading";
@@ -13,8 +14,8 @@ export function Accounts() {
   return (
     <>
       <div className="heading">
-        <h1>Accounts and limits</h1>
-        <Link to="/trading">Trading</Link>
+        <Title>Accounts and limits</Title>
+        <TradingNav />
       </div>
       {accounts.isError && (
         <p className="notice bad">Accounts are unavailable. {accounts.error.message}</p>

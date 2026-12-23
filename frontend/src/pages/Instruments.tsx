@@ -3,6 +3,7 @@ import { useDeferredValue, useEffect, useState } from "react";
 
 import { api, type Kind } from "../api";
 import { BROKER_NAMES, formatDate, formatSession, KIND_NAMES, trimNumber } from "../format";
+import { Title } from "../ui";
 
 function useDebounced(value: string, delayMs: number) {
   const [settled, setSettled] = useState(value);
@@ -28,7 +29,7 @@ export function Instruments() {
 
   return (
     <>
-      <h1>Instruments</h1>
+      <Title>Instruments</Title>
       <div className="filters">
         <input
           type="search"

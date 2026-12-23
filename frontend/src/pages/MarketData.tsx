@@ -4,8 +4,9 @@ import { Link } from "react-router";
 
 import { api, type FyersConnection, type MarketDataStatus, type WatchedInstrument } from "../api";
 import { formatCount, formatDate, formatPrice, formatTime, todayInIndia } from "../format";
+import { Loading, Title } from "../ui";
 
-const FEED_LABELS: Record<MarketDataStatus["feed"]["state"], [string, string]> = {
+export const FEED_LABELS: Record<MarketDataStatus["feed"]["state"], [string, string]> = {
   live: ["good", "Connected"],
   connecting: ["warn", "Connecting"],
   needs_login: ["warn", "Waiting for login"],
@@ -19,7 +20,7 @@ export function MarketData() {
   const fyers = useQuery({ queryKey: ["fyers"], queryFn: api.fyers, refetchInterval: 15_000 });
   return (
     <>
-      <h1>Market data</h1>
+      <Title>Market data</Title>
       {fyers.isError && (
         <p className="notice bad">Fyers status is unavailable. {fyers.error.message}</p>
       )}
@@ -144,7 +145,7 @@ function Status() {
     queryFn: api.dataStatus,
     refetchInterval: 5_000,
   });
-  if (status.isPending) return <p className="muted">Loading…</p>;
+  if (status.isPending) return <Loading />;
   // Never show old numbers as if they were current.
   if (status.isError) {
     return <p className="notice bad">Data status is unavailable. {status.error.message}</p>;
@@ -245,7 +246,7 @@ function Watchlist() {
       </p>
       {list.isError && <p className="notice bad">Watchlist is unavailable. {list.error.message}</p>}
       {remove.isError && <p className="notice bad">Not removed. {remove.error.message}</p>}
-      {list.isSuccess && list.data.length === 0 && <p>Your watchlist is empty.</p>}
+      {list.isSuccess && list.data.length === 0 && <p className="muted">Your watchlist is empty.</p>}
       {list.isSuccess && list.data.length > 0 && (
         <div className="scroll">
           <table>

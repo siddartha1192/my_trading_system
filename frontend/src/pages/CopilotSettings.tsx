@@ -4,13 +4,14 @@ import { Link } from "react-router";
 
 import { api, type CopilotSettings as Settings } from "../api";
 import { formatCount, formatTime } from "../format";
+import { Title } from "../ui";
 import { useCopilot } from "./Copilot";
 
 export function CopilotSettings() {
   const settings = useCopilot();
   return (
     <>
-      <h1>Co-pilot</h1>
+      <Title>Co-pilot</Title>
       <p style={{ maxWidth: "46rem" }}>
         Ask it about your accounts, risk, orders, tests and shares, on any page. It looks up the
         figures that this system has worked out, explains them, and can prepare an order or a scan

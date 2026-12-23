@@ -4,6 +4,7 @@ import { Link } from "react-router";
 
 import { api, type BacktestOptions, type BacktestRun } from "../api";
 import { formatDate, formatGain, formatMoney, gainClass } from "../format";
+import { Loading, Title } from "../ui";
 
 export const useBacktestOptions = () =>
   useQuery({ queryKey: ["backtest-options"], queryFn: api.backtestOptions, staleTime: 60_000 });
@@ -27,12 +28,12 @@ export function Backtests() {
   if (problem && !(options.data && saved.data)) {
     return <p className="notice bad">Backtests are unavailable. {problem.message}</p>;
   }
-  if (!options.data || !saved.data) return <p className="muted">Loading…</p>;
+  if (!options.data || !saved.data) return <Loading />;
   const currency = (key: string) =>
     options.data.underlyings.find((item) => item.key === key)?.currency ?? "USD";
   return (
     <>
-      <h1>Backtests</h1>
+      <Title>Backtests</Title>
       <p className="muted">
         Replays an option strategy on past prices, minute by minute, with charges and slippage.
       </p>
@@ -118,14 +119,14 @@ function Templates({ options }: { options: BacktestOptions }) {
       <PriceSource options={options} underlying={key} />
       <div className="grid">
         {chosen?.templates.map((template, index) => (
-          <article key={template.name} className="card">
+          <article key={template.name} className="card choice">
             <h3>
               <Link to={`/backtests/new?on=${key}&template=${index}`}>{template.name}</Link>
             </h3>
             <p className="muted small">{template.about}</p>
           </article>
         ))}
-        <article className="card">
+        <article className="card choice">
           <h3>
             <Link to={`/backtests/new?on=${key}`}>Your own</Link>
           </h3>

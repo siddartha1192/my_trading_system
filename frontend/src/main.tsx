@@ -5,7 +5,11 @@ import { BrowserRouter } from "react-router";
 
 import { ApiError } from "./api";
 import { App } from "./App";
+import "@fontsource-variable/inter";
 import "./styles.css";
+import { applyTheme, savedTheme } from "./ui";
+
+applyTheme(savedTheme());
 
 const queryClient: QueryClient = new QueryClient({
   queryCache: new QueryCache({

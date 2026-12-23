@@ -11,6 +11,7 @@ import {
   type SignalDraft,
 } from "../api";
 import { formatPrice, formatTime } from "../format";
+import { Back, Loading, Title } from "../ui";
 import { useBacktestOptions } from "./Backtests";
 import { sideName } from "./Lab";
 import { clockOf } from "./LabForm";
@@ -37,7 +38,7 @@ export function GoLive() {
     return problem ? (
       <p className="notice bad">This page is unavailable. {problem.message}</p>
     ) : (
-      <p className="muted">Loading…</p>
+      <Loading />
     );
   }
   if (run.data.status !== "done" || run.data.kind !== "test") {
@@ -50,10 +51,8 @@ export function GoLive() {
     options.data.underlyings.find((item) => item.key === strategy.definition.underlying)?.market;
   return (
     <>
-      <p>
-        <Link to={`/lab/runs/${id}`}>Back to the test</Link>
-      </p>
-      <h1>Trade {run.data.strategy_name}</h1>
+      <Back to={`/lab/runs/${id}`}>Back to the test</Back>
+      <Title>Trade {run.data.strategy_name}</Title>
       <Form
         run={run.data}
         market={market}
@@ -299,20 +298,18 @@ export function LabLivePage() {
         </p>
       );
     }
-    return <p className="muted">Loading…</p>;
+    return <Loading />;
   }
   const busy = change.isPending || remove.isPending;
   const holds = signal.data.held.length > 0;
   const { settings } = row;
   return (
     <>
-      <p>
-        <Link to={`/lab/${row.strategy_id}`}>The strategy and its tests</Link>
-      </p>
+      <Back to={`/lab/${row.strategy_id}`}>The strategy and its tests</Back>
       <div className="heading">
-        <h1>
+        <Title>
           {signal.data.name} {signal.data.accounts.some((item) => item.is_live) && <LiveTag />}
-        </h1>
+        </Title>
         <span className={`tag ${signal.data.is_on ? "good" : ""}`}>
           {signal.data.is_on ? "On" : "Off"}
         </span>

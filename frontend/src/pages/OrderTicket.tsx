@@ -1,9 +1,11 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Search } from "lucide-react";
 import { useDeferredValue, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { type Account, api, type Instrument, type OrderDraft } from "../api";
 import { formatMoney, formatPrice, trimNumber } from "../format";
+import { Empty, Title, TradingNav } from "../ui";
 import { Checks } from "./OrderHistory";
 import { useAccounts } from "./Trading";
 
@@ -34,8 +36,8 @@ export function OrderTicket() {
   return (
     <>
       <div className="heading">
-        <h1>New order</h1>
-        <Link to="/trading">Trading</Link>
+        <Title>New order</Title>
+        <TradingNav />
       </div>
       {accounts.isError && (
         <p className="notice bad">Accounts are unavailable. {accounts.error.message}</p>
@@ -173,6 +175,12 @@ function Ticket({ account, start }: { account: Account; start: Start | undefined
           setLegs([...legs, { instrument, lotSize, side: "buy", lots: "1", limit: "" }])
         }
       />
+      {legs.length === 0 && (
+        <Empty icon={Search} title="Find a contract to begin">
+          Search above by name, strike and type. Add up to 8 to trade them together, then check the
+          order. Nothing is sent until you place it.
+        </Empty>
+      )}
       {legs.length > 0 && (
         <section className="card legs" aria-label="Legs" style={{ margin: 0 }}>
           {legs.map((leg, index) => (

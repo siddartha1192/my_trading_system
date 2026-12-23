@@ -1,8 +1,10 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { CalendarCheck, Scale, TrendingDown, Wallet } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 
 import { api, type PastResults as Results } from "../api";
 import { formatDate, formatGain, formatMoney, formatShort, monthName } from "../format";
+import { Title } from "../ui";
 import { Ask } from "./Copilot";
 import { Gain, money, percent, ratio, Tile } from "./BacktestReport";
 import { GainBar, LineChart } from "./charts";
@@ -37,7 +39,7 @@ export function PastResults() {
   return (
     <>
       <div className="heading">
-        <h1>Past results</h1>
+        <Title>Past results</Title>
         <RiskNav />
       </div>
       {accounts.isError && (
@@ -103,13 +105,13 @@ function Summary({ results, account }: { results: Results; account: number }) {
   return (
     <>
       <section className="grid" aria-label="Main figures">
-        <Tile
+        <Tile icon={Wallet} hue="indigo"
           label="Result after charges"
           note={`${percent(summary.return_pct)}. Charges: ${formatMoney(summary.charges, currency)}`}
         >
           <Gain value={Number(summary.net)} currency={currency} />
         </Tile>
-        <Tile
+        <Tile icon={TrendingDown} hue="amber"
           label="Deepest fall"
           note={
             summary.deepest_fall > 0
@@ -119,7 +121,7 @@ function Summary({ results, account }: { results: Results; account: number }) {
         >
           {money(summary.deepest_fall, currency)}
         </Tile>
-        <Tile
+        <Tile icon={CalendarCheck} hue="teal"
           label="Days with a gain"
           note={
             summary.worst_day
@@ -129,7 +131,7 @@ function Summary({ results, account }: { results: Results; account: number }) {
         >
           {summary.days_gained} of {summary.days}
         </Tile>
-        <Tile
+        <Tile icon={Scale} hue="violet"
           label="Sharpe ratio"
           note={
             summary.sharpe === null

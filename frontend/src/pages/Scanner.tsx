@@ -4,6 +4,7 @@ import { Link } from "react-router";
 
 import { api, type Alert } from "../api";
 import { formatCount, formatTime } from "../format";
+import { Title } from "../ui";
 
 export function Scanner() {
   const scans = useQuery({ queryKey: ["scans"], queryFn: api.scans, refetchInterval: 5_000 });
@@ -15,8 +16,8 @@ export function Scanner() {
   return (
     <>
       <div className="heading">
-        <h1>Scanner</h1>
-        <Link to="/scanner/new">New scan</Link>
+        <Title>Scanner</Title>
+        <Link to="/scanner/new" className="button">New scan</Link>
       </div>
       <Readiness />
       <section>
@@ -70,7 +71,7 @@ export function Scanner() {
         )}
         <div className="grid">
           {catalog.data?.templates.map((template, index) => (
-            <article className="card" key={template.name}>
+            <article className="card choice" key={template.name}>
               <h3>{template.name}</h3>
               <p className="muted small">{template.about}</p>
               <Link to={`/scanner/new?template=${index}`} aria-label={`Open ${template.name}`}>
