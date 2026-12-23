@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router";
 
 import { api, type BrokerLogin } from "../api";
 import { BROKER_NAMES, formatTime } from "../format";
+import { Back, Title } from "../ui";
 
 const zerodhaAddress = `${window.location.origin}/zerodha`;
 const text = (form: FormData, name: string) => String(form.get(name)).trim();
@@ -264,13 +265,11 @@ export function ZerodhaReturn() {
   if (token && state && !complete.isError) return <p className="muted">Connecting to Zerodha…</p>;
   return (
     <>
-      <h1>Zerodha is not connected</h1>
+      <Title>Zerodha is not connected</Title>
       <p className="notice bad">
         {complete.error?.message ?? "Zerodha did not complete the login."}
       </p>
-      <p>
-        <Link to="/trading/accounts">Go back and try again</Link>
-      </p>
+      <Back to="/trading/accounts">Go back and try again</Back>
     </>
   );
 }

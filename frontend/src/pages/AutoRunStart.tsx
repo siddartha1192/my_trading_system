@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from "react-router";
 
 import { type Account, api, type AutoPlan, type SavedStrategy } from "../api";
 import { formatMoney, formatPrice } from "../format";
+import { Back, Loading, Title } from "../ui";
 import { useBacktestOptions } from "./Backtests";
 import { LiveTag } from "./Signals";
 import { useAccounts } from "./Trading";
@@ -23,7 +24,7 @@ export function AutoRunStart() {
       </p>
     );
   }
-  if (!options.data || !accounts.data || !saved.data) return <p className="muted">Loading…</p>;
+  if (!options.data || !accounts.data || !saved.data) return <Loading />;
   const { underlying } = saved.data.definition;
   const market = options.data.underlyings.find((item) => item.key === underlying)?.market;
   const usable = accounts.data.filter(
@@ -31,10 +32,8 @@ export function AutoRunStart() {
   );
   return (
     <>
-      <p>
-        <Link to={`/backtests/${id}`}>{saved.data.name}</Link>
-      </p>
-      <h1>Run it by itself</h1>
+      <Back to={`/backtests/${id}`}>{saved.data.name}</Back>
+      <Title>Run it by itself</Title>
       <p className="muted">
         It enters at {saved.data.definition.enter_at.slice(0, 5)} India time by itself and follows
         the same rules as the backtest, at live prices. On a paper account no real money is used. The

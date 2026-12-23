@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type LucideIcon, Scale, Target, TrendingDown, Wallet } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
@@ -22,6 +23,7 @@ import {
   monthName,
   WEEKDAYS,
 } from "../format";
+import { Back, Badge, type Hue, Loading, Title } from "../ui";
 import { Ask } from "./Copilot";
 import { GainBar, LineChart } from "./charts";
 
@@ -63,14 +65,12 @@ export function BacktestReport() {
       </p>
     );
   }
-  if (!run.data) return <p className="muted">Loading…</p>;
+  if (!run.data) return <Loading />;
   const { definition, period } = run.data;
   return (
     <>
-      <p>
-        <Link to={`/backtests/${run.data.strategy_id}`}>{run.data.strategy_name}</Link>
-      </p>
-      <h1>{run.data.kind === "test" ? "Backtest" : "Nearby settings"}</h1>
+      <Back to={`/backtests/${run.data.strategy_id}`}>{run.data.strategy_name}</Back>
+      <Title>{run.data.kind === "test" ? "Backtest" : "Nearby settings"}</Title>
       <p className="muted">
         {definition.underlying}, {formatDate(period.first_day)} to {formatDate(period.last_day)},
         slippage {period.slippage_pct}% per order
@@ -124,12 +124,25 @@ function Unfinished({ run }: { run: FullBacktestRun }) {
   );
 }
 
-export function Tile({ label, children, note }: { label: string; children: ReactNode; note?: ReactNode }) {
+export function Tile({
+  label,
+  children,
+  note,
+  icon,
+  hue,
+}: {
+  label: string;
+  children: ReactNode;
+  note?: ReactNode;
+  icon: LucideIcon;
+  hue: Hue;
+}) {
   return (
-    <article className="card">
+    <article className={`card tile hue-${hue}`}>
       <h3 className="muted">{label}</h3>
+      <Badge icon={icon} />
       <div className="figure">{children}</div>
-      {note && <div className="muted small">{note}</div>}
+      {note && <div className="note muted small">{note}</div>}
     </article>
   );
 }
@@ -159,13 +172,13 @@ function TestReport({ run, report }: { run: FullBacktestRun; report: Report }) {
         </section>
       )}
       <section className="grid" aria-label="Summary">
-        <Tile
+        <Tile icon={Wallet} hue="indigo"
           label="Result after costs"
           note={`${percent(summary.return_pct)} of ${money(report.capital, currency)}`}
         >
           <Gain value={summary.net} currency={currency} />
         </Tile>
-        <Tile
+        <Tile icon={TrendingDown} hue="amber"
           label="Deepest fall"
           note={
             drawdown.recovered
@@ -175,10 +188,10 @@ function TestReport({ run, report }: { run: FullBacktestRun; report: Report }) {
         >
           {money(summary.max_drawdown, currency)}
         </Tile>
-        <Tile label="Trades that gained" note={`${formatCount(summary.trades)} trades`}>
+        <Tile icon={Target} hue="teal" label="Trades that gained" note={`${formatCount(summary.trades)} trades`}>
           {percent(summary.win_rate, 0)}
         </Tile>
-        <Tile
+        <Tile icon={Scale} hue="violet"
           label="Average trade"
           note={`${money(summary.average_win, currency)} when it gained, ${money(summary.average_loss, currency)} when it lost`}
         >

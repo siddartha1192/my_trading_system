@@ -1,4 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Receipt, ShieldAlert, TrendingDown, Wallet } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 
 import { type Account, api, type DayReport } from "../api";
@@ -10,6 +11,7 @@ import {
   todayInIndia,
   trimNumber,
 } from "../format";
+import { Title } from "../ui";
 import { Ask } from "./Copilot";
 import { Gain, Tile } from "./BacktestReport";
 import { DayChart, RiskNav } from "./Risk";
@@ -74,7 +76,7 @@ export function RiskDay() {
   return (
     <>
       <div className="heading">
-        <h1>Daily report</h1>
+        <Title>Daily report</Title>
         <RiskNav />
       </div>
       {accounts.isError && (
@@ -151,13 +153,13 @@ function Day({ report, isToday }: { report: DayReport; isToday: boolean }) {
         </p>
       )}
       <section className="grid" aria-label="Main figures">
-        <Tile
+        <Tile icon={Wallet} hue="indigo"
           label="Result after charges"
           note={`${amount(report.opening_equity)} became ${amount(report.closing_equity)}`}
         >
           <Gain value={Number(report.net)} currency={currency} />
         </Tile>
-        <Tile
+        <Tile icon={Receipt} hue="sky"
           label="Charges and taxes"
           note={
             <>
@@ -167,7 +169,7 @@ function Day({ report, isToday }: { report: DayReport; isToday: boolean }) {
         >
           {amount(report.charges)}
         </Tile>
-        <Tile
+        <Tile icon={TrendingDown} hue="amber"
           label="Lowest point"
           note={
             <>
@@ -177,7 +179,7 @@ function Day({ report, isToday }: { report: DayReport; isToday: boolean }) {
         >
           <Gain value={Number(report.lowest)} currency={currency} />
         </Tile>
-        <Tile
+        <Tile icon={ShieldAlert} hue="orange"
           label="Most at risk"
           note={`For a market move of up to 5%. Most margin: ${amount(report.most_margin)}`}
         >
@@ -327,12 +329,17 @@ function Day({ report, isToday }: { report: DayReport; isToday: boolean }) {
         {report.held.length === 0 ? (
           <p className="muted">Nothing.</p>
         ) : (
-          <ul>
+          <ul className="card list">
             {report.held.map((row) => (
               <li key={row.trade + row.instrument}>
-                {Number(row.quantity) < 0 ? "Sold" : "Bought"}{" "}
-                {trimNumber(row.quantity).replace("-", "")} of {row.instrument}{" "}
-                <span className="muted small">{row.trade}</span>
+                <span className={`side ${Number(row.quantity) < 0 ? "sell" : "buy"}`}>
+                  {Number(row.quantity) < 0 ? "Sold" : "Bought"}
+                </span>
+                <div>
+                  {trimNumber(row.quantity).replace("-", "")} of{" "}
+                  <span className="code">{row.instrument}</span>
+                  <div className="muted small">{row.trade}</div>
+                </div>
               </li>
             ))}
           </ul>

@@ -13,6 +13,7 @@ import {
 } from "../api";
 import { formatCount, formatTime } from "../format";
 import { newRule, toDefinition, withIds } from "../scan";
+import { Back, Loading, Title } from "../ui";
 import { RuleBuilder } from "./RuleBuilder";
 import { Matches, PastResults } from "./ScanResults";
 
@@ -36,7 +37,7 @@ export function ScanEditor() {
   if (problem && !(catalog.data && scans.data && !draft.error)) {
     return <p className="notice bad">The scanner is unavailable. {problem.message}</p>;
   }
-  if (!catalog.data || !scans.data || draft.isLoading) return <p className="muted">Loading…</p>;
+  if (!catalog.data || !scans.data || draft.isLoading) return <Loading />;
 
   const saved = scans.data.find((scan) => String(scan.id) === id);
   if (id !== "new" && !saved) {
@@ -144,10 +145,8 @@ function Editor({
   const problem = save.error ?? remove.error ?? begin.error;
   return (
     <>
-      <p>
-        <Link to="/scanner">All scans</Link>
-      </p>
-      <h1>{saved ? saved.name : "New scan"}</h1>
+      <Back to="/scanner">All scans</Back>
+      <Title>{saved ? saved.name : "New scan"}</Title>
       <form className="stack" onSubmit={submit}>
         <label>
           Name

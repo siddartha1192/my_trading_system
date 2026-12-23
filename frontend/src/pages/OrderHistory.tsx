@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ReceiptText } from "lucide-react";
 import { Fragment, useState } from "react";
 import { Link } from "react-router";
 
 import { api, type Check, type OrderGroup } from "../api";
 import { formatPrice, formatTime, trimNumber } from "../format";
+import { Empty, Loading, Title, TradingNav } from "../ui";
 import { Ask } from "./Copilot";
 
 const STATES: Record<OrderGroup["state"], [label: string, tone: string]> = {
@@ -28,15 +30,25 @@ export function OrderHistory() {
   return (
     <>
       <div className="heading">
-        <h1>Orders</h1>
-        <nav className="subnav" aria-label="Trading">
-          <Link to="/trading/new">New order</Link>
-          <Link to="/trading">Trading</Link>
-        </nav>
+        <Title>Orders</Title>
+        <TradingNav />
       </div>
       {orders.isError && <p className="notice bad">Orders are unavailable. {orders.error.message}</p>}
       {cancel.isError && <p className="notice bad">Not cancelled. {cancel.error.message}</p>}
-      {orders.data?.length === 0 && <p className="muted">There are no orders yet.</p>}
+      {orders.isPending && <Loading />}
+      {orders.data?.length === 0 && (
+        <Empty
+          icon={ReceiptText}
+          title="No orders yet"
+          actions={
+            <Link to="/trading/new" className="button">
+              New order
+            </Link>
+          }
+        >
+          Every order appears here, with each risk check and what the broker answered.
+        </Empty>
+      )}
       {orders.data && orders.data.length > 0 && (
         <div className="scroll">
           <table>
@@ -63,10 +75,18 @@ export function OrderHistory() {
                       </td>
                       <td>
                         {group.legs.map((leg) => (
-                          <div key={leg.instrument}>
-                            {leg.side === "buy" ? "Buy" : "Sell"} {trimNumber(leg.filled)} of{" "}
-                            {trimNumber(leg.quantity)} <span className="code">{leg.instrument}</span>
-                            {leg.average_price && ` at ${formatPrice(leg.average_price)}`}
+                          <div key={leg.instrument} className="leg-line">
+                            <span className={`side ${leg.side}`}>
+                              {leg.side === "buy" ? "Buy" : "Sell"}
+                            </span>
+                            <span>
+                              <span className="code">{leg.instrument}</span>
+                              <span className="muted small">
+                                {" "}
+                                {trimNumber(leg.filled)} of {trimNumber(leg.quantity)}
+                                {leg.average_price && ` at ${formatPrice(leg.average_price)}`}
+                              </span>
+                            </span>
                           </div>
                         ))}
                       </td>
@@ -155,7 +175,7 @@ function History({ id, active }: { id: number; active: boolean }) {
     refetchInterval: active ? 2_000 : false,
   });
   if (history.isError) return <p className="bad-text">Not available. {history.error.message}</p>;
-  if (!history.data) return <p className="muted">Loading…</p>;
+  if (!history.data) return <Loading />;
   return (
     <div className="grid" style={{ marginTop: 0 }}>
       <div>

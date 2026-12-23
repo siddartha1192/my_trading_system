@@ -2,7 +2,9 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine, text
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import Connection, Engine, create_engine, inspect, text
 
 from trading.core.config import get_settings
 from trading.core.migrate import Problem, main, migrate
@@ -64,3 +66,43 @@ def test_a_database_from_a_newer_version(engine: Engine) -> None:
             connection.execute(
                 text("UPDATE alembic_version SET version_num = :right"), {"right": right}
             )
+
+
+def layout(connection: Connection) -> dict[str, list[tuple[str, str, bool]]]:
+    inspector = inspect(connection)
+    return {
+        table: sorted(
+            (column["name"], str(column["type"]), column["nullable"])
+            for column in inspector.get_columns(table)
+        )
+        for table in inspector.get_table_names()
+    }
+
+
+@pytest.mark.parametrize("had", ["neither", "simulator", "waiting entries"])
+def test_a_database_from_when_two_updates_were_number_0012(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, had: str
+) -> None:
+    name = "trading_upgrade_test"
+    server = create_engine(engine.url, isolation_level="AUTOCOMMIT")
+    with server.connect() as connection:
+        connection.execute(text(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
+        connection.execute(text(f"CREATE DATABASE {name}"))
+    url = engine.url.set(database=name)
+    monkeypatch.setenv("TRADING_DATABASE_URL", url.render_as_string(hide_password=False))
+    old = create_engine(url)
+    try:
+        command.upgrade(Config(str(INI)), "0012" if had == "simulator" else "0011")
+        if had == "waiting entries":
+            with old.begin() as connection:
+                connection.execute(text("ALTER TABLE lab_live ADD COLUMN waiting JSONB"))
+                connection.execute(text("UPDATE alembic_version SET version_num = '0012'"))
+        migrate(INI)
+        with old.connect() as upgraded, engine.connect() as fresh:
+            assert layout(upgraded) == layout(fresh)
+            assert "waiting" in {column[0] for column in layout(upgraded)["lab_live"]}
+    finally:
+        old.dispose()
+        with server.connect() as connection:
+            connection.execute(text(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
+        server.dispose()

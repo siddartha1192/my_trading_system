@@ -1,8 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
 
 import { api } from "../api";
+import { Back, Title } from "../ui";
 
 /** Fyers sends the browser here after its login page. */
 export function FyersReturn() {
@@ -32,13 +33,11 @@ export function FyersReturn() {
   if (code && state && !complete.isError) return <p className="muted">Connecting to Fyers…</p>;
   return (
     <>
-      <h1>Fyers is not connected</h1>
+      <Title>Fyers is not connected</Title>
       <p className="notice bad">
         {complete.error?.message ?? reply.get("message") ?? "Fyers did not complete the login."}
       </p>
-      <p>
-        <Link to="/market-data">Go back and try again</Link>
-      </p>
+      <Back to="/market-data">Go back and try again</Back>
     </>
   );
 }

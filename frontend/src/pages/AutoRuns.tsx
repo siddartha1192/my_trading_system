@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Bot } from "lucide-react";
 import { Link, useParams } from "react-router";
 
 import { api, type AutoDay, type AutoLeg, type AutoRun, type Currency } from "../api";
 import { formatDate, formatGain, formatMoney, formatTime, gainClass } from "../format";
+import { Back, Empty, Loading, Title, TradingNav } from "../ui";
 import { reasonName } from "./BacktestReport";
 import { LiveTag } from "./Signals";
 
@@ -55,23 +57,30 @@ export function AutoRuns() {
   if (runs.isError && !runs.data) {
     return <p className="notice bad">Running strategies are unavailable. {runs.error.message}</p>;
   }
-  if (!runs.data) return <p className="muted">Loading…</p>;
+  if (!runs.data) return <Loading />;
   return (
     <>
-      <p>
-        <Link to="/trading">Trading</Link>
-      </p>
-      <h1>Running strategies</h1>
+      <div className="heading">
+        <Title>Running strategies</Title>
+        <TradingNav />
+      </div>
       <p className="muted">
         These trade by themselves. Their orders pass the same risk checks and kill switch as yours.
         Strategies that a TradingView alert started are shown with{" "}
         <Link to="/signals">their signal</Link>.
       </p>
       {runs.data.length === 0 ? (
-        <p>
-          None yet. Open a saved strategy under <Link to="/backtests">Backtests</Link> and choose
-          “Run it by itself”.
-        </p>
+        <Empty
+          icon={Bot}
+          title="No strategy is running"
+          actions={
+            <Link to="/backtests" className="button">
+              Choose a strategy
+            </Link>
+          }
+        >
+          Open a saved strategy under Backtests and choose “Run it by itself”.
+        </Empty>
       ) : (
         <div className="scroll">
           <table>
@@ -141,20 +150,18 @@ export function AutoRunPage() {
       </p>
     );
   }
-  if (!run.data) return <p className="muted">Loading…</p>;
+  if (!run.data) return <Loading />;
   const { days, currency } = run.data;
   const open = days.filter((day) => UNFINISHED.includes(day.state));
   const past = days.filter((day) => !UNFINISHED.includes(day.state));
   return (
     <>
-      <p>
-        {run.data.signal_id ? (
-          <Link to={`/signals/${run.data.signal_id}`}>The TradingView signal</Link>
-        ) : (
-          <Link to="/trading/strategies">Running strategies</Link>
-        )}
-      </p>
-      <h1>{run.data.name}</h1>
+      {run.data.signal_id ? (
+        <Back to={`/signals/${run.data.signal_id}`}>The TradingView signal</Back>
+      ) : (
+        <Back to="/trading/strategies">Running strategies</Back>
+      )}
+      <Title>{run.data.name}</Title>
       <p className="muted">
         {run.data.is_live && <LiveTag />} On {run.data.account} since {formatTime(run.data.started_at)}. Each trade may lose at most{" "}
         {formatMoney(run.data.max_loss, currency)}.{" "}

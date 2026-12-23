@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router";
 
 import { api, type LabRow } from "../api";
 import { formatChange, formatTime } from "../format";
+import { Back, Title } from "../ui";
 import { LiveTag } from "./Signals";
 
 const STATES: Record<NonNullable<LabRow["state"]>, string> = {
@@ -23,8 +24,10 @@ export function Lab() {
   return (
     <>
       <div className="heading">
-        <h1>Strategy lab</h1>
-        <Link to="/lab/ai">AI settings</Link>
+        <Title>Strategy lab</Title>
+        <Link to="/lab/ai" className="button quiet">
+          AI settings
+        </Link>
       </div>
       <p className="muted">
         Describe a strategy or paste one you have. Test it on past prices, find the inputs that fit
@@ -249,7 +252,7 @@ function Examples() {
       {examples.isError && <p className="bad-text">Unavailable. {examples.error.message}</p>}
       <div className="grid">
         {examples.data?.map((item) => (
-          <article key={item.key} className="card">
+          <article key={item.key} className="card choice">
             <h3>{item.name}</h3>
             <p className="small">{item.about}</p>
             <button className="link" disabled={add.isPending} onClick={() => add.mutate(item.key)}>
@@ -331,10 +334,8 @@ export function AiSettings() {
   const model = ai.data?.model;
   return (
     <>
-      <p>
-        <Link to="/lab">Strategy lab</Link>
-      </p>
-      <h1>AI settings</h1>
+      <Back to="/lab">Strategy lab</Back>
+      <Title>AI settings</Title>
       <p>
         The AI is Claude, by Anthropic. Make an API key at platform.claude.com and add credit there.
         Each request is charged to that account.
