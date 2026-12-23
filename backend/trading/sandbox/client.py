@@ -13,6 +13,9 @@ from trading.sandbox import wire
 
 _PRICES = ("open", "high", "low", "close", "volume")
 _LEVELS = ("stop", "target", "stop_distance", "target_distance", "trail_distance")
+_ORDERS = ("long_at", "short_at")
+
+type Prices = dict[str, NDArray[np.float64]]
 
 
 class StrategyFailed(Exception):
@@ -26,7 +29,7 @@ class SandboxDown(Exception):
 class Wishes:
     """What a strategy wants after each bar. Checked, because the code is not trusted."""
 
-    __slots__ = ("entry", "levels", "position")
+    __slots__ = ("entry", "levels", "orders", "position")
 
     def __init__(self, arrays: wire.Arrays, count: int) -> None:
         def column(name: str) -> NDArray[Any]:
@@ -39,28 +42,43 @@ class Wishes:
             raise StrategyFailed("It gave no position")
         self.position = np.clip(column("position"), -1, 1).astype(np.int8)
         self.entry = column("entry") != 0 if "entry" in arrays else None
-        self.levels: dict[str, NDArray[np.float64]] = {}
-        for name in _LEVELS:
-            if name in arrays:
-                values = column(name).astype(np.float64)
-                # A price or a distance of zero or less means that there is none.
-                self.levels[name] = np.where(np.isfinite(values) & (values > 0), values, np.nan)
+
+        def usable(names: tuple[str, ...]) -> Prices:
+            found = {}
+            for name in names:
+                if name in arrays:
+                    values = column(name).astype(np.float64)
+                    # A price or a distance of zero or less means that there is none.
+                    found[name] = np.where(np.isfinite(values) & (values > 0), values, np.nan)
+            return found
+
+        self.levels = usable(_LEVELS)
+        self.orders = usable(_ORDERS)  # entries that wait at a price during the next bar
 
     def same(self, other: "Wishes", count: int, skip: int = 0) -> bool:
         """Do the first `count` bars say the same? `skip` leaves out the first ones."""
         part = slice(skip, count)
         if not np.array_equal(self.position[part], other.position[part]):
             return False
-        held = self.position[part] != 0  # levels only matter while something is held
-        for name in _LEVELS:
-            mine, theirs = self.levels.get(name), other.levels.get(name)
-            if (mine is None) != (theirs is None):
-                return False
-            if mine is not None and theirs is not None:
-                one, two = mine[part][held], theirs[part][held]
-                if not np.allclose(one, two, rtol=1e-6, atol=1e-9, equal_nan=True):
+        held = self.position[part] != 0
+        waits = np.zeros(len(held), dtype=bool)
+        for values in self.orders.values():
+            waits |= ~held & np.isfinite(values[part])
+
+        def agree(mine: Prices, theirs: Prices, names: tuple[str, ...], where: Any) -> bool:
+            for name in names:
+                if (name in mine) != (name in theirs):
                     return False
-        return True
+                if name in mine:
+                    one, two = mine[name][part][where], theirs[name][part][where]
+                    if not np.allclose(one, two, rtol=1e-6, atol=1e-9, equal_nan=True):
+                        return False
+            return True
+
+        # Orders only matter while nothing is held, and levels while something is or may be.
+        return agree(self.orders, other.orders, _ORDERS, ~held) and agree(
+            self.levels, other.levels, _LEVELS, held | waits
+        )
 
 
 class Sandbox:

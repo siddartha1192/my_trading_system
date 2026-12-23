@@ -385,6 +385,21 @@ export function LabLivePage() {
               </dd>
             </>
           )}
+          {row.waiting && signal.data.is_on && (
+            <>
+              <dt>Waiting to enter</dt>
+              <dd>
+                {[
+                  row.waiting.long_at && `long at ${formatPrice(row.waiting.long_at.toFixed(2))}`,
+                  row.waiting.short_at &&
+                    `short at ${formatPrice(row.waiting.short_at.toFixed(2))}`,
+                ]
+                  .filter(Boolean)
+                  .join(", or ")}
+                <span className="muted"> · until this bar ends</span>
+              </dd>
+            </>
+          )}
           {settings.close_at !== null && (
             <>
               <dt>Closes daily at</dt>

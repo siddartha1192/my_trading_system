@@ -104,6 +104,22 @@ def test_mistakes_are_explained(socket_path: str, body: str, words: str) -> None
             box.run({}, seconds=2 if "while" in body else 30)
 
 
+def test_waiting_entries_come_through_and_are_compared(socket_path: str) -> None:
+    body = "return Signals(bars.close * 0, stop=bars.low, long_at=HERE, short_at=-bars.low)"
+    code = f"{HEAD}inputs = {{}}\n\ndef strategy(bars, p):\n    {body}\n"
+    bars = some_bars()
+    with Sandbox(socket_path) as box:
+        box.prices(bars)
+        box.load(code.replace("HERE", "bars.high"))
+        whole = box.run({})
+        assert whole.orders["long_at"].tolist() == bars.high.tolist()
+        assert np.isnan(whole.orders["short_at"]).all()  # not a price
+        assert box.run({}, bars=300).same(whole, 300)
+        # An order that knows the next bar is noticed, although the position never changes.
+        box.load(code.replace("HERE", "bars.high.shift(-1)"))
+        assert not box.run({}, bars=300).same(box.run({}), 300)
+
+
 def test_the_sandbox_checks_the_code_itself(socket_path: str) -> None:
     code = HEAD + "import pandas as pd\ninputs = {}\ndef strategy(bars, p):\n    pd.io.common.os\n"
     with Sandbox(socket_path) as box, pytest.raises(StrategyFailed, match="cannot be used"):
