@@ -73,6 +73,11 @@ def by_hand(
             return None
         return float(want.levels[name][i])
 
+    def order(name: str, i: int) -> float | None:
+        if name not in want.orders or np.isnan(want.orders[name][i]):
+            return None
+        return float(want.orders[name][i])
+
     def leave(i: int, price: float, reason: str) -> None:
         nonlocal trade, money
         assert trade is not None
@@ -104,6 +109,7 @@ def by_hand(
             elif late:
                 leave(i, opened, "day_end")
         again = want.entry is not None and bool(want.entry[i - 1])
+        waits = side == 0
         if trade is None and side != 0 and (side != seen or again) and not late:
             lots = np.floor(money * test.size / 100 / (opened * item.lot) + 1e-9)
             if lots * item.lot * opened * item.margin > money:
@@ -114,6 +120,32 @@ def by_hand(
                     "best": opened, "from": i - 1,
                 }  # fmt: skip
         seen = side
+        high, low, close = float(bars.high[i]), float(bars.low[i]), float(bars.close[i])
+        if waits:
+            # Walk along the bar: first to the end that is nearer to the open.
+            path = [opened, low, high, close]
+            if high - opened < opened - low:
+                path = [opened, high, low, close]
+            for step, at in enumerate(path):
+                up, down = order("long_at", i - 1), order("short_at", i - 1)
+                way = 0
+                if up is not None and at >= up and test.direction != "short":
+                    way, fill = 1, max(up, opened)
+                elif down is not None and at <= down and test.direction != "long":
+                    way, fill = -1, min(down, opened)
+                if way == 0:
+                    continue
+                seen = way
+                if not late:
+                    lots = np.floor(money * test.size / 100 / (fill * item.lot) + 1e-9)
+                    if lots > 0 and lots * item.lot * fill * item.margin <= money:
+                        trade = {
+                            "side": way, "bar": i, "units": lots * item.lot, "price": fill,
+                            "best": fill, "from": i - 1,
+                        }  # fmt: skip
+                        after = [fill, *path[step:]]
+                        high, low, opened = max(after), min(after), fill
+                break
         if trade is None:
             continue
         side, begun = trade["side"], trade["from"]
@@ -130,7 +162,6 @@ def by_hand(
             targets.append(at)
         if (far := level("target_distance", begun)) is not None:
             targets.append(trade["price"] + side * far)
-        high, low = float(bars.high[i]), float(bars.low[i])
         worst, best = (low, high) if side > 0 else (high, low)
         if stops:
             stop = max(stops) if side > 0 else min(stops)
@@ -204,6 +235,98 @@ def test_the_simulation_agrees_with_one_done_by_hand(seed: int) -> None:
     total = test.capital + sum(trade.net for trade in outcome.trades)
     assert outcome.money[-1] == pytest.approx(total)
     assert outcome.daily.sum() == pytest.approx(total - test.capital)
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_waiting_entries_agree_with_ones_done_by_hand(seed: int) -> None:
+    rng = np.random.default_rng(100 + seed)
+    is_india = seed % 3 != 0
+    bars = some_bars(900, [5, 15, 60][seed % 3 if is_india else 1], is_india, seed)
+    jump = 1 + rng.normal(0, 0.003, len(bars)) * (rng.random(len(bars)) < 0.2)
+    opened = bars.open * jump
+    bars = replace(
+        bars, open=opened, high=np.maximum(bars.high, opened), low=np.minimum(bars.low, opened)
+    )
+    near = bars.close * 0.002
+    orders = {
+        "long_at": bars.close + near * rng.uniform(0.1, 2, 900),
+        "short_at": bars.close - near * rng.uniform(0.1, 2, 900),
+    }
+    for values in orders.values():
+        values[rng.random(900) < 0.4] = np.nan
+    direction = ["both", "both", "long", "short"][seed % 4]
+    # Mostly it goes on wanting what an order entered, for a while. Sometimes it does not, and
+    # sometimes it wants something without an order.
+    position, left = np.zeros(900, dtype=np.int8), 0
+    for i in range(1, 900):
+        if left > 0:
+            position[i], left = position[i - 1], left - 1
+        elif position[i - 1] == 0:
+            up = bars.high[i] >= orders["long_at"][i - 1]
+            down = bars.low[i] <= orders["short_at"][i - 1]
+            if (up or down) and rng.random() < 0.9:
+                position[i], left = 1 if up else -1, int(rng.integers(0, 12))
+            elif rng.random() < 0.05:
+                position[i], left = rng.choice([-1, 1]), int(rng.integers(0, 12))
+    levels: dict[str, Any] = {}
+    if seed % 2:
+        levels["stop_distance"] = near * rng.uniform(0.2, 3, 900)
+        levels["target_distance"] = near * rng.uniform(0.2, 5, 900)
+    if seed % 5 == 0:
+        levels["trail_distance"] = near
+    if seed % 7 == 0:
+        levels["stop"] = np.where(position < 0, bars.close + near * 2, bars.close - near * 2)
+    if seed % 6 == 0:
+        levels["entry"] = rng.random(900) < 0.1
+    want = wishes(position, **orders, **levels)
+    test = settings(
+        direction=direction,
+        close_at=915 if is_india and seed % 2 else None,
+        trade_as="shares" if is_india else "perpetual",
+        first=date_of(bars.days[0] + (2 if seed % 5 == 0 else 0)),
+        last="2030-01-01",
+    )
+    item = SHARE if is_india else PERPETUAL
+    outcome = simulate(bars, want, item, test)
+    expected = by_hand(bars, want, item, test)
+    assert len(expected) > 5
+    assert rows(outcome) == expected
+    total = test.capital + sum(trade.net for trade in outcome.trades)
+    assert outcome.money[-1] == pytest.approx(total)
+
+
+def _one_order(second: tuple[float, float, float, float], **levels: Any) -> list[tuple[Any, ...]]:
+    """A quiet bar at 100, the given one, and a quiet one where it ended."""
+    bars = some_bars(3, 5, True)
+    end = second[3]
+    columns = np.array([(100, 100, 100, 100), second, (end, end, end, end)], dtype=float).T
+    bars = replace(bars, open=columns[0], high=columns[1], low=columns[2], close=columns[3])
+    found = simulate(bars, wishes([0, levels.pop("then", 1), 0], **levels), SHARE, settings())
+    return [(t.side, t.entered, t.exited, t.entry_price, t.exit_price, t.reason)
+            for t in found.trades]  # fmt: skip
+
+
+def test_where_a_waiting_entry_is_filled() -> None:
+    nan = float("nan")
+    long = {"long_at": [102, nan, nan]}
+    # At its price, and at the open if the market jumped past it
+    assert _one_order((101, 104, 100, 103), **long) == [(1, 1, 2, 102, 103, "test_end")]
+    assert _one_order((103, 104, 100, 103), **long) == [(1, 1, 2, 103, 103, "test_end")]
+    assert _one_order((101, 101.9, 100, 101), **long, then=0) == []
+    # The low came before the entry, so it does not reach the stop. In the next bar it did.
+    stop = long | {"stop": [99, nan, nan]}
+    assert _one_order((99.5, 105, 98, 104), **stop) == [(1, 1, 2, 102, 104, "test_end")]
+    assert _one_order((101, 102.5, 98, 100), **stop) == [(1, 1, 1, 102, 99, "stop")]
+    # A target in the same bar, and both in the same bar, where the stop counts
+    target = stop | {"target": [104, nan, nan]}
+    assert _one_order((101, 105, 100.5, 103), **target) == [(1, 1, 1, 102, 104, "target")]
+    assert _one_order((103, 105, 98, 100), **target) == [(1, 1, 1, 103, 99, "stop")]
+    # With both sides waiting, the first one that is reached ends the other.
+    both = {"long_at": [102, nan, nan], "short_at": [98, nan, nan]}
+    assert _one_order((101, 103, 97, 97), **both, then=1)[0][:4] == (1, 1, 2, 102)
+    assert _one_order((99, 103, 97, 99), **both, then=-1)[0][:4] == (-1, 1, 2, 98)
+    # Without the strategy's agreement the trade ends at the next open.
+    assert _one_order((101, 104, 100, 103), **long, then=0) == [(1, 1, 2, 102, 103, "signal")]
 
 
 def test_bars_are_built_like_tradingviews() -> None:

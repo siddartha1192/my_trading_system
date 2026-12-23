@@ -6,8 +6,11 @@ same queue, risk checks, limits and kill switch as every other order.
 
 It follows the rules of the simulation: it acts at the start of the next bar, watches the stops
 and targets that the strategy gave, and after one of those waits until the strategy changes its
-mind. When it is switched on it waits for the next new signal instead of joining a trade that
-its test would have entered at another price.
+mind. An entry that waits at a price lasts for one bar. It is watched here like a stop, not left
+with the broker, and is sent once the price is seen to have reached it.
+
+When it is switched on it waits for the next new signal instead of joining a trade that its test
+would have entered at another price.
 """
 
 import json
@@ -27,6 +30,7 @@ from trading.backtest.sources import FyersSource
 from trading.core.config import IST
 from trading.core.service import heartbeat, run_until_stopped
 from trading.lab.bars import INDIA_CLOSES, INDIA_OPENS, Bars
+from trading.lab.engine import reached_orders
 from trading.lab.market import Instruments, look_up
 from trading.lab.models import LabLive, LabVersion
 from trading.lab.prices import BarStore
@@ -34,7 +38,7 @@ from trading.lab.settings import Market as MarketSettings
 from trading.lab.settings import fit_values
 from trading.market_data.calendar import is_trading_day, last_trading_day
 from trading.orders.venues import DELTA_LIVE
-from trading.sandbox.client import Sandbox, SandboxDown, StrategyFailed
+from trading.sandbox.client import Prices, Sandbox, SandboxDown, StrategyFailed
 from trading.signals.models import FLAT, LONG, SHORT, Signal, SignalAccount, SignalTrade
 from trading.signals.receiver import add_event
 
@@ -90,8 +94,12 @@ def next_step(
     *,
     may_enter: bool,
     now: datetime,
+    ordered: int = 0,
 ) -> str | None:
-    """Update what it holds after a bar. Returns the side to ask for, or None for no change."""
+    """Update what it holds after a bar. Returns the side to ask for, or None for no change.
+
+    `ordered` is the side that a waiting order entered during the bar. The strategy then wants
+    that side from here on, which is not a new signal."""
     before, row.wants = row.wants, wants
     held = row.held
     if held is not None and wants == held["side"]:
@@ -99,17 +107,35 @@ def next_step(
         return None
     leaves = held is not None
     row.held = None
-    enters = wants != 0 and before is not None and (wants != before or again) and may_enter
-    if not enters:
+    is_new = wants not in (before, ordered) or again
+    if not (wants != 0 and before is not None and is_new and may_enter):
         return FLAT if leaves else None
+    return _enter(row, wants, levels, price, now)
+
+
+def _enter(row: LabLive, side: int, levels: dict[str, float], price: float, now: datetime) -> str:
     row.held = {
-        "side": wants,
+        "side": side,
         "price": price,
         "best": price,
         "since": now.isoformat(),
         **{name: levels.get(name) for name in _LEVELS},
     }
-    return LONG if wants > 0 else SHORT
+    return LONG if side > 0 else SHORT
+
+
+def arrived(waiting: dict[str, Any], price: float) -> int:
+    """The side of the waiting entry that the price has reached, or 0."""
+    if waiting.get("long_at") is not None and price >= waiting["long_at"]:
+        return 1
+    if waiting.get("short_at") is not None and price <= waiting["short_at"]:
+        return -1
+    return 0
+
+
+def _last(columns: Prices) -> dict[str, float]:
+    """The last value of each, if it has one."""
+    return {name: float(v[-1]) for name, v in columns.items() if v[-1] == v[-1]}
 
 
 def reached(held: dict[str, Any], price: float) -> str | None:
@@ -204,7 +230,8 @@ class Runner:
             item = look_up(session, settings, now)
             if not signal.is_on and row.held is None:
                 if row.wants is not None or row.last_bar is not None:
-                    row.wants = row.last_bar = None  # it starts afresh when switched on
+                    # It starts afresh when switched on.
+                    row.wants = row.last_bar = row.waiting = None
                     session.commit()
                 return
             due = last_bar(now, settings.minutes, is_india=item.is_india)
@@ -237,11 +264,10 @@ class Runner:
         if (settings.direction, wants) in (("long", -1), ("short", 1)):
             wants = 0
         again = bool(wishes.entry is not None and wishes.entry[-1])
-        levels = {
-            name: float(values[-1])
-            for name, values in wishes.levels.items()
-            if values[-1] == values[-1]
-        }
+        levels, orders = _last(wishes.levels), _last(wishes.orders)
+        if settings.direction != "both":
+            orders.pop("short_at" if settings.direction == "long" else "long_at", None)
+        ordered = int(reached_orders(bars, wishes, settings.direction)[0][-1])
         now = self._clock()
         # Stops are measured from where the trade starts, which can be far from the last close
         # after a night.
@@ -251,10 +277,23 @@ class Runner:
             row = session.get_one(LabLive, signal_id, with_for_update=True)
             if row.last_bar == due.end or signal.removed_at is not None:
                 return
+            knew = row.wants is not None
             may_enter = (
                 signal.is_on and now <= due.since + LATE and not self._closing(settings, now)
             )
-            side = next_step(row, wants, again, levels, price, may_enter=may_enter, now=now)
+            if row.waiting is not None and ordered and row.wants != ordered:
+                raise_alert(
+                    session,
+                    f"{signal.name}: an entry was missed",
+                    "The price reached it, but only so briefly that it was not seen. A test would"
+                    " show this trade. It waits for the next one.",
+                )
+            side = next_step(
+                row, wants, again, levels, price, may_enter=may_enter, now=now, ordered=ordered
+            )
+            # As at the start of a market entry, the first bar it sees only shows where it stands.
+            waits = bool(orders) and wants == 0 and may_enter and knew
+            row.waiting = {**levels, **orders} if waits else None
             row.last_bar, row.problem, row.checked_at = due.end, None, now
             if side is not None:
                 self._ask_for(session, signal, side, f"At the end of the bar, {price:,.2f}", now)
@@ -280,16 +319,27 @@ class Runner:
             return
         self._watched_at = now
         with Session(self._engine) as session:
-            holding = session.execute(
+            active = session.execute(
                 select(LabLive, Signal)
                 .join(Signal, Signal.id == LabLive.signal_id)
-                .where(LabLive.held.is_not(None), Signal.removed_at.is_(None))
+                .where(
+                    LabLive.held.is_not(None) | LabLive.waiting.is_not(None),
+                    Signal.removed_at.is_(None),
+                )
             ).tuples()
             watched: dict[int, Instruments] = {}
-            for row, signal in holding:
+            for row, signal in active:
                 settings = MarketSettings.model_validate(row.settings)
-                assert row.held is not None
-                if self._closing(settings, now):
+                if row.held is None:
+                    if not signal.is_on or self._closing(settings, now):
+                        row.waiting = None
+                        continue
+                    item = look_up(session, settings, now)
+                    due = last_bar(now, settings.minutes, is_india=item.is_india)
+                    # It waits for one bar. What the next one says may have to be read first.
+                    if due is not None and due.end == row.last_bar:
+                        watched[signal.id] = item
+                elif self._closing(settings, now):
                     self._let_go(session, signal, row, "The daily closing time", now)
                 elif self._ended_elsewhere(session, signal, row, now):
                     self._let_go(session, signal, row, "Its trade was closed elsewhere", now)
@@ -319,6 +369,14 @@ class Runner:
                         self._let_go(session, signal, row, why, now)
                     elif held != row.held:
                         row.held = held
+                elif row.waiting is not None and signal.is_on:
+                    waiting = row.waiting
+                    if (side := arrived(waiting, price)) != 0:
+                        row.wants, row.waiting = side, None
+                        level = waiting["long_at" if side > 0 else "short_at"]
+                        asked = _enter(row, side, waiting, price, now)
+                        why = f"The price reached the entry at {level:,.2f}"
+                        self._ask_for(session, signal, asked, why, now)
                 session.commit()
 
     def _let_go(

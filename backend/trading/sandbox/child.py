@@ -19,6 +19,7 @@ _NAME = "<strategy>"
 _MEMORY = 1536 * 1024 * 1024
 _PRICES = ("open", "high", "low", "close", "volume")
 _LEVELS = ("stop", "target", "stop_distance", "target_distance", "trail_distance")
+_ORDERS = ("long_at", "short_at")
 
 
 class Failed(Exception):
@@ -108,7 +109,7 @@ def _result(result: Any, count: int) -> wire.Arrays:
     if not np.isin(position, (-1, 0, 1)).all():
         raise Failed("position can only be 1, 0 or -1")
     out: wire.Arrays = {"position": position.astype(np.int8)}
-    for name in _LEVELS:
+    for name in (*_LEVELS, *_ORDERS):
         if (value := getattr(result, name)) is not None:
             out[name] = numbers(name, value)
     if result.entry is not None:

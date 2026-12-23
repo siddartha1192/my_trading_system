@@ -87,6 +87,14 @@ of comparing the close with a stop yourself. After a stop or target the platform
 `entry` True on the bars where it may.
 - Orders fill at the open of the next bar, as TradingView's do by default. Do not shift the \
 position yourself.
+- To enter inside a bar at a price, as a stop order does, give `long_at` or `short_at` in \
+`Signals`: during the next bar it buys at `long_at` or above, and sells short at `short_at` or \
+below. They count for one bar and only while `position` is 0, so give them again on each bar for \
+as long as they should wait. The strategy has to notice the entry itself: from the bar whose high \
+reached the `long_at` of the bar before, `position` has to be 1, or the trade ends at the next \
+open. For example `ta.hold(long_entry=bars.high >= level.shift(1), long_exit=...)` with \
+`long_at=level`. The stop, target and distances of the bar that gave the order count from the \
+entry on. If both sides wait at once, use distances, because `stop` can only suit one of them.
 - Never use a later bar: no `shift(-1)`, no centred windows, no whole-series minimum, maximum, \
 mean or sort, no `iloc[-1]` as a value for earlier bars. The platform runs the code again with \
 the end of the data hidden and refuses it if an earlier signal changes. A daily high is only \
@@ -114,6 +122,9 @@ at once are not possible.
 
 - `strategy.entry` turns an opposite position around, and so does `ta.hold` with entries on \
 both sides. `strategy.close` and `strategy.close_all` are exits.
+- `strategy.entry` with `stop` is `long_at` or `short_at`. It enters inside the bar as in Pine, \
+but cannot turn an open position around: that takes until the next open. Entries with `limit` \
+are not possible: enter at the next open instead, and say so.
 - `strategy.exit` with `stop` and `limit` are the prices `stop` and `target`. With `loss`, \
 `profit` and `trail_offset` they are distances in ticks: multiply by the tick size, and make \
 that an input if the script relies on `syminfo.mintick`. `strategy.position_avg_price * 0.98` is \

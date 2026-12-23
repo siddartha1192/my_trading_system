@@ -28,6 +28,7 @@ import { ScanEditor } from "./pages/ScanEditor";
 import { Scanner } from "./pages/Scanner";
 import { SignalEditor } from "./pages/SignalEditor";
 import { SignalPage, Signals } from "./pages/Signals";
+import { Simulator } from "./pages/Simulator";
 import { StrategyEditor } from "./pages/StrategyEditor";
 import { Trading } from "./pages/Trading";
 
@@ -64,6 +65,7 @@ export function App() {
           <NavLink to="/risk">Risk</NavLink>
           <NavLink to="/lab">Strategy lab</NavLink>
           <NavLink to="/signals">TradingView</NavLink>
+          <NavLink to="/simulator">Simulator</NavLink>
           <NavLink to="/backtests">Backtests</NavLink>
           <NavLink to="/scanner">Scanner</NavLink>
           <NavLink to="/market-data">Market data</NavLink>
@@ -96,6 +98,7 @@ export function App() {
           <Route path="/backtests" element={<Backtests />} />
           <Route path="/backtests/runs/:id" element={<BacktestReport />} />
           <Route path="/backtests/:id" element={<StrategyEditor />} />
+          <Route path="/simulator" element={<Simulator />} />
           <Route path="/scanner" element={<Scanner />} />
           <Route path="/scanner/:id" element={<ScanEditor />} />
           <Route path="/market-data" element={<MarketData />} />

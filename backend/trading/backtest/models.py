@@ -38,7 +38,10 @@ class PastPrices(Base):
 
 
 class PastList(Base):
-    """Which expiries there were, or which contracts one expiry had. Only finished lists."""
+    """Which expiries there were, or which contracts one expiry had.
+
+    A list that can still change is used for some hours, and then asked for again.
+    """
 
     __tablename__ = "past_lists"
 
