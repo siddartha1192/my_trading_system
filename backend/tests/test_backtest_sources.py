@@ -14,7 +14,7 @@ from tests.conftest import fixture_for
 from trading.backtest import sources
 from trading.backtest.definition import Leg, Period, Strategy, Strike, Underlying
 from trading.backtest.engine import Backtest
-from trading.backtest.history import History, HistoryError, midnight
+from trading.backtest.history import History, HistoryError, NotSaved, midnight
 from trading.backtest.sources import DeltaSource, FyersSource
 from trading.core.crypto import encrypt
 from trading.fyers import connection
@@ -167,9 +167,10 @@ def fyers(engine: Engine, db: Session, monkeypatch: pytest.MonkeyPatch) -> FakeF
     return FakeFyers()
 
 
-def history(engine: Engine, fyers: FakeFyers) -> History:
+def history(engine: Engine, fyers: FakeFyers, now: datetime = NOW) -> History:
     client = httpx.Client(transport=httpx.MockTransport(fyers))
-    return History(engine, FyersSource(engine, client, TODAY, lambda: NOW), TODAY)
+    source = FyersSource(engine, client, TODAY, lambda: NOW)
+    return History(engine, source, TODAY, clock=lambda: now)
 
 
 def nifty(legs: list[Leg], **rules: Any) -> Strategy:
@@ -205,8 +206,8 @@ def test_an_indian_strategy(engine: Engine, fyers: FakeFyers) -> None:
     assert fyers.calls["historical-data"] == 2
     before = fyers.calls.total()
     Backtest(strategy, PERIOD, history(engine, fyers)).run()
-    # Only this year's expiries and last weekend, which could both still change.
-    assert fyers.calls.total() - before == 2
+    # This year's expiries and last weekend could still change, but not from one test to the next.
+    assert fyers.calls.total() == before
     expired = next(call for call in fyers.asked if "historical-data" in call["path"])
     assert expired["path"] == "/data/history/fno/expired/historical-data"
     assert expired["range_to"] == "2026-12-15"
@@ -254,3 +255,64 @@ def test_what_the_user_is_told(
         fyers.error = json.loads(json.dumps(change))
     with pytest.raises(HistoryError, match=words):
         Backtest(nifty([Leg(side="buy", option="CE")]), PERIOD, history(engine, fyers)).run()
+
+
+def test_what_could_still_change_is_asked_for_again_later(engine: Engine, fyers: FakeFyers) -> None:
+    saturday, monday = date(2026, 12, 19), date(2026, 12, 21)
+
+    def calls(hours: int) -> int:
+        """Read an empty day, a full one and an open list, some hours from now."""
+        before = fyers.calls.total()
+        past = history(engine, fyers, NOW + timedelta(hours=hours))
+        found = past.underlying(Underlying.NIFTY, saturday, monday)
+        assert [len(day) for day in found.values()] == [0, 0, 375]
+        past.expiries(Underlying.NIFTY, 2026)
+        return fyers.calls.total() - before
+
+    # Within hours nothing is asked again. Later the empty day and the open list are, once.
+    assert [calls(hours) for hours in (0, 0, 5, 24, 25)] == [2, 0, 0, 2, 0]
+    # A week after an empty day nothing more will come, but the year is not over.
+    assert [calls(hours) for hours in (24 * 7, 24 * 8)] == [2, 1]
+    # A day that has prices is never asked for again.
+    before = fyers.calls.total()
+    late = history(engine, fyers, NOW + timedelta(days=5))
+    late.underlying(Underlying.NIFTY, monday, monday)
+    assert fyers.calls.total() == before
+
+
+def test_prices_that_come_late_are_added(engine: Engine, fyers: FakeFyers) -> None:
+    day, late = date(2026, 12, 21), True
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        answer = fyers(request)
+        return httpx.Response(200, json={"s": "no_data", "candles": []}) if late else answer
+
+    def ask(hours: int) -> int:
+        now = NOW + timedelta(hours=hours)
+        client = httpx.Client(transport=httpx.MockTransport(reply))
+        source = FyersSource(engine, client, TODAY, lambda: NOW)
+        past = History(engine, source, TODAY, clock=lambda: now)
+        return len(past.underlying(Underlying.NIFTY, day, day)[day])
+
+    assert ask(0) == 0
+    late = False
+    assert [ask(1), ask(24)] == [0, 375]
+
+
+def test_offline_never_downloads(engine: Engine, fyers: FakeFyers) -> None:
+    client = httpx.Client(transport=httpx.MockTransport(fyers))
+    source = FyersSource(engine, client, TODAY, lambda: NOW)
+    day, expiry = date(2026, 12, 14), date(2026, 12, 15)
+    offline = History(engine, source, TODAY, offline=True)
+    with pytest.raises(NotSaved):
+        offline.underlying(Underlying.NIFTY, day, day)
+    assert fyers.calls.total() == 0
+
+    online = history(engine, fyers)
+    options = online.contracts(Underlying.NIFTY, expiry)[:4]
+    for option in options:
+        online.option(option, day, day)
+    before = fyers.calls.total()
+    offline.preload(options, day, day)
+    assert [len(offline.option(option, day, day)[day]) for option in options] == [374] * 4
+    assert fyers.calls.total() == before
