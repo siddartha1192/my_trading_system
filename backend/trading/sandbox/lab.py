@@ -240,7 +240,8 @@ class Higher(Bars):
 
 @dataclass
 class Signals:
-    """What the strategy wants after each bar. Orders fill at the open of the next bar.
+    """What the strategy wants after each bar. Orders fill at the open of the next bar, except
+    for the ones that wait at a price.
 
     position        1 for long, -1 for short, 0 for flat
     stop, target    prices at which to get out during the next bar
@@ -249,6 +250,12 @@ class Signals:
                     the signal. The trail follows the best price since the entry.
     entry           True where a trade may start again after a stop or target ended the last one
                     while the position stayed the same
+    long_at, short_at
+                    prices at which to enter during the next bar, as stop orders: a buy at
+                    long_at or above, a sale at short_at or below. They wait for one bar, and
+                    only while the position is 0. From the bar that reached one, the position
+                    has to say 1 or -1, or the trade ends at the next open. `stop`, `target` and
+                    the distances of the bar that placed it already count in the bar it enters.
     """
 
     position: Any
@@ -258,6 +265,8 @@ class Signals:
     target_distance: Any = None
     trail_distance: Any = None
     entry: Any = None
+    long_at: Any = None
+    short_at: Any = None
 
 
 def hold(

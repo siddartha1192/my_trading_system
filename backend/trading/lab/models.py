@@ -150,5 +150,7 @@ class LabLive(Base):
     wants: Mapped[int | None] = mapped_column(SmallInteger)
     # The trade it is in: side, price, best price since, and its stop and target
     held: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    # The prices at which it would enter during this bar, and the stop and target it would have
+    waiting: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     problem: Mapped[str | None]
     checked_at: Mapped[datetime | None] = mapped_column(Moment)

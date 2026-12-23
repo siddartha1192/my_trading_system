@@ -18,7 +18,7 @@ from tests.test_signals import add_signal, holds
 from trading.alerts.models import Alert
 from trading.instruments.models import Instrument
 from trading.lab.bars import Bars
-from trading.lab.engine import simulate
+from trading.lab.engine import reached_orders, simulate
 from trading.lab.live import Runner, last_bar
 from trading.lab.market import Instruments, look_up
 from trading.lab.models import LabLive, LabRun, LabStrategy, LabVersion
@@ -48,6 +48,28 @@ MOVING = WITH_STOPS.replace(
     "stop_distance=far, target_distance=3 * far, entry=again",
     "stop=ta.ema(bars.close, 20) - position * far",
 )
+
+# Orders on both sides of a quiet range. What they entered is held until the average turns.
+WAITING = """
+from lab import ta, Signals
+
+inputs = {}
+
+
+def strategy(bars, p):
+    high, low = ta.highest(bars.high, 4), ta.lowest(bars.low, 4)
+    average = ta.ema(bars.close, 10)
+    position = ta.hold(
+        long_entry=bars.high >= high.shift(1),
+        long_exit=bars.close < average,
+        short_entry=bars.low <= low.shift(1),
+        short_exit=bars.close > average,
+    )
+    far = 1.2 * ta.atr(bars, 14)
+    return Signals(
+        position, stop_distance=far, target_distance=2 * far, long_at=high, short_at=low
+    )
+"""
 
 
 class Kept(Sandbox):
@@ -82,7 +104,7 @@ def go_live(db: Session, signal: Signal, code: str, settings: dict[str, Any], si
     db.commit()
 
 
-@pytest.mark.parametrize("code", [CROSS, WITH_STOPS, TRAILING, MOVING])
+@pytest.mark.parametrize("code", [CROSS, WITH_STOPS, TRAILING, MOVING, WAITING])
 def test_live_decisions_are_those_of_a_test(
     engine: Engine,
     db: Session,
@@ -121,24 +143,9 @@ def test_live_decisions_are_those_of_a_test(
         while bar < end:
             candle = exchange.candle(bar)
             assert candle is not None
-            long_first = [candle["open"], candle["low"], candle["high"], candle["close"]]
-            row = db.get_one(LabLive, signal.id, populate_existing=True)
-            if row.held is not None and row.held["side"] < 0:  # the bad side comes first
-                long_first[1:3] = long_first[2:0:-1]
-            for seconds, now in zip((3, 200, 500, 890), long_first, strict=True):
-                exchange.now = datetime.fromtimestamp(bar * 60 + seconds, UTC)
+            for second, now in steps(db, signal.id, candle):
+                exchange.now = datetime.fromtimestamp(bar * 60 + second, UTC)
                 price["now"] = now
-                if seconds == 200:  # the side may have changed at the start of the bar
-                    row = db.get_one(LabLive, signal.id, populate_existing=True)
-                    short = row.held is not None and row.held["side"] < 0
-                    long_first = [
-                        candle["open"],
-                        candle["high" if short else "low"],
-                        candle["low" if short else "high"],
-                        candle["close"],
-                    ]
-                if seconds in (200, 500):
-                    price["now"] = long_first[1 if seconds == 200 else 2]
                 runner.step()
                 for event in db.scalars(
                     select(WebhookEvent).where(WebhookEvent.state == "new")
@@ -158,6 +165,32 @@ def test_live_decisions_are_those_of_a_test(
     assert shown == [
         (datetime.fromtimestamp(at * 60, UTC).strftime("%d %H:%M"), side) for at, side in expected
     ]
+
+
+def steps(db: Session, signal_id: int, candle: dict[str, float]) -> Iterator[tuple[int, float]]:
+    """The prices that a bar passes, in the order that the simulation assumes."""
+    opened, high, low = candle["open"], candle["high"], candle["low"]
+    yield 3, opened
+    before = opened
+    for leg in range(3):
+        # What it holds may have changed with the price before.
+        row = db.get_one(LabLive, signal_id, populate_existing=True)
+        if leg == 0:
+            if row.held is not None:  # the bad side comes first
+                high_first = row.held["side"] < 0
+            else:
+                high_first = high - opened < opened - low
+            path = [high, low] if high_first else [low, high]
+            path.append(candle["close"])
+        now = path[leg]
+        # A real price passes the levels on its way, and is seen near them.
+        waiting = row.waiting or {}
+        for name in ("long_at", "short_at"):
+            level = waiting.get(name)
+            if level is not None and min(before, now) < level < max(before, now):
+                yield 100 + leg * 250, level
+        yield 200 + leg * 250, now
+        before = now
 
 
 def settings_of(settings: dict[str, Any]) -> dict[str, Any]:
@@ -181,23 +214,30 @@ def simulated(
     if wishes.entry is not None:
         fresh |= wishes.entry & (wishes.position != 0)
     signal = base - 1 + int(np.argmax(fresh[base - 1 :]))
+    entered = reached_orders(bars, wishes, "both")[0]
+    if wishes.orders and entered[base - 1] != 0 and signal == base - 1:
+        # An order that it did not know of was reached in that bar, so it waits once more.
+        signal = base + int(np.argmax(fresh[base:]))
+    for prices in wishes.orders.values():
+        prices[: base - 1] = np.nan
+        prices[wishes.position != 0] = np.nan  # also of a trade that it did not join
     wishes.position[:signal] = 0
     trades = simulate(bars, wishes, item, TestSettings.model_validate(settings)).trades
-    asked: dict[int, str] = {}
+    asked: list[tuple[int, str]] = []
+    turned = False
     for trade in trades:
-        if trade.entered < base or bars.starts[trade.entered] >= end:
+        if trade.entered < base:
             continue
-        asked[int(bars.starts[trade.entered])] = "long" if trade.side > 0 else "short"
-    exits = [
-        (int(bars.starts[trade.exited]), "flat")
-        for trade in trades
-        if trade.entered >= base and bars.starts[trade.exited] < end
-        and trade.reason != "test_end"
-        # A trade that turns around is asked for in one message.
-        and not (trade.reason == "signal" and int(bars.starts[trade.exited]) in asked)
-    ]  # fmt: skip
-    entries = list(asked.items())
-    return sorted(entries + exits, key=lambda pair: (pair[0], pair[1] == "flat"))
+        at = int(bars.starts[trade.entered])
+        # A trade that turns around at the open is asked for in one message. One that a waiting
+        # order enters later in that bar is not.
+        if asked and asked[-1] == (at, "flat") and turned and not entered[trade.entered]:
+            asked.pop()
+        asked.append((at, "long" if trade.side > 0 else "short"))
+        turned = trade.reason == "signal"
+        if trade.reason != "test_end":
+            asked.append((int(bars.starts[trade.exited]), "flat"))
+    return [(at, side) for at, side in asked if at < end]
 
 
 # In India, with orders
@@ -267,7 +307,9 @@ def live(desk: FyersDesk, db: Session, socket_path: str) -> Iterator[Any]:
                 for event in db.scalars(select(WebhookEvent).order_by(WebhookEvent.id))
             ]
 
-    yield Live()
+    ready = Live()
+    ready.runner, ready.past = runner, past  # type: ignore[attr-defined]
+    yield ready
 
 
 def test_a_share_on_a_live_and_a_paper_account(desk: FyersDesk, db: Session, live: Any) -> None:
@@ -293,6 +335,98 @@ def test_a_share_on_a_live_and_a_paper_account(desk: FyersDesk, db: Session, liv
     assert desk.exchange.filled == [
         ("NSE:SBIN-EQ", 1), ("NSE:SBIN-EQ", -1), ("NSE:SBIN-EQ", 1),
     ]  # fmt: skip
+
+
+BREAKOUT = """
+from lab import Signals
+
+inputs = {}
+
+
+def strategy(bars, p):
+    # A buy waits at 1,010 on every bar until it is reached. It is held while above 990.
+    level = bars.close * 0 + 1010
+    position, held = [], False
+    for high, close in zip(bars.high, bars.close):
+        held = (held or high >= 1010) and close > 990
+        position.append(int(held))
+    return Signals(position, stop=level - 15, long_at=level)
+"""
+
+
+@pytest.fixture
+def breakout(live: Any, db: Session) -> Any:
+    db.scalars(select(LabVersion)).one().code = BREAKOUT
+    db.commit()
+    return live
+
+
+def waiting(db: Session) -> dict[str, Any] | None:
+    db.expire_all()
+    return db.scalars(select(LabLive.waiting)).one()
+
+
+def test_an_entry_that_waits(desk: FyersDesk, db: Session, breakout: Any) -> None:
+    desk.clock.now = MORNING + timedelta(seconds=5)
+    breakout.until(6, 1000)
+    assert waiting(db) == {"stop": 995.0, "long_at": 1010.0}
+    breakout.until(1, 1009)
+    assert breakout.sides() == []
+    # In the middle of a bar, not at its end
+    breakout.until(1, 1011)
+    assert breakout.sides() == ["long"]
+    assert waiting(db) is None
+    assert desk.held(desk.live) == {desk.share: 1}
+    assert desk.held(desk.paper) == {desk.share: 1}
+    # The bar ends, and the strategy wants what it already has.
+    breakout.until(6, 1011)
+    assert breakout.sides() == ["long"]
+    breakout.until(1, 994)
+    assert breakout.sides() == ["long", "flat"]
+    assert desk.held(desk.live) == {}
+
+
+def test_a_waiting_entry_does_not_outlive_its_reason(
+    desk: FyersDesk, db: Session, breakout: Any
+) -> None:
+    desk.clock.now = MORNING + timedelta(seconds=5)
+    breakout.until(6, 1000)
+    assert waiting(db) is not None
+    signal = db.scalars(select(Signal)).one()
+    signal.is_on = False
+    db.commit()
+    breakout.until(1, 1011)
+    assert waiting(db) is None
+    signal.is_on = True
+    db.commit()
+    breakout.until(6, 1011)
+    assert breakout.sides() == []
+
+
+def test_a_waiting_entry_lasts_for_one_bar(desk: FyersDesk, db: Session, breakout: Any) -> None:
+    desk.clock.now = MORNING + timedelta(seconds=5)
+    breakout.until(6, 1000)
+    row = db.scalars(select(LabLive)).one()
+    assert row.last_bar is not None
+    # As if the bars since then could not be read
+    row.last_bar -= timedelta(minutes=5)
+    db.commit()
+    runner = breakout.runner
+    runner._look = lambda _: None
+    breakout.until(1, 1011)
+    assert breakout.sides() == []
+
+
+def test_an_entry_that_nobody_saw(desk: FyersDesk, db: Session, breakout: Any) -> None:
+    desk.clock.now = MORNING + timedelta(seconds=5)
+    breakout.until(6, 1000)
+    # Between two looks the price touched 1,012, which only the finished bar shows.
+    breakout.past[int(desk.clock().timestamp()) // 60 - 1] = 1012.0
+    breakout.until(6, 1005)
+    assert breakout.sides() == []
+    db.expire_all()
+    assert any("an entry was missed" in title for title in db.scalars(select(Alert.title)))
+    assert db.scalars(select(LabLive.wants)).one() == 1
 
 
 def test_testing_a_share_and_an_index_on_fyers(

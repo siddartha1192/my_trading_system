@@ -616,6 +616,7 @@ class LiveOut(BaseModel):
     wants: int | None
     last_bar: datetime | None
     held: dict[str, Any] | None
+    waiting: dict[str, Any] | None
     problem: str | None
 
 
@@ -720,6 +721,7 @@ def live(db: Db, strategy_id: int | None = None) -> list[LiveOut]:
             wants=row.wants,
             last_bar=row.last_bar,
             held=row.held,
+            waiting=row.waiting,
             problem=row.problem,
         )
         for row, version, _, key in rows

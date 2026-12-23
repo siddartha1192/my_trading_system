@@ -1194,6 +1194,7 @@ export interface LabLive {
   wants: number | null;
   last_bar: string | null;
   held: { side: number; price: number; since: string } | null;
+  waiting: { long_at?: number; short_at?: number } | null;
   problem: string | null;
 }
 

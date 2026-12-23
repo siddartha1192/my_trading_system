@@ -304,6 +304,7 @@ deploy/check-sandbox.sh
 - Shares cannot be sold short for a day (intraday margin orders). Use the future.
 - Fyers does not report its charges per order, so they are calculated from its published rates.
 - Zerodha and Kotak are used for orders only. Charts, backtests and signals use prices from Fyers or Delta.
+- Entries of a lab strategy that wait at a price (`long_at`, `short_at`) are watched by this system every few seconds and then sent as an order. They do not wait at the exchange, so live fills can be worse than in a test, which fills them at their price, and a touch of a second or two can be missed. You get an alert when that happens.
 - In the strategy lab, futures are tested on the price of their share or index, funding payments of crypto perpetuals are left out, and Zerodha's and Kotak's depository charge on selling shares is not counted.
 - Stop losses are watched by this system, not placed at the broker.
 - Backtests are not yet compared with AlgoTest.
