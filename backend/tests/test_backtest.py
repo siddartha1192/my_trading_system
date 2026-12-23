@@ -1,7 +1,7 @@
 """The simulation, against results worked out by hand on invented prices."""
 
 from collections.abc import Callable
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -353,14 +353,18 @@ def test_prices_are_downloaded_once(run: Run, source: FakeSource) -> None:
     assert [t.net for t in first.trades] == [t.net for t in second.trades]
 
 
-def test_recent_empty_days_are_asked_for_again(engine: Engine, source: FakeSource) -> None:
+def test_recent_empty_days_are_asked_for_again_a_day_later(
+    engine: Engine, source: FakeSource
+) -> None:
     source.prices["X"] = DayPrices.from_candles([])
     option = Option("X", Underlying.BTC, DAY, 0, 1.0, "CE", 1.0)
     old = Option("X", Underlying.BTC, date(2026, 3, 1), 0, 1.0, "CE", 1.0)
     for each, calls in ((option, 2), (old, 1)):
         source.asked.clear()
-        for _ in range(2):
-            History(engine, source, TODAY).option(each, each.expiry, each.expiry)
+        for hour in (0, 1, 5, 24, 25):  # on the same day, one answer is enough
+            now = datetime(2026, 12, 20, 5, tzinfo=UTC) + timedelta(hours=hour)
+            past = History(engine, source, TODAY, clock=lambda now=now: now)  # type: ignore[misc]
+            past.option(each, each.expiry, each.expiry)
         assert len(source.asked) == calls
 
 

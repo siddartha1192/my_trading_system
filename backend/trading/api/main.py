@@ -15,6 +15,7 @@ from trading.api import (
     risk,
     scanner,
     signals,
+    simulator,
     system,
     trading,
 )
@@ -45,6 +46,7 @@ private.include_router(alerts.router)
 private.include_router(trading.router)
 private.include_router(risk.router)
 private.include_router(backtests.router)
+private.include_router(simulator.router)
 private.include_router(autoruns.router)
 private.include_router(signals.router)
 private.include_router(lab.router)

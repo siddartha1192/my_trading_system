@@ -114,6 +114,22 @@ services:
       start_period: 1m
       start_interval: 2s
 
+  # Downloads past prices for the simulator. Apart from the backtester, so that a long test does
+  # not keep someone waiting in front of the screen.
+  simulator:
+    <<: *backend
+    command: trading simulator
+    mem_limit: 1g
+    cpu_shares: 256
+    stop_grace_period: 40s # puts a download in progress back in the queue
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: test -n "$$(find /tmp/simulator-heartbeat -mmin -2)"
+      interval: 30s
+      start_period: 30s
+      start_interval: 2s
+
   # Runs strategy code that the AI or the user wrote. It has no network, no keys, and nothing to
   # write to except the socket that the services below use to hand it work.
   sandbox: &sandbox

@@ -1,7 +1,7 @@
 """Starting, watching and stopping from the dashboard, where prices come from, and the
 comparison with a backtest of the same day."""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -368,3 +368,34 @@ def test_indian_trades_end_on_trading_days() -> None:
     ended = at("15:30", date(2026, 12, 29))
     assert plan.exit_time(nifty(exit_after_days=5), thursday, ended) == ended
     assert plan.exit_time(nifty(hold_to_expiry=True), thursday, ended) == ended
+
+
+def test_strategies_share_calls_for_indian_prices(
+    engine: Engine, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock, asked = [0.0], []
+    monkeypatch.setattr("trading.autorun.prices.time.monotonic", lambda: clock[0])
+    source = FyersPrices(engine, httpx.Client())
+
+    def ask(symbols: Sequence[str]) -> dict[str, float]:
+        asked.append(list(symbols))
+        return {name: clock[0] for name in symbols if name != "SILENT"}
+
+    monkeypatch.setattr(source, "_ask", ask)
+    expiry = date(2026, 12, 29)
+    pairs = [
+        [LiveOption(name, Underlying.NIFTY, "CE", 1, expiry) for name in names]
+        for names in (("A", "B"), ("B", "C"), ("D", "SILENT"))
+    ]
+    for second in range(60):
+        clock[0] = float(second)
+        for pair in pairs:
+            found = source.prices(pair)
+            assert found.keys() == {item.symbol for item in pair} - {"SILENT"}
+            assert all(second - at < 3 for at in found.values())  # none is older than before
+    # One call every 3 seconds, after the first look of each strategy.
+    assert len(asked) == 20 + 2
+    # What nobody holds any more is not asked for.
+    clock[0] = 100
+    source.prices(pairs[0])
+    assert asked[-1] == ["A", "B"]

@@ -82,6 +82,135 @@ export interface StrategyDefinition {
 
 export type Currency = "INR" | "USD";
 
+export interface SimulatorOptions {
+  underlyings: { key: string; market: Market; currency: Currency; first_day: string }[];
+  last_day: string;
+  fyers: "none" | "standard" | "prime";
+}
+
+export type OptionKind = "CE" | "PE";
+
+export interface SimulatorPosition {
+  id: string;
+  expiry: string;
+  strike: number;
+  kind: OptionKind;
+  side: "buy" | "sell";
+  lots: number;
+  opened_at: string;
+  closed_at: string | null;
+  counts: boolean;
+}
+
+export interface SimulatorSetup {
+  underlying: string;
+  at: string;
+  expiry: string | null; // null: the nearest
+  positions: SimulatorPosition[];
+}
+
+export interface SimulatorAsk {
+  setup: SimulatorSetup;
+  step: 1 | -1;
+  around: number;
+  vol_shift: number;
+  target_at: string | null;
+}
+
+export interface ChainOption {
+  price: number;
+  old: string | null; // the time of the price, if it is not a recent one
+  vol: number | null;
+  delta: number | null;
+  oi: number | null;
+  oi_change: number | null;
+}
+
+export interface SimulatorChain {
+  expiry: string;
+  expires_at: string;
+  lot: number;
+  more: boolean;
+  forward: number;
+  vol: number | null;
+  at_the_money: number | null;
+  straddle: number | null;
+  call_oi: number | null;
+  put_oi: number | null;
+  max_pain: number | null;
+  rows: { strike: number; call: ChainOption | null; put: ChainOption | null }[];
+}
+
+export interface PositionGreeks {
+  position_delta: number;
+  gamma: number;
+  theta: number;
+  vega: number;
+}
+
+export interface SeenPosition extends Partial<PositionGreeks> {
+  id: string;
+  lot: number;
+  state: "open" | "closed" | "expired" | "waiting" | "no price";
+  units?: number;
+  entry?: number;
+  price?: number;
+  pnl?: number;
+  fees?: number;
+  vol?: number;
+  delta?: number;
+}
+
+export interface Outlook {
+  expires_at: string;
+  target_at: string;
+  best: number | null; // null: no limit
+  worst: number | null;
+  breakevens: number[];
+  chance: number | null;
+  margin: number;
+  spread: number;
+  greeks: PositionGreeks;
+  spots: number[];
+  at_expiry: number[];
+  at_target: number[];
+}
+
+export interface SimulatorView {
+  at: string;
+  day: string;
+  first: string;
+  last: string;
+  recorded: boolean;
+  spot: number;
+  day_open: number;
+  previous_close: number | null;
+  expiries: string[];
+  chain: SimulatorChain | null;
+  straddle: { at: string; price: number; strike: number }[];
+  positions: SeenPosition[];
+  totals: {
+    pnl: number;
+    fees: number;
+    booked: number;
+    premium: number;
+    missing: number;
+    outlook: Outlook | null;
+    course: { at: string; pnl: number }[];
+  } | null;
+}
+
+export type SimulatorAnswer =
+  | { state: "ready"; view: SimulatorView }
+  | { state: "loading" | "failed"; progress: number; doing: string | null; error: string | null };
+
+export interface SavedSimulation {
+  id: number;
+  name: string;
+  setup: SimulatorSetup;
+  updated_at: string;
+}
+
 export interface BacktestOptions {
   underlyings: {
     key: string;
@@ -1355,6 +1484,16 @@ export const api = {
     request<void>(`/market-data/watchlist/${instrumentId}`, { method: "DELETE" }),
   importHistory: (job: { instrument_id: number; from_day: string; to_day: string }) =>
     send<void>("POST", "/market-data/import", job),
+  simulatorOptions: () => request<SimulatorOptions>("/simulator/options"),
+  simulatorView: (ask: SimulatorAsk, again: boolean) =>
+    send<SimulatorAnswer>("POST", "/simulator/view", { ...ask, again }),
+  simulations: () => request<SavedSimulation[]>("/simulator/saved"),
+  createSimulation: (name: string, setup: SimulatorSetup) =>
+    send<{ id: number }>("POST", "/simulator/saved", { name, setup }),
+  changeSimulation: (id: number, name: string, setup: SimulatorSetup) =>
+    send<void>("PUT", `/simulator/saved/${id}`, { name, setup }),
+  deleteSimulation: (id: number) =>
+    request<void>(`/simulator/saved/${id}`, { method: "DELETE" }),
   backtestOptions: () => request<BacktestOptions>("/backtests/options"),
   strategies: () => request<SavedStrategy[]>("/backtests/strategies"),
   strategy: (id: number) =>

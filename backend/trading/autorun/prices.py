@@ -24,6 +24,7 @@ from trading.orders.venues import DELTA_LIVE
 
 _FYERS_BATCH = 50
 _FYERS_REMEMBER = 3.0  # seconds
+_FYERS_IN_USE = 10.0  # seconds. What was wanted this recently is asked for along with the rest.
 
 
 class NoPrices(Exception):
@@ -132,18 +133,30 @@ class FyersPrices:
         self._engine = engine
         self._rest = FyersRest(engine, client)
         self._clock = clock
-        self._saved: dict[tuple[str, ...], tuple[float, dict[str, float]]] = {}
+        self._saved: dict[str, tuple[float, float | None]] = {}  # when it was asked, and price
+        self._wanted: dict[str, float] = {}  # when each symbol was last needed
 
     def _quotes(self, symbols: Sequence[str]) -> dict[str, float]:
-        """Fyers allows 200 calls a minute for everything, so answers are used for a while."""
-        now, key = time.monotonic(), tuple(sorted(symbols))
-        saved = self._saved.get(key)
-        if saved is not None and now - saved[0] < _FYERS_REMEMBER:
-            return saved[1]
-        found = self._ask(key)
-        self._saved = {name: item for name, item in self._saved.items() if now - item[0] < 60}
-        self._saved[key] = (time.monotonic(), found)
-        return found
+        """One call for everything that is being watched, however many strategies watch it.
+
+        Fyers limits calls by the minute and by the day, and one can ask for 50 symbols. So
+        answers are used for a while, and what other strategies need is asked for with them.
+        """
+        now = time.monotonic()
+        self._saved = {
+            name: item for name, item in self._saved.items() if now - item[0] < _FYERS_REMEMBER
+        }
+        self._wanted = {
+            name: at for name, at in self._wanted.items() if now - at < _FYERS_IN_USE
+        } | dict.fromkeys(symbols, now)
+        if missing := sorted(set(symbols) - self._saved.keys()):
+            spare = -len(missing) % _FYERS_BATCH  # places left in the last call
+            others = sorted(self._wanted.keys() - set(symbols))
+            asked = missing + others[:spare]
+            found, at = self._ask(asked), time.monotonic()
+            self._saved |= {name: (at, found.get(name)) for name in asked}
+        prices = {name: self._saved[name][1] for name in symbols}
+        return {name: price for name, price in prices.items() if price is not None}
 
     def _ask(self, symbols: Sequence[str]) -> dict[str, float]:
         with Session(self._engine) as session:

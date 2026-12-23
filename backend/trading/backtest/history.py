@@ -2,26 +2,33 @@
 
 import threading
 from collections import OrderedDict, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol, Self
 
 import numpy as np
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from trading.backtest.definition import Underlying
 from trading.backtest.models import PastList, PastPrices
+from trading.core.config import IST
 
 type Candle = tuple[float, float, float, float]  # open, high, low, close
 _MAY_COME_LATE = timedelta(days=7)
+# An answer that could still change is used for this long before asking again.
+_ASK_AGAIN = timedelta(hours=6)
 _KEPT_IN_MEMORY = 3000  # contract days, at most about 60 KB each
 
 
 class HistoryError(Exception):
     """Prices could not be fetched. The message is shown to the user."""
+
+
+class NotSaved(HistoryError):
+    """It would have to be downloaded, which was not allowed."""
 
 
 class Stopped(Exception):
@@ -57,6 +64,17 @@ def clock(minute: int) -> str:
 
 def each_day(first: date, last: date) -> list[date]:
     return [first + timedelta(days=n) for n in range((last - first).days + 1)]
+
+
+def _is_current(saved_at: datetime, final_from: date, now: datetime) -> bool:
+    """Is a saved answer good enough, or could a newer one say more?
+
+    Answers saved from `final_from` on no longer change. Others are asked for again after
+    some hours and on a new day, but not on every test: each call counts against a daily
+    limit, and the one for expired options can be as low as ten.
+    """
+    saved, now = saved_at.astimezone(IST), now.astimezone(IST)
+    return saved.date() >= final_from or (saved.date() == now.date() and now - saved < _ASK_AGAIN)
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,12 +186,23 @@ class History:
     """Reads prices from memory, then from the database, then from the source.
 
     Safe to use from several threads. If two need the same thing, one waits for the other.
+    With `offline`, nothing is downloaded, and NotSaved is raised where that would be needed.
     """
 
-    def __init__(self, engine: Engine, source: Source, today: date) -> None:
+    def __init__(
+        self,
+        engine: Engine,
+        source: Source,
+        today: date,
+        *,
+        offline: bool = False,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
         self._engine = engine
         self.source = source
         self._today = today  # not finished, so never used
+        self.offline = offline
+        self._clock = clock
         self._lock = threading.Lock()
         self._days: OrderedDict[tuple[str, date], DayPrices] = OrderedDict()
         self._lists: dict[str, list[Any]] = {}
@@ -199,7 +228,7 @@ class History:
         items = self._list(
             name,
             lambda: [day.isoformat() for day in self.source.expiries(underlying, first, last)],
-            finished=last < self._today,
+            until=last,
         )
         return [date.fromisoformat(item) for item in items]
 
@@ -213,32 +242,40 @@ class History:
             options = self.source.contracts(underlying, expiry, monthly=monthly)
             return [option.as_json() for option in options]
 
-        items = self._list(f"{underlying} {expiry}", ask, finished=expiry < self._today)
+        items = self._list(f"{underlying} {expiry}", ask, until=expiry)
         return [Option.from_json(item) for item in items]
 
-    def _list(self, name: str, ask: Any, *, finished: bool) -> list[Any]:
+    def _list(self, name: str, ask: Any, *, until: date) -> list[Any]:
+        """`until` is the last day on which the list can change."""
         with self._only_one(name):
-            return self._list_now(name, ask, finished=finished)
+            return self._list_now(name, ask, until)
 
-    def _list_now(self, name: str, ask: Any, *, finished: bool) -> list[Any]:
+    def _list_now(self, name: str, ask: Any, until: date) -> list[Any]:
         with self._lock:
             if name in self._lists:
                 return self._lists[name]
         with Session(self._engine) as session:
             row = session.get(PastList, (self.source.name, name))
-            items: list[Any] | None = row.items if row else None
+            items: list[Any] | None = None
+            if row is not None:
+                # An empty list can also mean that it was not published yet.
+                wait = timedelta(days=1) if row.items else _MAY_COME_LATE
+                items = (
+                    row.items if _is_current(row.saved_at, until + wait, self._clock()) else None
+                )
         if items is None:
             self._count_download()
             items = ask()
             assert items is not None
-            if finished:
-                with Session(self._engine) as session:
-                    session.execute(
-                        insert(PastList)
-                        .values(source=self.source.name, name=name, items=items)
-                        .on_conflict_do_nothing()
+            with Session(self._engine) as session:
+                session.execute(
+                    insert(PastList)
+                    .values(source=self.source.name, name=name, items=items, saved_at=self._clock())
+                    .on_conflict_do_update(
+                        constraint="pk_past_lists", set_={"items": items, "saved_at": self._clock()}
                     )
-                    session.commit()
+                )
+                session.commit()
         with self._lock:
             self._lists[name] = items
         return items
@@ -250,6 +287,8 @@ class History:
     def _count_download(self) -> None:
         if self.stopped.is_set():
             raise Stopped
+        if self.offline:
+            raise NotSaved("These prices are not downloaded yet")
         with self._lock:
             self.downloads += 1
 
@@ -270,19 +309,30 @@ class History:
                     self._days.move_to_end((symbol, day))
                     found[day] = saved
         if len(found) < len(wanted):
-            found |= self._load(symbol, [day for day in wanted if day not in found])
+            missing = [day for day in wanted if day not in found]
+            found |= self._load([symbol], missing).get(symbol, {})
         while missing := [day for day in wanted if day not in found]:
             self._count_download()
             fetched = self.source.fetch(symbol, missing[0], missing[-1], expiry)
             fetched = {day: prices for day, prices in fetched.items() if day < self._today}
             if missing[0] not in fetched:
                 raise HistoryError(f"{symbol}: {missing[0]} was not included in the answer")
-            # An empty answer for a recent day may only mean that it is not published yet.
-            settled = self._today - _MAY_COME_LATE
-            self._save(symbol, {d: p for d, p in fetched.items() if len(p) or d < settled})
+            self._save(symbol, fetched)
             found |= fetched
             self._remember(symbol, fetched)
         return {day: found[day] for day in wanted}
+
+    def preload(self, options: Iterable[Option], first: date, last: date) -> None:
+        """Read what is saved of many contracts at once, which is much faster than singly."""
+        days = each_day(first, min(last, self.last_day))
+        with self._lock:
+            symbols = {
+                option.symbol
+                for option in options
+                if any((option.symbol, day) not in self._days for day in days)
+            }
+        if symbols:
+            self._load(symbols, days)
 
     def _remember(self, symbol: str, days: dict[date, DayPrices]) -> None:
         with self._lock:
@@ -291,11 +341,14 @@ class History:
             while len(self._days) > _KEPT_IN_MEMORY:
                 self._days.popitem(last=False)
 
-    def _load(self, symbol: str, days: list[date]) -> dict[date, DayPrices]:
+    def _load(self, symbols: Iterable[str], days: list[date]) -> dict[str, dict[date, DayPrices]]:
+        loaded: dict[str, dict[date, DayPrices]] = defaultdict(dict)
         with Session(self._engine) as session:
             rows = session.execute(
                 select(
+                    PastPrices.symbol,
                     PastPrices.day,
+                    PastPrices.saved_at,
                     PastPrices.minutes,
                     PastPrices.open,
                     PastPrices.high,
@@ -303,25 +356,41 @@ class History:
                     PastPrices.close,
                 ).where(
                     PastPrices.source == self.source.name,
-                    PastPrices.symbol == symbol,
+                    PastPrices.symbol.in_(symbols),
                     PastPrices.day.in_(days),
                 )
             )
-            loaded = {row[0]: DayPrices(*row[1:]) for row in rows}
-        self._remember(symbol, loaded)
+            for row in rows:
+                # A recent day without prices may only not be published yet.
+                if row.minutes or _is_current(
+                    row.saved_at, row.day + _MAY_COME_LATE, self._clock()
+                ):
+                    loaded[row.symbol][row.day] = DayPrices(
+                        row.minutes, row.open, row.high, row.low, row.close
+                    )
+        for symbol, found in loaded.items():
+            self._remember(symbol, found)
         return loaded
 
     def _save(self, symbol: str, days: dict[date, DayPrices]) -> None:
         if not days:
             return
+        statement = insert(PastPrices)
+        columns = ("minutes", "open", "high", "low", "close", "saved_at")
         with Session(self._engine) as session:
             session.execute(
-                insert(PastPrices).on_conflict_do_nothing(),
+                statement.on_conflict_do_update(
+                    constraint="pk_past_prices",
+                    set_={name: statement.excluded[name] for name in columns},
+                    # Prices are never replaced, only a day that had none so far.
+                    where=func.cardinality(PastPrices.minutes) == 0,
+                ),
                 [
                     {
                         "source": self.source.name,
                         "symbol": symbol,
                         "day": day,
+                        "saved_at": self._clock(),
                         "minutes": prices.minutes.tolist(),
                         "open": prices.open.tolist(),
                         "high": prices.high.tolist(),

@@ -396,17 +396,7 @@ class Backtest:
 
     def settle(self, option: Option) -> tuple[float, float]:
         """Return an option's value at expiry, and the underlying's price it is based on."""
-        # Both exchanges use the average of the last 30 minutes.
-        prices = self._spots[option.expiry]
-        end = option.expires_at - midnight(option.expiry)
-        last = prices.close[(prices.minutes >= end - 30) & (prices.minutes < end)]
-        if not len(last):
-            raise Missing(f"No {self._underlying} prices at expiry")
-        spot = float(last.mean())
-        if option.settlement is not None:
-            return option.settlement, spot
-        gain = spot - option.strike if option.kind == "CE" else option.strike - spot
-        return max(gain, 0.0), spot
+        return settle(option, self._spots[option.expiry])
 
 
 @dataclass(slots=True)
@@ -628,6 +618,23 @@ class Replay:
         )
 
 
+def settle(option: Option, spots: DayPrices) -> tuple[float, float]:
+    """Return an option's value at expiry, and the underlying's price it is based on.
+
+    `spots` are the underlying's prices on its last day.
+    """
+    # Both exchanges use the average of the last 30 minutes.
+    end = option.expires_at - midnight(option.expiry)
+    last = spots.close[(spots.minutes >= end - 30) & (spots.minutes < end)]
+    if not len(last):
+        raise Missing(f"No {option.underlying} prices at expiry")
+    spot = float(last.mean())
+    if option.settlement is not None:
+        return option.settlement, spot
+    gain = spot - option.strike if option.kind == "CE" else option.strike - spot
+    return max(gain, 0.0), spot
+
+
 def _at(day: date, moment: time) -> int:
     return midnight(day) + moment.hour * 60 + moment.minute
 
@@ -637,7 +644,12 @@ def _name(option: Option) -> str:
 
 
 def _as_payoff(leg: _Open) -> payoff.Leg:
-    option, result = leg.option, leg.result
+    result = leg.result
+    return as_payoff(leg.option, result.sign * result.units, result.opened_price)
+
+
+def as_payoff(option: Option, units: float, price: float) -> payoff.Leg:
+    """Describe a holding to the code that works out margins. `units` is negative if sold."""
     underlying: Underlying = option.underlying
     contract = Contract(
         id=0,
@@ -657,5 +669,4 @@ def _as_payoff(leg: _Open) -> payoff.Leg:
         trading_session=None,
         blocked=None,
     )
-    quantity = Decimal(str(result.sign * result.units))
-    return payoff.Leg(contract, quantity, Decimal(str(result.opened_price)))
+    return payoff.Leg(contract, Decimal(str(units)), Decimal(str(price)))

@@ -24,6 +24,7 @@ from trading.orders.models import AccountKind
 from trading.sandbox import server as sandbox_server
 from trading.scanner import service as scanner
 from trading.signals import worker as signals
+from trading.simulator import service as simulator
 
 
 def _create_user(email: str) -> int:
@@ -79,6 +80,7 @@ def main() -> int:
     commands.add_parser("risk-monitor", help="watch open trades and enforce limits until stopped")
 
     commands.add_parser("backtester", help="run backtests until stopped")
+    commands.add_parser("simulator", help="download prices for the simulator until stopped")
     commands.add_parser("strategy-runner", help="trade strategies until stopped")
     commands.add_parser("signal-worker", help="act on TradingView alerts until stopped")
 
@@ -108,6 +110,8 @@ def main() -> int:
         scanner.main(get_engine())
     elif args.command == "backtester":
         backtests.main(get_engine())
+    elif args.command == "simulator":
+        simulator.main(get_engine())
     elif args.command == "signal-worker":
         signals.main(get_engine())
     elif args.command == "sandbox":

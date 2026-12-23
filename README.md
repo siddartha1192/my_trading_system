@@ -9,6 +9,7 @@ One system for trading and analysis across Fyers, Zerodha, Kotak Neo and Delta E
 - **Stock scanner:** technical filters over every NSE share, with alerts and a test on past prices.
 - **Order engine:** paper trading at live prices and Delta's testnet, with multi-leg orders, a queue that survives crashes, risk limits and a kill switch. Paper trading is tested on Delta's live prices. **Real testnet orders and Indian prices are not tested yet**, because both need your logins.
 - **Option backtesting:** a strategy builder, minute-by-minute replay with charges and slippage, and reports. BTC and ETH use Delta's real past prices. **Indian options are tested only against a simulated Fyers**, and need your login.
+- **Option simulator:** go back to any past minute, build a position from the option chain, and move the clock to see what happens. Tested on Delta's real past prices. **Indian options are tested only on simulated recordings.**
 - **TradingView alerts:** an alert opens, turns or closes a share, future, option or saved option strategy on one or more accounts. Tested through the web address on Delta's live prices, and against a simulated Fyers. **No alert from TradingView itself has been received yet.**
 - **Strategy lab with AI:** describe a strategy or paste one you have, test it, find its best inputs, and trade it on paper or live. Tests and paper trading ran on Delta's real prices, and on NSE shares, Nifty and Bank Nifty with a simulated Fyers. **The AI has only been tested against a simulated service**, because it needs your key.
 - **Risk reports:** what a market jump would cost now, Greeks, Value at Risk, how much of each limit is used, and a report for every day. Checked by calculating the same figures separately, on simulated NSE positions and on Delta's live prices. **No daily report has been compared with a real contract note yet.**
@@ -142,6 +143,21 @@ You can skip steps 1 to 3 with an example or your own Python code.
 - **Closing auction.** Since 7 December 2026, normal trading in shares ends at 15:30, and shares with futures have [a closing auction until 15:45](https://fyers.in/notice-board/revision-in-closing-auction-session-cas-timings-and-derivatives-trading-hours). This system does not trade shares in the auction. Futures and options trade until 15:45, and index contracts until 15:30 on their last day.
 - **Moving to the next month.** On the last day of a future, from 14:45, a strategy or alert that holds it closes it and opens the next month's on the same side. If the new trade is not allowed at that moment, the old one is left to end.
 - **Delivery.** Futures and options on shares end in shares, not in money. From 15:00 on their last day the system closes them and opens no new ones, and tells you.
+
+## Practise in the option simulator
+
+Open **Simulator** and pick a day and time. BTC and ETH work without a login.
+
+1. Press **B** or **S** beside an option, or add a ready-made strategy such as an iron condor.
+2. Move the clock with the buttons, or press **Play**.
+3. Close single positions, switch them on and off, change their lots, or add others at a later time.
+
+- **Payoff:** profit at expiry and now, breakevens, chance of profit, estimated margin and the usual range (σ). Move the date and volatility to see what they would do.
+- **Also shown:** Greeks, profit over time, the straddle price, and open interest with max pain on recorded days.
+- **No peeking.** Nothing from after the time shown is used.
+- **Prices are downloaded once.** The first look at a BTC day takes about 5 to 10 seconds. After that, moving the clock and changing positions downloads nothing.
+- **Indian days** that this system recorded need no login and no download. Other days come from Fyers, with the same limits as [backtests](#backtest-an-option-strategy).
+- **Save** keeps a setup under a name.
 
 ## Backtest an option strategy
 
@@ -307,6 +323,8 @@ deploy/check-sandbox.sh
 - Entries of a lab strategy that wait at a price (`long_at`, `short_at`) are watched by this system every few seconds and then sent as an order. They do not wait at the exchange, so live fills can be worse than in a test, which fills them at their price, and a touch of a second or two can be missed. You get an alert when that happens.
 - In the strategy lab, futures are tested on the price of their share or index, funding payments of crypto perpetuals are left out, and Zerodha's and Kotak's depository charge on selling shares is not counted.
 - Stop losses are watched by this system, not placed at the broker.
+- The simulator fills every trade at the last price, without slippage. It shows past days only, not today, and follows a position for up to 60 days. Open interest is known only for Indian days that this system recorded, which are those of the nearest two expiries.
+- Running strategies share their calls for Indian prices, but Fyers' Standard plan may still be too small for a whole day with open trades. The system stops itself at 4,500 calls a day, and stops cannot be watched after that. Use Prime for live Indian options.
 - Backtests are not yet compared with AlgoTest.
 - Backtests cover options on indices, BTC and ETH only. There are no share options or futures legs. For entries based on indicators, use the strategy lab.
 - BTC and ETH backtests use Delta's calculated mark price, not trades. Its exact fee at expiry could not be confirmed, so the usual fee is charged.
