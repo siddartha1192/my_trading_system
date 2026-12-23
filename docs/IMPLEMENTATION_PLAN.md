@@ -214,7 +214,7 @@ I recommend keeping 1-minute candles as well as 3-minute. You can build 3, 5 or 
 |---|---|
 | Accounts | `users`, `broker_accounts`, `broker_sessions` |
 | Instruments | `instruments`, `broker_symbols`, `contract_specs`, `trading_calendar` |
-| Market data | `candles_1m`, `candles_3m`, `option_snapshots` |
+| Market data | `candles_1m`, `candles_3m`, `option_snapshots`, `live_quotes` |
 | Strategies | `strategies`, `strategy_versions`, `strategy_runs`, `signals` |
 | Orders | `order_groups`, `orders`, `order_events`, `fills`, `positions` |
 | Risk | `risk_limits`, `risk_snapshots`, `halts` (kill switch); check results are saved with each order |
@@ -329,7 +329,17 @@ A past option chain with a clock, for practising by hand. The code is in `backen
 
 Fixed with it: tests on past prices asked the broker again on every run for days without trading and for lists of contracts that had not expired. These answers are now kept for 6 hours, and for good once they are final. Running strategies shared no price calls, so each one added about 20 a minute. They now share them.
 
-**Still to do:** the Fyers Standard plan can run out of calls during a day with open trades. Taking the prices of held options from the live feed (`feed`) instead of asking for them would solve that.
+### Watching open trades with the live feed
+
+Asking Fyers for the prices of open trades every few seconds could use up the Standard plan's calls before the day was over, and then stops were not watched. Now the risk monitor, running strategies and the strategy lab name what they watch in `live_quotes`, `feed` streams it and writes its price there twice a second, and nobody has to ask.
+
+A price from the feed is used only when it is sure:
+
+- **The feed is alive.** It must have received something in the last 5 seconds. The indices trade every second.
+- **The contract is alive.** If the feed has not mentioned it for a minute, one ordinary call checks it. If the two differ, the feed's price is not used until it moves again.
+- **It is from this connection.** After a break, a price counts only once the feed has sent it again.
+
+In every other case Fyers is asked, as before. Open trades take up to half of the plan's symbols, before the watchlist. The last 500 calls of a day on the Standard plan (10,000 on Prime) are kept for open trades and orders, so option chains and market scans stop first.
 
 ### Built after Phase 4: running on paper
 

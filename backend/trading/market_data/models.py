@@ -165,3 +165,25 @@ class FeedStatus(Base):
     subscribed: Mapped[int] = mapped_column(default=0)
     left_out: Mapped[int] = mapped_column(default=0)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Everything in `live_quotes` is right as of this moment. Old or empty: do not use it.
+    quotes_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class LiveQuote(Base):
+    """The latest price of something that is being watched, straight from the live feed.
+
+    A reader adds the name, and the feed fills in the rest. See `live_quotes.py`.
+    """
+
+    __tablename__ = "live_quotes"
+
+    symbol: Mapped[str] = mapped_column(String(80), primary_key=True)  # as Fyers names it
+    wanted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    since: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    price: Mapped[Decimal | None] = mapped_column(Price)  # of the last trade
+    bid: Mapped[Decimal | None] = mapped_column(Price)
+    ask: Mapped[Decimal | None] = mapped_column(Price)
+    volume: Mapped[int | None] = mapped_column(BigInteger)  # today; empty for an index
+    # When the feed last mentioned it. Empty: not on the present connection.
+    heard_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

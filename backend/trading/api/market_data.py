@@ -10,9 +10,13 @@ from trading.api.deps import CurrentUser, Db
 from trading.api.instruments import InstrumentOut
 from trading.core.audit import record
 from trading.core.config import IST
+from trading.fyers import connection
+from trading.fyers.connection import PLANS
+from trading.fyers.models import ApiPace
 from trading.instruments.models import Broker, BrokerSymbol, Instrument, LinkStatus
 from trading.market_data.calendar import missed_days
 from trading.market_data.jobs import queue_import, queue_repair
+from trading.market_data.live_quotes import count_streamed
 from trading.market_data.models import (
     Candle,
     CandleCheck,
@@ -40,6 +44,7 @@ class FeedOut(BaseModel):
     last_data_at: datetime | None = None
     subscribed: int = 0
     left_out: int = 0
+    for_trades: int = 0  # prices it supplies to whoever watches open trades
 
 
 class CheckOut(BaseModel):
@@ -60,8 +65,16 @@ class FailedDownload(BaseModel):
     error: str | None
 
 
+class CallsOut(BaseModel):
+    """What Fyers was asked today, and where we stop."""
+
+    today: int
+    limit: int
+
+
 class DataStatus(BaseModel):
     feed: FeedOut
+    calls: CallsOut | None  # None before Fyers is set up
     last_option_snapshot: datetime | None
     downloads_waiting: int
     downloads_failed: list[FailedDownload]
@@ -94,6 +107,17 @@ class CandleOut(BaseModel):
     oi: int | None
 
 
+def _calls(db: Db) -> CallsOut | None:
+    setup, pace = connection.get(db), db.get(ApiPace, Broker.FYERS)
+    if setup is None:
+        return None
+    is_today = pace is not None and pace.day == datetime.now(IST).date()
+    return CallsOut(
+        today=pace.day_count if pace is not None and is_today else 0,
+        limit=PLANS[setup.plan].calls_per_day,
+    )
+
+
 @router.get("/status")
 def data_status(db: Db) -> DataStatus:
     saved = db.get(FeedStatus, Broker.FYERS)
@@ -105,6 +129,7 @@ def data_status(db: Db) -> DataStatus:
         )
     else:
         feed = FeedOut.model_validate(saved, from_attributes=True)
+        feed.for_trades = count_streamed(db, datetime.now(UTC)) if feed.state == "live" else 0
     failed = db.execute(
         select(Instrument.name, HistoryJob.from_day, HistoryJob.to_day, HistoryJob.error)
         .join(Instrument, Instrument.id == HistoryJob.instrument_id)
@@ -115,6 +140,7 @@ def data_status(db: Db) -> DataStatus:
     check = db.scalar(select(CandleCheck).order_by(CandleCheck.day.desc()).limit(1))
     return DataStatus(
         feed=feed,
+        calls=_calls(db),
         last_option_snapshot=db.scalar(select(func.max(OptionSnapshot.ts))),
         downloads_waiting=db.scalar(
             select(func.count()).select_from(HistoryJob).where(HistoryJob.status == "waiting")

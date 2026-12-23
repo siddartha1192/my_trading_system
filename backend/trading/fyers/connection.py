@@ -31,6 +31,8 @@ class Plan:
     bulk_calls_per_day: int
     # How often the whole market is quoted, 50 shares to a call.
     minutes_between_sweeps: int
+    # The last calls of a day are only for open trades and orders.
+    kept_for_trades: int = 0
 
 
 PLANS = {
@@ -40,6 +42,7 @@ PLANS = {
         calls_per_day=4_500,
         bulk_calls_per_day=1_900,
         minutes_between_sweeps=30,
+        kept_for_trades=500,
     ),
     "prime": Plan(
         symbols=5_000,
@@ -47,6 +50,7 @@ PLANS = {
         calls_per_day=450_000,
         bulk_calls_per_day=400_000,
         minutes_between_sweeps=3,
+        kept_for_trades=10_000,
     ),
 }
 

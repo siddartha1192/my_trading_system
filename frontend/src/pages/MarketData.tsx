@@ -161,6 +161,9 @@ function Status() {
             <span className={`tag ${tone}`}>{label}</span>
           </p>
           {feed.state === "live" && <p>{formatCount(feed.subscribed)} instruments</p>}
+          {feed.for_trades > 0 && (
+            <p className="small">{formatCount(feed.for_trades)} of them for open trades</p>
+          )}
           {feed.detail && <p className="small">{feed.detail}</p>}
           {feed.left_out > 0 && (
             <p className="small bad-text">
@@ -182,6 +185,12 @@ function Status() {
         </article>
         <article className="card">
           <h3>Past data</h3>
+          {status.data.calls && (
+            <p className={status.data.calls.today >= 0.9 * status.data.calls.limit ? "bad-text" : ""}>
+              {formatCount(status.data.calls.today)} of {formatCount(status.data.calls.limit)} Fyers
+              calls used today
+            </p>
+          )}
           <p>
             {status.data.downloads_waiting
               ? `${formatCount(status.data.downloads_waiting)} downloads waiting`

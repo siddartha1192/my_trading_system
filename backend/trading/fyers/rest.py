@@ -37,15 +37,20 @@ class BulkLimitReached(LimitReached):
     """Downloads of old data must wait for tomorrow. Live work can continue."""
 
 
-def wait_for_turn(engine: Engine, plan: Plan, *, bulk: bool = False) -> None:
+def wait_for_turn(
+    engine: Engine, plan: Plan, *, bulk: bool = False, for_trades: bool = True
+) -> None:
     """Block until this call may be made.
 
     Calls are spaced evenly, which satisfies the per-second and per-minute limits however
     Fyers measures them. The schedule is in the database, so restarts and other processes
-    are counted. `bulk` marks downloads of old data, which leave calls for live work.
+    are counted. `bulk` marks downloads of old data, which leave calls for live work. Live
+    work that is not `for_trades` leaves the last calls of the day for those that are.
     """
     today = datetime.now(IST).date()
     limit = plan.bulk_calls_per_day if bulk and is_trading_day(today) else plan.calls_per_day
+    if not for_trades:
+        limit = min(limit, plan.calls_per_day - plan.kept_for_trades)
     with engine.begin() as connection:
         delay, count = connection.execute(
             text("""
@@ -66,6 +71,8 @@ def wait_for_turn(engine: Engine, plan: Plan, *, bulk: bool = False) -> None:
             connection.rollback()  # the call is not made, so it is not counted
             if bulk:
                 raise BulkLimitReached("Old data can continue tomorrow")
+            if not for_trades:
+                raise LimitReached("The last Fyers calls of today are kept for open trades")
             raise LimitReached("Today's share of Fyers calls is used up")
         if delay > _LONGEST_WAIT:
             connection.rollback()
@@ -83,14 +90,15 @@ def _back_off(engine: Engine) -> None:
 
 
 class FyersRest:
-    def __init__(self, engine: Engine, client: httpx.Client) -> None:
+    def __init__(self, engine: Engine, client: httpx.Client, *, for_trades: bool = True) -> None:
         self._engine = engine
         self._client = client
+        self._for_trades = for_trades
 
     def _get(
         self, login: Login, path: str, params: dict[str, str], *, bulk: bool = False
     ) -> dict[str, Any]:
-        wait_for_turn(self._engine, login.plan, bulk=bulk)
+        wait_for_turn(self._engine, login.plan, bulk=bulk, for_trades=self._for_trades)
         try:
             response = self._client.get(
                 f"{DATA}{path}",

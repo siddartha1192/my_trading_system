@@ -105,6 +105,8 @@ class Quote:
     low: Decimal | None
     volume: int | None  # total for the day; None for an index
     traded_at: int
+    bid: Decimal | None = None  # zero if nobody offers; None for an index
+    ask: Decimal | None = None
 
 
 @dataclass(slots=True)
@@ -121,13 +123,16 @@ class _Topic:
         if price is None or moment is None or price <= 0 or moment <= 0:
             return None
         high, low = values.get("high"), values.get("low")
+        is_stock = self.fields is _STOCK_FIELDS
         return Quote(
             topic=self.name,
             price=price / self.divisor,
             high=high / self.divisor if high else None,
             low=low / self.divisor if low else None,
-            volume=values.get("volume", 0) if self.fields is _STOCK_FIELDS else None,
+            volume=values.get("volume", 0) if is_stock else None,
             traded_at=moment,
+            bid=values.get("bid", 0) / self.divisor if is_stock else None,
+            ask=values.get("ask", 0) / self.divisor if is_stock else None,
         )
 
 
