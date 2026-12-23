@@ -1,9 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChartNoAxesCombined, OctagonX, Plus, Wallet } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { Link } from "react-router";
 
 import { type Account, api, type Halt, type Trade } from "../api";
-import { formatGain, formatMoney, formatPrice, formatTime, gainClass, trimNumber } from "../format";
+import {
+  formatGain,
+  formatMoney,
+  formatPrice,
+  formatShort,
+  formatTime,
+  gainClass,
+  trimNumber,
+} from "../format";
+import { Badge, Empty, type Hue, Meter, Title, TradingNav } from "../ui";
 
 export const ACCOUNT_KINDS: Record<Account["kind"], string> = {
   paper: "Paper",
@@ -12,6 +22,15 @@ export const ACCOUNT_KINDS: Record<Account["kind"], string> = {
   fyers_live: "Fyers, real money",
   zerodha_live: "Zerodha, real money",
   kotak_live: "Kotak Neo, real money",
+};
+
+const BROKER_HUES: Record<Account["kind"], Hue> = {
+  paper: "sky",
+  delta_testnet: "teal",
+  delta_live: "orange",
+  fyers_live: "blue",
+  zerodha_live: "amber",
+  kotak_live: "fuchsia",
 };
 
 export const useAccounts = () =>
@@ -33,14 +52,8 @@ export function Trading() {
   return (
     <>
       <div className="heading">
-        <h1>Trading</h1>
-        <nav className="subnav" aria-label="Trading">
-          <Link to="/trading/new">New order</Link>
-          <Link to="/signals">TradingView</Link>
-          <Link to="/trading/strategies">Running strategies</Link>
-          <Link to="/trading/orders">Orders</Link>
-          <Link to="/trading/accounts">Accounts and limits</Link>
-        </nav>
+        <Title>Trading</Title>
+        <TradingNav />
       </div>
       {accounts.data &&
         (live.length === 0 ? (
@@ -56,27 +69,64 @@ export function Trading() {
         <p className="notice bad">Accounts are unavailable. {accounts.error.message}</p>
       )}
       {accounts.data?.length === 0 && (
-        <p className="notice">
-          Start by <Link to="/trading/accounts">adding a paper account</Link>.
-        </p>
+        <Empty
+          icon={Wallet}
+          title="Start with a paper account"
+          actions={
+            <Link to="/trading/accounts" className="button">
+              Add an account
+            </Link>
+          }
+        >
+          It trades at live prices with practice money, so nothing can be lost.
+        </Empty>
       )}
       {accounts.data && accounts.data.length > 0 && (
         <>
           <KillSwitch accounts={accounts.data} />
-          <section className="grid" aria-label="Accounts">
+          <section className="grid accounts" aria-label="Accounts">
             {accounts.data
               .filter((account) => account.is_active)
               .map((account) => (
                 <AccountCard key={account.id} account={account} />
               ))}
+            <Link to="/trading/accounts" className="add-card">
+              <Badge icon={Plus} />
+              Add an account
+            </Link>
           </section>
           <section>
-            <h2>Open trades</h2>
+            <h2>
+              Open trades
+              {open.data && open.data.length > 0 && (
+                <span className="count">{open.data.length}</span>
+              )}
+            </h2>
             {open.isError && (
               <p className="notice bad">Trades are unavailable. {open.error.message}</p>
             )}
-            {open.data?.length === 0 && <p className="muted">Nothing is open.</p>}
-            <div className="stack">
+            {open.data?.length === 0 && (
+              <Empty
+                icon={ChartNoAxesCombined}
+                title="Nothing is open"
+                actions={
+                  <>
+                    <Link to="/trading/new" className="button">
+                      New order
+                    </Link>
+                    <Link to="/lab" className="button quiet">
+                      Write a strategy
+                    </Link>
+                    <Link to="/signals" className="button quiet">
+                      Connect TradingView
+                    </Link>
+                  </>
+                }
+              >
+                Trades appear here as soon as they fill, with their result and stop loss.
+              </Empty>
+            )}
+            <div className="stack" style={{ marginTop: "0.75rem" }}>
               {open.data?.map((trade) => (
                 <OpenTrade key={trade.id} trade={trade} accounts={accounts.data} />
               ))}
@@ -116,10 +166,14 @@ function KillSwitch({ accounts }: { accounts: Account[] }) {
   const target = scope ? nameOf(Number(scope)) : "every account";
   const problem = stop.error ?? resume.error ?? halts.error;
   return (
-    <section className="card">
-      <h2>Kill switch</h2>
+    <section className="card kill-switch">
+      <Badge icon={OctagonX} />
+      <div>
+        <h2>Kill switch</h2>
+        <p className="muted small">Stops trading at once, by hand.</p>
+      </div>
       {halts.data?.map((halt) => (
-        <div className="notice bad kill" key={halt.id} style={{ marginBottom: "0.5rem" }}>
+        <div className="notice bad kill" key={halt.id}>
           <div style={{ flex: "1 1 20rem" }}>
             <strong>{LEVELS[halt.level]}</strong> for{" "}
             {halt.strategy ?? (halt.account_id ? nameOf(halt.account_id) : "every account")}
@@ -184,12 +238,22 @@ function KillSwitch({ accounts }: { accounts: Account[] }) {
 function AccountCard({ account }: { account: Account }) {
   const money = account.currency;
   const { limits } = account;
+  const lost = Math.max(0, -Number(account.day_pnl));
+  const drawdown = Number(account.drawdown_pct);
   const dayLimit = (Number(account.equity) * Number(limits.day_loss_pct)) / 100;
   const marginShare = (Number(account.margin) * 100) / Math.max(Number(account.equity), 1);
   return (
-    <article className="card">
+    <article className={`card account-card hue-${BROKER_HUES[account.kind]} ${account.is_live ? "real" : ""}`}>
       <div className="heading">
-        <h3>{account.name}</h3>
+        <div>
+          <Badge icon={Wallet} />
+          <div>
+            <h3>{account.name}</h3>
+            <p className={`small ${account.is_live ? "bad-text" : "muted"}`}>
+              {ACCOUNT_KINDS[account.kind]}
+            </p>
+          </div>
+        </div>
         {account.problems.length > 0 ? (
           <span className="tag bad">Paused</span>
         ) : account.worker_running ? (
@@ -198,33 +262,41 @@ function AccountCard({ account }: { account: Account }) {
           <span className="tag warn">Starting</span>
         )}
       </div>
-      <p className={`small ${account.is_live ? "bad-text" : "muted"}`}>
-        {ACCOUNT_KINDS[account.kind]}
-      </p>
       <div className="figure">{formatMoney(account.equity, money)}</div>
       <p>
-        <span className={gainClass(account.day_pnl)}>{formatGain(account.day_pnl, money)}</span>{" "}
+        <strong className={gainClass(account.day_pnl)}>
+          {formatGain(account.day_pnl, money)}
+        </strong>{" "}
         <span className="muted">today</span>
         {account.is_stale && <span className="bad-text small"> (some prices are old)</span>}
       </p>
-      <dl className="small">
-        <dt>Stops at</dt>
-        <dd>{formatMoney(String(-dayLimit), money)} today</dd>
-        <dt>Margin</dt>
-        <dd>
-          {marginShare.toFixed(1)}% of {trimNumber(limits.margin_used_pct)}%
-        </dd>
-        <dt>Drawdown</dt>
-        <dd>
-          {Number(account.drawdown_pct).toFixed(1)}% of {trimNumber(limits.drawdown_stop_pct)}%
-        </dd>
-      </dl>
       {account.problems.map((problem) => (
         <p className="bad-text small" key={problem.code}>
           {problem.message}
           {problem.code === "difference" && <AcceptBroker account={account} />}
         </p>
       ))}
+      <div className="uses">
+        <div>
+          <span className="muted">Stops at</span>
+          <strong>{formatShort(-dayLimit, money)} today</strong>
+          <Meter share={lost / Math.max(dayLimit, 0.01)} />
+        </div>
+        <div>
+          <span className="muted">Margin</span>
+          <strong>
+            {marginShare.toFixed(1)}% of {trimNumber(limits.margin_used_pct)}%
+          </strong>
+          <Meter share={marginShare / Number(limits.margin_used_pct)} />
+        </div>
+        <div>
+          <span className="muted">Drawdown</span>
+          <strong>
+            {drawdown.toFixed(1)}% of {trimNumber(limits.drawdown_stop_pct)}%
+          </strong>
+          <Meter share={drawdown / Number(limits.drawdown_stop_pct)} />
+        </div>
+      </div>
     </article>
   );
 }
@@ -246,10 +318,17 @@ function AcceptBroker({ account }: { account: Account }) {
   );
 }
 
-const quantity = (value: string) => {
-  const text = trimNumber(value);
-  return text.startsWith("-") ? `Sold ${text.slice(1)}` : text === "0" ? "Closed" : `Bought ${text}`;
-};
+function Holding({ quantity }: { quantity: string }) {
+  const text = trimNumber(quantity);
+  if (text === "0") return <span className="muted">Closed</span>;
+  const isSold = text.startsWith("-");
+  return (
+    <>
+      <span className={`side ${isSold ? "sell" : "buy"}`}>{isSold ? "Sold" : "Bought"}</span>
+      {isSold ? text.slice(1) : text}
+    </>
+  );
+}
 
 function OpenTrade({ trade, accounts }: { trade: Trade; accounts: Account[] }) {
   const queryClient = useQueryClient();
@@ -280,7 +359,7 @@ function OpenTrade({ trade, accounts }: { trade: Trade; accounts: Account[] }) {
           </p>
         </div>
         <div style={{ textAlign: "right" }}>
-          <strong className={gainClass(trade.pnl)}>{formatGain(trade.pnl, money)}</strong>
+          <span className={`result ${gainClass(trade.pnl)}`}>{formatGain(trade.pnl, money)}</span>
           <p className="muted small">after {formatMoney(trade.fees, money)} fees</p>
         </div>
       </div>
@@ -302,7 +381,9 @@ function OpenTrade({ trade, accounts }: { trade: Trade; accounts: Account[] }) {
               {trade.positions.map((position) => (
                 <tr key={position.instrument_id}>
                   <td className="code">{position.instrument}</td>
-                  <td>{quantity(position.quantity)}</td>
+                  <td className="time">
+                    <Holding quantity={position.quantity} />
+                  </td>
                   <td className="number">{formatPrice(position.average_price)}</td>
                   <td className="number">{position.mark ? formatPrice(position.mark) : "–"}</td>
                   <td className={`number ${gainClass(position.pnl)}`}>

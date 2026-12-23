@@ -20,6 +20,7 @@ import {
   todayInIndia,
   WEEKDAYS,
 } from "../format";
+import { Back, Loading, Title } from "../ui";
 import { PriceSource, RUN_STATUS, useBacktestOptions } from "./Backtests";
 
 type Draft = StrategyDefinition;
@@ -62,7 +63,7 @@ export function StrategyEditor() {
       </p>
     );
   }
-  if (!options.data || (id !== "new" && !saved.data)) return <p className="muted">Loading…</p>;
+  if (!options.data || (id !== "new" && !saved.data)) return <Loading />;
 
   const on = options.data.underlyings.find((item) => item.key === (search.get("on") ?? "NIFTY"));
   const template = on?.templates[Number(search.get("template") ?? -1)];
@@ -184,10 +185,8 @@ function Editor({
   const problem = save.error ?? remove.error;
   return (
     <>
-      <p>
-        <Link to="/backtests">All strategies</Link>
-      </p>
-      <h1>{saved ? saved.name : "New strategy"}</h1>
+      <Back to="/backtests">All strategies</Back>
+      <Title>{saved ? saved.name : "New strategy"}</Title>
       <form onSubmit={submit}>
         <div className="fields">
           <label>
@@ -439,7 +438,11 @@ function Editor({
           <button value="save" className="quiet" disabled={save.isPending}>
             Save only
           </button>
-          {saved && <Link to={`/backtests/${saved.id}/start`}>Run it by itself</Link>}
+          {saved && (
+            <Link className="button quiet" to={`/backtests/${saved.id}/start`}>
+              Run it by itself
+            </Link>
+          )}
           {saved && (
             <button
               type="button"

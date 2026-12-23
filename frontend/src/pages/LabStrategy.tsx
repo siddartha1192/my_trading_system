@@ -10,6 +10,7 @@ import {
   type LabVersion,
 } from "../api";
 import { formatChange, formatCount, formatDate, formatTime } from "../format";
+import { Back, Loading, Title } from "../ui";
 import { AskForm, LiveList, useAi } from "./Lab";
 import { LabForm } from "./LabForm";
 
@@ -48,7 +49,7 @@ export function LabStrategy() {
         This strategy is unavailable. {problem.message} <Link to="/lab">See all strategies</Link>
       </p>
     ) : (
-      <p className="muted">Loading…</p>
+      <Loading />
     );
   }
   const { versions } = strategy.data;
@@ -56,9 +57,7 @@ export function LabStrategy() {
   const version = versions.find((item) => item.id === chosen) ?? versions[0];
   return (
     <>
-      <p>
-        <Link to="/lab">Strategy lab</Link>
-      </p>
+      <Back to="/lab">Strategy lab</Back>
       <Heading strategy={strategy.data} />
       <Talk strategy={strategy.data} />
       {version && (
@@ -117,7 +116,7 @@ function Heading({ strategy }: { strategy: Strategy }) {
   return (
     <>
       <div className="heading">
-        <h1>{strategy.name}</h1>
+        <Title>{strategy.name}</Title>
         <div className="actions">
           <button
             className="quiet"
@@ -217,11 +216,9 @@ function Messages({ messages }: { messages: LabMessage[] }) {
             </details>
           )}
           {message.option_strategy_id && (
-            <p>
-              <Link to={`/backtests/${message.option_strategy_id}`}>
+            <Back to={`/backtests/${message.option_strategy_id}`}>
                 Test this option strategy under Backtests
-              </Link>
-            </p>
+              </Back>
           )}
           {message.state === "failed" && <p className="bad-text">{message.error}</p>}
           {message.state === "cancelled" && <p className="muted small">Stopped</p>}

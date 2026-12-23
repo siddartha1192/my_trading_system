@@ -1,4 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { CalendarX, Gauge, Wallet, Zap } from "lucide-react";
 import { type CSSProperties, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
@@ -12,6 +13,7 @@ import {
   formatShort,
   formatTime,
 } from "../format";
+import { Loading, Tabs, Title } from "../ui";
 import { Gain, money, percent, Tile } from "./BacktestReport";
 import { LineChart } from "./charts";
 import { Ask } from "./Copilot";
@@ -19,11 +21,14 @@ import { ACCOUNT_KINDS } from "./Trading";
 
 export function RiskNav() {
   return (
-    <nav className="subnav" aria-label="Risk">
-      <Link to="/risk">Now</Link>
-      <Link to="/risk/days">Daily report</Link>
-      <Link to="/risk/history">Past results</Link>
-    </nav>
+    <Tabs
+      label="Risk"
+      items={[
+        ["/risk", "Now"],
+        ["/risk/days", "Daily report"],
+        ["/risk/history", "Past results"],
+      ]}
+    />
   );
 }
 
@@ -40,13 +45,13 @@ export function Risk() {
   return (
     <>
       <div className="heading">
-        <h1>Risk now</h1>
+        <Title>Risk now</Title>
         <RiskNav />
       </div>
       {risk.isError && (
         <p className="notice bad">The risk report is unavailable. {risk.error.message}</p>
       )}
-      {risk.isPending && <p className="muted">Loading…</p>}
+      {risk.isPending && <Loading />}
       {risk.data && !report && (
         <p className="notice">
           Start by <Link to="/trading/accounts">adding an account</Link>.
@@ -102,13 +107,13 @@ function Live({ report, scope }: { report: RiskReport; scope: string }) {
         </div>
       )}
       <section className="grid" aria-label="Main figures">
-        <Tile
+        <Tile icon={Wallet} hue="indigo"
           label="Today, after charges"
           note={`Open trades ${formatGain(String(report.unrealised), currency)}`}
         >
           <Gain value={report.day_pnl} currency={currency} />
         </Tile>
-        <Tile
+        <Tile icon={Zap} hue="orange"
           label="Worst case, 5% market move"
           note={
             worst.result < 0
@@ -118,7 +123,7 @@ function Live({ report, scope }: { report: RiskReport; scope: string }) {
         >
           <Gain value={worst.result} currency={currency} />
         </Tile>
-        <Tile
+        <Tile icon={CalendarX} hue="amber"
           label="Loss on 1 bad day in 20"
           note={
             atRisk
@@ -128,7 +133,7 @@ function Live({ report, scope }: { report: RiskReport; scope: string }) {
         >
           {atRisk ? money(atRisk.loss_95, currency) : "–"}
         </Tile>
-        <Tile
+        <Tile icon={Gauge} hue="sky"
           label="Margin used"
           note={`${percent((report.margin * 100) / Math.max(report.equity, 1))} of ${money(report.equity, currency)}`}
         >

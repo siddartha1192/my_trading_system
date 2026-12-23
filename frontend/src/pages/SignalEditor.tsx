@@ -12,6 +12,7 @@ import {
   type SignalSlot,
 } from "../api";
 import { trimNumber } from "../format";
+import { Back, Loading, Title } from "../ui";
 import { useBacktestOptions } from "./Backtests";
 import { LiveTag } from "./Signals";
 import { useAccounts } from "./Trading";
@@ -51,17 +52,15 @@ export function SignalEditor() {
         This page is unavailable. {problem.message} <Link to="/signals">See all signals</Link>
       </p>
     ) : (
-      <p className="muted">Loading…</p>
+      <Loading />
     );
   }
   const marketOf = (strategy: SavedStrategy) =>
     options.data.underlyings.find((item) => item.key === strategy.definition.underlying)?.market;
   return (
     <>
-      <p>
-        <Link to="/signals">TradingView</Link>
-      </p>
-      <h1>{signal.data ? `Edit ${signal.data.name}` : "New signal"}</h1>
+      <Back to="/signals">TradingView</Back>
+      <Title>{signal.data ? `Edit ${signal.data.name}` : "New signal"}</Title>
       <Editor
         signal={signal.data ?? null}
         accounts={accounts.data}
