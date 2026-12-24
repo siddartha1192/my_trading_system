@@ -4,33 +4,35 @@ import asyncio
 import contextlib
 import logging
 import signal
+import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import httpx
 import websockets
-from sqlalchemy import Engine
+from sqlalchemy import Engine, delete, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from trading.core.config import IST
 from trading.core.service import heartbeat
 from trading.fyers import connection, protocol
 from trading.fyers.connection import Login
-from trading.fyers.protocol import Decoder, FeedRefused, ProtocolError
+from trading.fyers.protocol import Decoder, FeedRefused, ProtocolError, Quote
 from trading.instruments.models import Broker
 from trading.market_data.calendar import is_open, missed_days
 from trading.market_data.candles import (
     CandleBuilder,
     LiveCandle,
-    Watched,
     live_rows,
     save_staged,
     stage,
 )
 from trading.market_data.jobs import queue_repair
-from trading.market_data.models import FeedStatus
-from trading.market_data.universe import Universe, choose
+from trading.market_data.live_quotes import WANTED
+from trading.market_data.models import FeedStatus, LiveQuote
+from trading.market_data.universe import Subscription, Universe, choose
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +52,8 @@ _MAIN_INDEX_NAMES = {
 _LOGIN_TIMEOUT = 15
 _SILENCE_LIMIT = 30
 _RETRY_DELAYS = (1, 2, 5, 10, 30)
+_PUBLISH_EVERY = 0.5  # seconds
+_CHECK_EVERY = 10.0  # seconds, for what to stream
 
 
 class _LoginChanged(Exception):
@@ -79,10 +83,18 @@ class Feed:
         self._clock = clock
         self._builder = CandleBuilder()
         self._unsaved: list[LiveCandle] = []
-        self._topics: dict[str, Watched] = {}
+        self._topics: dict[str, Subscription] = {}
         self._left_out = 0
         self._last_data_at: datetime | None = None
         self._state = ("connecting", "")
+        # The latest price of everything on this connection, and when it was last mentioned.
+        self._latest: dict[str, tuple[Quote, datetime]] = {}
+        self._unpublished: set[str] = set()  # topics
+        self._heard_at: datetime | None = None  # anything at all, on this connection
+        # Writes run in threads, and one can finish late. It must then not bring back a price
+        # that was withdrawn, for example because its connection ended.
+        self._edition = 0
+        self._publishing = threading.Lock()
 
     async def run(self, stop: asyncio.Event) -> None:
         self._last_data_at = await asyncio.to_thread(self._read_last_data_at)
@@ -145,7 +157,9 @@ class Feed:
                 while not decoder.logged_in:
                     decoder.decode(_binary(await socket.recv()))
             self._builder.reset()
-            self._topics = {}
+            self._topics, self._latest, self._heard_at = {}, {}, None
+            self._unpublished.clear()
+            await asyncio.to_thread(self._forget_quotes)
             await self._update_subscriptions(socket, login, names)
             await asyncio.to_thread(self._queue_missed)
             self._state = ("live", "")
@@ -153,6 +167,7 @@ class Feed:
             tasks = [
                 asyncio.create_task(self._receive(socket, decoder)),
                 asyncio.create_task(self._maintain(socket, login, names)),
+                asyncio.create_task(self._publish_regularly()),
                 asyncio.create_task(stop.wait()),
             ]
             try:
@@ -182,17 +197,22 @@ class Feed:
             if acknowledgement is not None:
                 await socket.send(acknowledgement)
             for quote in quotes:
-                watched = self._topics.get(quote.topic)
-                if watched is not None:
-                    self._builder.add(watched, quote)
+                self._latest[quote.topic] = (quote, self._clock())
+                item = self._topics.get(quote.topic)
+                if item is None:
+                    continue
+                if item.candles:
+                    self._builder.add(item.watched, quote)
+                if item.wanted:
+                    self._unpublished.add(quote.topic)
             if quotes:
-                self._last_data_at = self._clock()
+                self._last_data_at = self._heard_at = self._clock()
 
     async def _maintain(
         self, socket: websockets.ClientConnection, login: Login, names: dict[str, str]
     ) -> None:
         while True:
-            await asyncio.sleep(10)
+            await asyncio.sleep(_CHECK_EVERY)
             await socket.send(protocol.PING)
             try:
                 if await self._login() != login:
@@ -205,10 +225,17 @@ class Feed:
     async def _update_subscriptions(
         self, socket: websockets.ClientConnection, login: Login, names: dict[str, str]
     ) -> None:
-        """Bring the feed in line with the watchlist and today's contracts."""
+        """Bring the feed in line with open trades, the watchlist and today's contracts."""
 
         def read() -> Universe:
             with Session(self._engine) as session:
+                old = (
+                    select(LiveQuote.symbol)
+                    .where(LiveQuote.wanted_at < self._clock() - WANTED)
+                    .with_for_update(skip_locked=True)
+                )
+                session.execute(delete(LiveQuote).where(LiveQuote.symbol.in_(old)))
+                session.commit()
                 return choose(session, login.plan, self._clock())
 
         universe = await asyncio.to_thread(read)
@@ -218,9 +245,11 @@ class Feed:
             if topic is None:
                 log.warning("%s is not on the live feed", item.symbol)
             else:
-                wanted[topic] = item.watched
+                wanted[topic] = item
         added = [topic for topic in wanted if topic not in self._topics]
         removed = [topic for topic in self._topics if topic not in wanted]
+        for topic in added:
+            self._latest.pop(topic, None)
         # Unsubscribe first, so the total never passes the plan's limit.
         for topics, message in (
             (removed, protocol.unsubscribe_message),
@@ -229,9 +258,102 @@ class Feed:
             for start in range(0, len(topics), protocol.MAX_SYMBOLS_PER_MESSAGE):
                 part = topics[start : start + protocol.MAX_SYMBOLS_PER_MESSAGE]
                 await socket.send(message(part, login.authorization))
+        before, self._topics = self._topics, wanted
+        self._left_out = universe.left_out
+        for topic, item in before.items():
+            if item.candles and not (topic in wanted and wanted[topic].candles):
+                self._builder.forget(item.watched.instrument_id)
         for topic in removed:
-            self._builder.forget(self._topics[topic].instrument_id)
-        self._topics, self._left_out = wanted, universe.left_out
+            self._latest.pop(topic, None)
+        released = [
+            topic
+            for topic, item in before.items()
+            if item.wanted and not (topic in wanted and wanted[topic].wanted)
+        ]
+        self._unpublished.difference_update(released)
+        if released:
+            symbols = [before[topic].symbol for topic in released]
+            await asyncio.to_thread(self._forget_quotes, symbols)
+        # What was on the feed for another reason already has a price.
+        self._unpublished |= {
+            topic
+            for topic in wanted
+            if self._wants(topic) and not (topic in before and before[topic].wanted)
+        }
+
+    def _wants(self, topic: str) -> bool:
+        """Is there a price of it, and somebody waiting for it?"""
+        item = self._topics.get(topic)
+        return item is not None and item.wanted and topic in self._latest
+
+    async def _publish_regularly(self) -> None:
+        """Hand the prices that are wanted to those who watch open trades."""
+        while True:
+            await asyncio.sleep(_PUBLISH_EVERY)
+            if not any(item.wanted for item in self._topics.values()):
+                continue
+            # Both are read together, so the time is true for all prices written before it.
+            topics, heard_at = sorted(self._unpublished), self._heard_at
+            rows = [self._row(topic) for topic in topics]
+            self._unpublished.clear()
+            is_done = False
+            try:
+                is_done = await asyncio.to_thread(self._publish, self._edition, rows, heard_at)
+            except SQLAlchemyError:
+                # Readers see that the prices are old, and ask Fyers themselves.
+                log.exception("could not publish prices")
+            if not is_done:
+                self._unpublished |= {topic for topic in topics if self._wants(topic)}
+
+    def _row(self, topic: str) -> dict[str, object]:
+        quote, heard_at = self._latest[topic]
+        traded = datetime.fromtimestamp(quote.traded_at, IST).date()
+        is_today = traded == self._clock().astimezone(IST).date()
+        return {
+            "symbol": self._topics[topic].symbol,
+            "price": quote.price,
+            "bid": quote.bid,
+            "ask": quote.ask,
+            # The feed repeats the total of the day before until the first trade of today.
+            "volume": quote.volume if quote.volume is None or is_today else 0,
+            "heard_at": heard_at,
+        }
+
+    def _publish(
+        self, edition: int, rows: list[dict[str, object]], heard_at: datetime | None
+    ) -> bool:
+        with self._publishing, Session(self._engine) as session:
+            if edition != self._edition:
+                return False
+            # Losing the last half second in a crash does no harm, and this saves disk writes.
+            session.execute(text("SET LOCAL synchronous_commit = off"))
+            for row in sorted(rows, key=lambda row: str(row["symbol"])):
+                session.execute(
+                    update(LiveQuote).where(LiveQuote.symbol == row["symbol"]).values(**row)
+                )
+            session.execute(
+                update(FeedStatus)
+                .where(FeedStatus.broker == Broker.FYERS)
+                .values(quotes_at=heard_at)
+            )
+            session.commit()
+        return True
+
+    def _forget_quotes(self, symbols: list[str] | None = None) -> None:
+        """These prices are no longer kept up to date. By default, those of the last connection."""
+        with self._publishing, Session(self._engine) as session:
+            forget = update(LiveQuote).where(LiveQuote.heard_at.is_not(None))
+            self._edition += 1
+            if symbols is None:
+                session.execute(
+                    update(FeedStatus)
+                    .where(FeedStatus.broker == Broker.FYERS)
+                    .values(quotes_at=None)
+                )
+            else:
+                forget = forget.where(LiveQuote.symbol.in_(symbols))
+            session.execute(forget.values(heard_at=None, confirmed_at=None))
+            session.commit()
 
     def _read_last_data_at(self) -> datetime | None:
         with Session(self._engine) as session:
@@ -247,7 +369,7 @@ class Feed:
         with Session(self._engine) as session:
             queue_repair(
                 session,
-                [watched.instrument_id for watched in self._topics.values()],
+                [item.watched.instrument_id for item in self._topics.values() if item.candles],
                 *days,
                 # Wait for the current minute to finish, because we only saw part of it.
                 run_after=now + timedelta(seconds=90),

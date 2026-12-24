@@ -20,7 +20,7 @@ from trading.lab.ai import AiFailed, Model
 from trading.lab.models import AiSettings, LabLive, LabMessage
 from trading.lab.prices import BarStore
 from trading.lab.service import LabWorker
-from trading.orders.models import Account, AccountKind
+from trading.orders.models import Account, AccountKind, Position, Trade
 from trading.orders.requests import add_account
 from trading.sandbox.client import Sandbox
 from trading.signals.models import CODE, Signal
@@ -154,6 +154,66 @@ def test_going_live(lab: Lab, db: Session) -> None:
     lab.run(version, values={"fast": 8})
     lab.post(f"versions/{version}/live", body)
     assert len(db.scalars(select(LabLive)).all()) == 2
+
+
+def test_the_results_of_a_forward_test(lab: Lab, db: Session) -> None:
+    """Closed and open trades, by account, next to the test of the same settings."""
+    _, version = lab.version()
+    first, second = account(db), account(db, AccountKind.DELTA_LIVE)
+    db.get_one(Account, second).is_active = True
+    db.commit()
+    run = lab.run(version, values={"fast": 8})
+    members = [{"account_id": each, "size_by": "lots", "size": "1"} for each in (first, second)]
+    body = {
+        "name": "Cross",
+        "settings": {
+            "instrument_id": lab.item.id, "timeframe": "15m", "trade_as": "perpetual",
+            "values": {"fast": 8},
+        },
+        "on_long": {"type": "contract", "instrument_id": lab.item.id, "side": "buy"},
+        "on_short": {"type": "contract", "instrument_id": lab.item.id, "side": "sell"},
+        "accounts": members,
+        "real_money": True,
+    }  # fmt: skip
+    lab.post(f"versions/{version}/live", body)
+    [live] = lab.get("live")
+    assert live["results"] == []
+    summary = run["result"]["summary"]
+    assert live["test"] == {
+        "run_id": run["id"], "trades": summary["trades"], "win_rate": summary["win_rate"],
+        "return_pct": summary["return_pct"],
+    }  # fmt: skip
+
+    tag, now = live_tag(db), datetime.now(UTC)
+    for account_id, realised, held in (
+        (first, 30, 0),
+        (first, -10, 0),
+        (first, 0, 2),
+        (second, 5, 0),
+    ):
+        trade = Trade(
+            account_id=account_id, strategy=tag, name="BTC", margin=0,
+            closed_at=None if held else now,
+        )  # fmt: skip
+        db.add(trade)
+        db.flush()
+        db.add(
+            Position(
+                trade_id=trade.id, instrument_id=lab.item.id, account_id=account_id, quantity=held,
+                average_price=100, multiplier=1, realised=realised, fees=1, mark=110, mark_at=now,
+            )
+        )  # fmt: skip
+    db.commit()
+    [live] = lab.get("live")
+    figures = [
+        (item["trades"], item["won"], *(float(item[name]) for name in ("net", "open_net", "fees")))
+        for item in live["results"]
+    ]
+    assert figures == [(2, 1, 18, 19, 3), (1, 1, 4, 0, 1)]
+
+
+def live_tag(db: Session) -> str:
+    return db.scalars(select(Signal.tag)).one()
 
 
 def test_what_can_be_held(lab: Lab, db: Session) -> None:

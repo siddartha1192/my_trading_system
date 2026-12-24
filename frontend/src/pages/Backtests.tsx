@@ -2,12 +2,27 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 
-import { api, type BacktestOptions, type BacktestRun } from "../api";
+import { api, type AutoRun, type BacktestOptions, type BacktestRun } from "../api";
 import { formatDate, formatGain, formatMoney, gainClass } from "../format";
 import { Loading, Title } from "../ui";
+import { TradeLinks } from "./Deploy";
+import { LiveTag, PaperTag } from "./Signals";
 
 export const useBacktestOptions = () =>
   useQuery({ queryKey: ["backtest-options"], queryFn: api.backtestOptions, staleTime: 60_000 });
+
+export const useAutoRuns = () =>
+  useQuery({ queryKey: ["autoruns"], queryFn: api.autoRuns, refetchInterval: 3_000 });
+
+function Trading({ runs }: { runs: AutoRun[] }) {
+  if (runs.length === 0) return <span className="muted">No</span>;
+  return (
+    <Link to={runs.length === 1 ? `/trading/strategies/${runs[0]?.id}` : "/trading/strategies"}>
+      {runs.some((run) => run.is_live) && <LiveTag />}{" "}
+      {runs.some((run) => !run.is_live) && <PaperTag />}
+    </Link>
+  );
+}
 
 export const RUN_STATUS: Record<BacktestRun["status"], string> = {
   waiting: "Waiting",
@@ -24,6 +39,9 @@ export function Backtests() {
     queryFn: api.strategies,
     refetchInterval: 5_000,
   });
+  const autoRuns = useAutoRuns();
+  const running = (id: number) =>
+    (autoRuns.data ?? []).filter((run) => run.strategy_id === id && run.is_on);
   const problem = options.error ?? saved.error;
   if (problem && !(options.data && saved.data)) {
     return <p className="notice bad">Backtests are unavailable. {problem.message}</p>;
@@ -35,7 +53,8 @@ export function Backtests() {
     <>
       <Title>Backtests</Title>
       <p className="muted">
-        Replays an option strategy on past prices, minute by minute, with charges and slippage.
+        Replays an option strategy on past prices, minute by minute, with charges and slippage. When
+        a result convinces you, paper trade the strategy at live prices, then go live.
       </p>
       <section style={{ marginTop: "1.5rem" }}>
         <h2>My strategies</h2>
@@ -53,6 +72,8 @@ export function Backtests() {
                   <th className="number">Result after costs</th>
                   <th className="number">Deepest fall</th>
                   <th className="number">Won</th>
+                  <th>Trading</th>
+                  <th className="actions">Put it to work</th>
                 </tr>
               </thead>
               <tbody>
@@ -86,6 +107,15 @@ export function Backtests() {
                       </td>
                       <td className="number">
                         {summary?.win_rate == null ? "–" : `${summary.win_rate.toFixed(0)}%`}
+                      </td>
+                      <td>
+                        <Trading runs={running(item.id)} />
+                      </td>
+                      <td className="actions">
+                        <TradeLinks
+                          small
+                          to={(mode) => `/backtests/${item.id}/start?mode=${mode}`}
+                        />
                       </td>
                     </tr>
                   );

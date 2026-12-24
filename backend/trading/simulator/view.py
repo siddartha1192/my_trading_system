@@ -36,6 +36,7 @@ class Position:
     opened_at: int  # minute
     closed_at: int | None
     counts: bool  # switched off, it is shown but left out of every total
+    entry: float | None = None  # what was paid or received, if not the price at that time
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,7 +285,11 @@ class _Book:
         option = self._scene.held[item.contract][0]
         if item.opened_at > self._minute or item.opened_at >= option.expires_at:
             return None
-        opened = self._price(item.contract, item.opened_at)
+        opened = (
+            (item.entry, False)
+            if item.entry is not None
+            else self._price(item.contract, item.opened_at)
+        )
         ended = self._ended(item)
         now = self._price(item.contract, ended if ended is not None else self._minute)
         if opened is None or now is None:

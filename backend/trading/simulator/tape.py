@@ -353,7 +353,7 @@ class Tape:
         interest: dict[tuple[float, str], DayPrices] = {}
         if self._recorded(underlying, day, expiry, partly):
             book = self._recordings.load(underlying, day, expiry)
-            chosen, more = _near(book.options.values(), spot, around)
+            chosen, more = near(book.options.values(), spot, around)
             prices = {key: book.prices[key] for key in chosen}
             interest = book.interest
         else:
@@ -362,7 +362,7 @@ class Tape:
                 for option in self._history.contracts(underlying, expiry)
                 if option.listed_at is None or option.listed_at < midnight(day) + 1440
             ]
-            chosen, more = _near(listed, spot, around)
+            chosen, more = near(listed, spot, around)
             prices = self._prices(chosen, day)
         if not chosen:
             return None
@@ -423,7 +423,7 @@ class Tape:
         return option, prices
 
 
-def _near(
+def near(
     options: Iterable[Option], spot: DayPrices, around: int
 ) -> tuple[dict[tuple[float, str], Option], bool]:
     """The strikes that matter on this day, and whether there are more.

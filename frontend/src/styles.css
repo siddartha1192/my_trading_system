@@ -230,6 +230,7 @@ caption { padding: 0.6rem 0.9rem; text-align: left; }
 .tag.good { --tone: var(--good); }
 .tag.warn { --tone: var(--warn); }
 .tag.bad { --tone: var(--bad); }
+.tag.paper { --tone: light-dark(#0b7a80, #3fd0d4); }
 .notice {
   --tone: light-dark(#2160e0, #7fb0ff);
   margin: 0.75rem 0;
@@ -300,7 +301,7 @@ label > :is(input, select, textarea), .check, .muted { font-weight: 400; }
 .row { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; }
 .row label { display: grid; gap: 0.3rem; }
 .actions { white-space: nowrap; text-align: right; }
-.actions button + button { margin-left: 0.5rem; }
+.actions :is(button, .button) + :is(button, .button) { margin-left: 0.5rem; }
 
 /* Sign-in */
 .login { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
@@ -471,6 +472,34 @@ fieldset.card legend { padding: 0 0.35rem; font-weight: 500; }
 .earlier li > .quiet { flex: none; }
 .earlier li[aria-current] { font-weight: 600; }
 
+/* From paper to real money */
+.modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: 0.75rem; margin: 1rem 0; }
+.modes button { --tone: light-dark(#0b7a80, #3fd0d4); justify-content: flex-start; align-items: flex-start; gap: 0.75rem; padding: 0.85rem 1rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--text); text-align: left; font-weight: 400; }
+.modes button[data-mode="live"] { --tone: var(--bad); }
+.modes button:hover:not(:disabled) { background: var(--raised); }
+.modes button[aria-pressed="true"], .modes button[aria-pressed="true"]:hover { border-color: var(--tone); box-shadow: inset 0 0 0 1px var(--tone); background: color-mix(in srgb, var(--tone) 7%, var(--surface)); }
+.modes svg { flex: none; width: 1.35rem; height: 1.35rem; margin-top: 0.1rem; color: var(--tone); }
+.modes button > span { display: grid; gap: 0.15rem; }
+.modes .small { color: var(--muted); }
+.trade-links { display: inline-flex; flex-wrap: wrap; gap: 0.5rem; }
+.trade-links.small { flex-wrap: nowrap; font-size: 0.85rem; }
+.trade-links.small .button { padding: 0.2rem 0.6rem; white-space: nowrap; }
+.stages { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; margin: 0.75rem 0 1rem; padding: 0; list-style: none; }
+.stages li { display: flex; flex: 1 1 10rem; align-items: flex-start; gap: 0.6rem; padding-top: 0.6rem; border-top: 3px solid var(--line); }
+.stages li[data-done] { border-color: var(--good); }
+.stages li[data-next] { border-color: var(--hue); }
+.stages li > span:last-child { display: grid; }
+.stages .dot { flex: none; display: grid; place-items: center; width: 1.4rem; height: 1.4rem; border-radius: 99px; background: var(--raised); color: var(--muted); font-size: 0.8rem; font-weight: 600; }
+.stages li[data-done] .dot { background: color-mix(in srgb, var(--good) 16%, transparent); color: var(--good); }
+.stages li[data-next] .dot { background: color-mix(in srgb, var(--hue) 16%, transparent); color: var(--hue); }
+.stacked select { width: 100%; min-width: 0; }
+.stacked { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; max-width: 40rem; margin-top: 0.5rem; }
+.live-state { display: inline-flex; align-items: center; gap: 0.4rem; margin: 0 0.5rem; font-size: 0.9rem; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); }
+.live-state::before { content: ""; width: 0.55rem; height: 0.55rem; border-radius: 99px; background: currentcolor; }
+.live-state[data-live] { color: var(--good); }
+.held input.wide { width: 5.8rem; }
+.place { margin-top: 0.75rem; }
+
 /* Simulator */
 main:has(.simulator) { max-width: 1760px; padding: 1.25rem; }
 .simulator { display: grid; gap: 0.75rem; }
@@ -503,6 +532,13 @@ main:has(.simulator) { max-width: 1760px; padding: 1.25rem; }
 @container (max-width: 640px) { .chain[data-interest] .iv { display: none; } }
 .trade button { padding: 0 0.4rem; font-size: 0.8rem; line-height: 1.5rem; border-radius: 4px; background: none; border: 1px solid var(--line); color: var(--muted); }
 .trade button + button { margin-left: 0.2rem; }
+.trade button { min-width: 1.5rem; }
+/* The pointer over a lit button shows what the next click does. */
+@media (hover: hover) {
+  .trade button[data-held]:hover:not(:disabled) span { display: none; }
+  .trade button[data-held]:hover:not(:disabled)::after { content: "✕"; }
+}
+.undo { display: flex; align-items: baseline; gap: 0.6rem; min-height: 1.5rem; margin: 0 0 0.35rem; }
 .trade button:hover, .trade button[data-held] { color: #fff; }
 .trade .buys:hover:not(:disabled), .trade .buys[data-held], .side.buy { background: light-dark(#2160e0, #3a74ea); border-color: transparent; color: #fff; }
 .trade .sells:hover:not(:disabled), .trade .sells[data-held], .side.sell { background: light-dark(#c2470a, #c9541a); border-color: transparent; color: #fff; }

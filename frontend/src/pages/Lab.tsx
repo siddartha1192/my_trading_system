@@ -2,10 +2,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router";
 
-import { api, type LabRow } from "../api";
-import { formatChange, formatTime } from "../format";
+import { api, type Currency, type LabLive, type LabRow } from "../api";
+import { formatChange, formatGain, formatTime, gainClass } from "../format";
 import { Back, Title } from "../ui";
-import { LiveTag } from "./Signals";
+import { TradeLinks } from "./Deploy";
+import { LiveTag, PaperTag } from "./Signals";
 
 const STATES: Record<NonNullable<LabRow["state"]>, string> = {
   writing: "The AI is writing",
@@ -31,7 +32,7 @@ export function Lab() {
       </div>
       <p className="muted">
         Describe a strategy or paste one you have. Test it on past prices, find the inputs that fit
-        best, then trade it on paper or with real money.
+        best, paper trade it at live prices, then go live with real money.
       </p>
       <Describe />
       {rows.isError && !rows.data && (
@@ -135,7 +136,27 @@ export function AskForm({
   );
 }
 
+export const useLives = (strategyId?: number) =>
+  useQuery({
+    queryKey: ["lab-live", strategyId ?? "all"],
+    queryFn: () => api.labLive(strategyId),
+    refetchInterval: 3_000,
+  });
+
+/** Where it trades: on paper, with real money, or both. */
+export function Places({ lives }: { lives: LabLive[] }) {
+  const accounts = lives.flatMap((row) => (row.signal.is_on ? row.signal.accounts : []));
+  return (
+    <>
+      {accounts.some((account) => account.is_live) && <LiveTag />}{" "}
+      {accounts.some((account) => !account.is_live) && <PaperTag />}
+    </>
+  );
+}
+
 function Strategies({ rows }: { rows: LabRow[] }) {
+  const lives = useLives();
+  const of = (id: number) => (lives.data ?? []).filter((live) => live.strategy_id === id);
   return (
     <section>
       <h2>Your strategies</h2>
@@ -148,6 +169,7 @@ function Strategies({ rows }: { rows: LabRow[] }) {
               <th>Last test</th>
               <th className="number">Result after costs</th>
               <th>Added</th>
+              <th className="actions">Put it to work</th>
             </tr>
           </thead>
           <tbody>
@@ -158,14 +180,21 @@ function Strategies({ rows }: { rows: LabRow[] }) {
                 </td>
                 <td>
                   {row.state && STATES[row.state]}
-                  {!row.state && row.live > 0 && <span className="tag good">Trading</span>}
-                  {!row.state && row.live === 0 && <span className="muted">–</span>}
+                  {!row.state && <Places lives={of(row.id)} />}
+                  {!row.state && row.live === 0 && <span className="muted">Not trading</span>}
                 </td>
                 <td>{row.tested_on ?? <span className="muted">None yet</span>}</td>
                 <td className="number">
                   {row.return_pct === null ? "–" : formatChange(row.return_pct)}
                 </td>
                 <td className="time">{formatTime(row.created_at)}</td>
+                <td className="actions">
+                  {row.versions > 0 ? (
+                    <TradeLinks small to={(mode) => `/lab/${row.id}/trade?mode=${mode}`} />
+                  ) : (
+                    <span className="muted small">Not written yet</span>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -175,23 +204,34 @@ function Strategies({ rows }: { rows: LabRow[] }) {
   );
 }
 
+const NOTHING = { trades: 0, won: 0, net: "0", open_net: "0", fees: "0" };
+
+/** What it made on each account. An account without a trade so far is not in the answer. */
+export const resultsOf = (row: LabLive) =>
+  row.signal.accounts.map((account) => ({
+    ...(row.results.find((item) => item.account_id === account.account_id) ?? NOTHING),
+    account,
+  }));
+
+export const currencyOf = (row: LabLive): Currency =>
+  row.settings.trade_as === "perpetual" ? "USD" : "INR";
+
 const SIDES: Record<string, string> = { "1": "Long", "-1": "Short", "0": "Out of the market" };
 export const sideName = (side: number | null) =>
   side === null ? "Not known yet" : (SIDES[String(side)] ?? "");
 
 export function LiveList({ strategyId }: { strategyId?: number }) {
-  const live = useQuery({
-    queryKey: ["lab-live", strategyId ?? "all"],
-    queryFn: () => api.labLive(strategyId),
-    refetchInterval: 3_000,
-  });
+  const live = useLives(strategyId);
   if (live.isError && !live.data) {
     return <p className="notice bad">Trading strategies are unavailable. {live.error.message}</p>;
   }
   if (!live.data?.length) return null;
   return (
     <section>
-      <h2>Trading now</h2>
+      <div className="heading">
+        <h2>Trading now</h2>
+        <Link to="/trading/strategies">See all running strategies</Link>
+      </div>
       <div className="scroll">
         <table>
           <thead>
@@ -201,6 +241,8 @@ export function LiveList({ strategyId }: { strategyId?: number }) {
               <th>Accounts</th>
               <th>The strategy wants</th>
               <th>It holds</th>
+              <th className="number">Closed trades</th>
+              <th className="number">Result after charges</th>
             </tr>
           </thead>
           <tbody>
@@ -217,12 +259,24 @@ export function LiveList({ strategyId }: { strategyId?: number }) {
                 <td>
                   {row.signal.accounts.map((account) => (
                     <div key={account.account_id}>
-                      {account.account} {account.is_live && <LiveTag />}
+                      {account.account} {account.is_live ? <LiveTag /> : <PaperTag />}
                     </div>
                   ))}
                 </td>
                 <td>{sideName(row.wants)}</td>
                 <td>{row.signal.held.length ? sideName(row.held?.side ?? null) : "Nothing"}</td>
+                <td className="number">
+                  {resultsOf(row).map((item) => (
+                    <div key={item.account.account_id}>{item.trades}</div>
+                  ))}
+                </td>
+                <td className="number">
+                  {resultsOf(row).map((item) => (
+                    <div key={item.account.account_id} className={gainClass(item.net)}>
+                      {formatGain(item.net, currencyOf(row))}
+                    </div>
+                  ))}
+                </td>
               </tr>
             ))}
           </tbody>

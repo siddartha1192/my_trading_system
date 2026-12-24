@@ -111,7 +111,9 @@ class Collector:
         if self._checked == today or local.time() < _CHECK_AFTER or not is_trading_day(today):
             return
         universe = choose(session, login.plan, now)
-        instruments = [item.watched.instrument_id for item in universe.subscriptions]
+        instruments = [
+            item.watched.instrument_id for item in universe.subscriptions if item.candles
+        ]
         if instruments and jobs.queue_daily_check(session, instruments, today):
             log.info("checking today's candles for %d instruments", len(instruments))
         session.execute(
@@ -123,7 +125,7 @@ class Collector:
 
 def main(engine: Engine) -> None:
     with httpx.Client() as client:
-        collector = Collector(engine, FyersRest(engine, client))
+        collector = Collector(engine, FyersRest(engine, client, for_trades=False))
 
         def work(stop: threading.Event) -> None:
             while not stop.is_set() and collector.step(datetime.now(UTC)):

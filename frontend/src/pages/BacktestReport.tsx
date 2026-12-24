@@ -26,6 +26,7 @@ import {
 import { Back, Badge, type Hue, Loading, Title } from "../ui";
 import { Ask } from "./Copilot";
 import { GainBar, LineChart } from "./charts";
+import { TradeLinks } from "./Deploy";
 
 const REASONS: Record<string, string> = {
   time: "Exit time",
@@ -76,7 +77,10 @@ export function BacktestReport() {
         slippage {period.slippage_pct}% per order
       </p>
       {run.data.status === "done" && (
-        <p>
+        <p className="row" style={{ alignItems: "center" }}>
+          <TradeLinks
+            to={(mode) => `/backtests/${run.data.strategy_id}/start?mode=${mode}`}
+          />
           <Ask
             text={`Explain test ${run.data.id} (options) of ${run.data.strategy_name}. Can I trust it, and what should I test next?`}
           >
