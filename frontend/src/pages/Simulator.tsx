@@ -21,6 +21,7 @@ import {
   gainClass,
 } from "../format";
 import { Loading } from "../ui";
+import { click, type NewLeg, takeBack, type Undo, useUndo } from "./oneClick";
 import { asStrategy, Chain, ChainFacts, greek, percent, price, Results } from "./OptionDesk";
 
 const MINUTE = 60_000;
@@ -204,23 +205,42 @@ function Desk({
         ),
       },
     }));
-  const add = (legs: Pick<SimulatorPosition, "expiry" | "strike" | "kind" | "side" | "lots">[]) =>
-    setClock((old) => ({
-      ...old,
-      setup: {
-        ...old.setup,
-        positions: [
-          ...old.setup.positions,
-          ...legs.map((leg) => ({
-            ...leg,
-            id: newId(),
-            opened_at: at,
-            closed_at: null,
-            counts: true,
-          })),
-        ],
-      },
-    }));
+  const [undo, setUndo] = useUndo<SimulatorPosition>();
+  const opened = (leg: NewLeg): SimulatorPosition => ({
+    ...leg,
+    id: newId(),
+    opened_at: at,
+    closed_at: null,
+    counts: true,
+  });
+  // The clock is set to the time that is shown. Until now it may ask for a day that was closed,
+  // and the next click has to find the position at the time at which this one opened it.
+  const trade = (positions: SimulatorPosition[], back: Undo<SimulatorPosition> | null) => {
+    change({ at, positions });
+    setUndo(back);
+  };
+  const add = (legs: NewLeg[], name: string) => {
+    const added = legs.map(opened);
+    trade([...setup.positions, ...added], {
+      text: `Added ${name}.`,
+      before: [],
+      added: added.map((item) => item.id),
+    });
+  };
+  const isOpen = (item: SimulatorPosition) =>
+    timeOf(item.opened_at) <= timeOf(at) &&
+    (item.closed_at === null || timeOf(item.closed_at) > timeOf(at));
+  const clickLeg = (leg: NewLeg) => {
+    const { legs, undo: back } = click(setup.positions, leg, {
+      isHeld: isOpen,
+      // What was opened at this very minute was a slip. Anything older has made or lost money,
+      // which has to stay in the result.
+      leave: (item) =>
+        timeOf(item.opened_at) === timeOf(at) ? null : { ...item, closed_at: at },
+      enter: opened,
+    });
+    trade(legs, back);
+  };
 
   const ahead = useAhead(setup, around, settled ? view : null);
 
@@ -288,6 +308,7 @@ function Desk({
     setLots(null);
     setTarget(null);
     change({ underlying: name, expiry: null, positions: [] });
+    setUndo(null);
     setView(null);
   };
   return (
@@ -404,11 +425,14 @@ function Desk({
           <Chain
             view={view}
             underlying={setup.underlying}
-            held={setup.positions.filter((item) => !item.closed_at)}
+            held={setup.positions.filter(isOpen)}
             lots={lots}
             onLots={setLots}
             onExpiry={(expiry) => change({ expiry })}
             onAdd={add}
+            onClick={clickLeg}
+            undo={undo?.text ?? null}
+            onUndo={() => undo && trade(takeBack(setup.positions, undo), null)}
             busy={!settled && (waiting !== null || failed !== null)}
             onMore={() => setAround((old) => Math.min(old * 2, 60))}
           />

@@ -150,7 +150,7 @@ You can skip steps 1 to 3 with an example or your own Python code.
 
 Open **Strategy builder**. It looks like the simulator, but shows the market as it is now. BTC and ETH work without a login. Indian chains need today's Fyers login.
 
-1. Press **B** or **S** beside an option, or add a ready-made strategy. A leg enters at the current ask or bid.
+1. Press **B** or **S** beside an option, or add a ready-made strategy. A leg enters at the current ask or bid. Press the lit button again to cancel it, or the other one to switch sides.
 2. Change lots, sides and entry prices, or switch legs off. Payoff, margin, Greeks and profit follow the market.
 3. Press **Trade on paper** or **Trade with real money**. The order opens with your legs filled in, and nothing is sent until you have checked it and press **Place order**.
 
@@ -162,7 +162,7 @@ Open **Strategy builder**. It looks like the simulator, but shows the market as 
 
 Open **Simulator** and pick a day and time. BTC and ETH work without a login.
 
-1. Press **B** or **S** beside an option, or add a ready-made strategy such as an iron condor.
+1. Press **B** or **S** beside an option, or add a ready-made strategy such as an iron condor. Press the lit button again to cancel it, or the other one to switch sides. A position from an earlier time is closed at the current price instead, so that its result still counts. **Undo** takes the last press back, and Shift + click adds more lots.
 2. Move the clock with the buttons, or press **Play**. At the end of a day it goes on with the next one.
 3. Close single positions, switch them on and off, change their lots, or add others at a later time.
 

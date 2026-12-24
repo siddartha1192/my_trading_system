@@ -19,6 +19,7 @@ import {
   gainClass,
 } from "../format";
 import { LineChart } from "./charts";
+import type { NewLeg } from "./oneClick";
 import { InterestChart, PayoffChart } from "./SimulatorCharts";
 
 // The option chain and the results. The simulator shows them for the past, and the strategy
@@ -152,8 +153,6 @@ export function asStrategy(
   return { name: `${underlying} ${made.length} legs`, legs: made, notes: [...notes] };
 }
 
-export type NewLeg = Pick<SimulatorPosition, "expiry" | "strike" | "kind" | "side" | "lots">;
-
 /** Well-known sets of options, by how many strikes from the money each leg is. */
 const READY: { name: string; legs: [SimulatorPosition["side"], OptionKind, number][] }[] = [
   { name: "Short straddle", legs: [["sell", "CE", 0], ["sell", "PE", 0]] },
@@ -195,16 +194,22 @@ export function Chain({
   onLots,
   onExpiry,
   onAdd,
+  onClick,
+  undo,
+  onUndo,
   onMore,
   busy,
 }: {
   view: SimulatorView;
   underlying: string;
-  held: Omit<NewLeg, "lots">[]; // what is open already
+  held: NewLeg[]; // what is open now
   lots: number;
   onLots: (lots: number) => void;
   onExpiry: (expiry: string) => void;
-  onAdd: (legs: NewLeg[]) => void;
+  onAdd: (legs: NewLeg[], name: string) => void;
+  onClick: (leg: NewLeg) => void; // opens it, or leaves it if it is open
+  undo: string | null; // what the last click did
+  onUndo: () => void;
   onMore: () => void;
   busy: boolean; // these prices are of another time than the clock
 }) {
@@ -221,30 +226,48 @@ export function Chain({
   const interest = chain?.call_oi || chain?.put_oi;
   // Delta does not say live how it changed since the day began.
   const changes = chain?.rows.some((row) => (row.call?.oi_change ?? row.put?.oi_change) != null);
-  const isHeld = (strike: number, kind: OptionKind, side: SimulatorPosition["side"]) =>
-    held.some(
-      (item) =>
-        item.expiry === chain?.expiry &&
-        item.strike === strike &&
-        item.kind === kind &&
-        item.side === side,
-    );
+  const heldLots = (strike: number, kind: OptionKind, side: SimulatorPosition["side"]) =>
+    held
+      .filter(
+        (item) =>
+          item.expiry === chain?.expiry &&
+          item.strike === strike &&
+          item.kind === kind &&
+          item.side === side,
+      )
+      .reduce((sum, item) => sum + item.lots, 0);
   const buttons = (strike: number, kind: OptionKind, known: boolean) => (
     <td className="trade">
       {known &&
         chain &&
-        (["buy", "sell"] as const).map((side) => (
-          <button
-            key={side}
-            disabled={busy}
-            className={side === "buy" ? "buys" : "sells"}
-            data-held={isHeld(strike, kind, side) || undefined}
-            aria-label={`${side === "buy" ? "Buy" : "Sell"} ${strike} ${kind}`}
-            onClick={() => onAdd([{ expiry: chain.expiry, strike, kind, side, lots }])}
-          >
-            {side === "buy" ? "B" : "S"}
-          </button>
-        ))}
+        (["buy", "sell"] as const).map((side) => {
+          const open = heldLots(strike, kind, side);
+          const other = heldLots(strike, kind, side === "buy" ? "sell" : "buy");
+          const verb = side === "buy" ? "Buy" : "Sell";
+          const leg = { expiry: chain.expiry, strike, kind, side, lots };
+          return (
+            <button
+              key={side}
+              disabled={busy}
+              className={side === "buy" ? "buys" : "sells"}
+              data-held={open > 0 || undefined}
+              aria-pressed={open > 0}
+              aria-label={`${verb} ${strike} ${kind}`}
+              title={
+                open > 0
+                  ? `${side === "buy" ? "Bought" : "Sold"}, lots: ${open}. Click to cancel, Shift + click to add ${lots} more.`
+                  : other > 0
+                    ? `Switch to ${side}`
+                    : `${verb} ${strike} ${kind}, lots: ${lots}`
+              }
+              onClick={(event) =>
+                event.shiftKey && open > 0 ? onAdd([leg], `${strike} ${kind}`) : onClick(leg)
+              }
+            >
+              <span>{side === "buy" ? "B" : "S"}</span>
+            </button>
+          );
+        })}
     </td>
   );
   return (
@@ -281,7 +304,7 @@ export function Chain({
             onChange={(event) => {
               const legs = ready(event.target.value, chain, lots);
               setProblem(legs ? "" : "Not all of its strikes are shown. Show more strikes first.");
-              if (legs) onAdd(legs);
+              if (legs) onAdd(legs, event.target.value);
             }}
           >
             <option value="">Add a ready-made strategy…</option>
@@ -293,6 +316,19 @@ export function Chain({
         {chain && <span className="muted small">1 lot is {chain.lot}</span>}
       </div>
       {problem && <p className="bad-text small">{problem}</p>}
+      {/* It keeps its height, so that the buttons do not move under the pointer. */}
+      <p className="undo small" role="status">
+        {undo ? (
+          <>
+            <span>{undo}</span>
+            <button className="link" disabled={busy} onClick={onUndo}>
+              Undo
+            </button>
+          </>
+        ) : (
+          <span className="muted">Click B or S to open. Click it again to cancel.</span>
+        )}
+      </p>
       {!chain || chain.rows.length === 0 ? (
         <p className="muted">No options of this expiry were listed at this time.</p>
       ) : (

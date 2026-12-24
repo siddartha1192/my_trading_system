@@ -6,12 +6,12 @@ import { api, type Currency, type LiveView, type Market, type PlannedLeg } from 
 import { formatChange, formatClock, formatDate, formatGain, formatMoney, gainClass } from "../format";
 import { Loading } from "../ui";
 import type { Mode } from "./Deploy";
+import { click, type NewLeg, takeBack, useUndo } from "./oneClick";
 import {
   asStrategy,
   Chain,
   ChainFacts,
   greek,
-  type NewLeg,
   percent,
   price,
   Results,
@@ -108,14 +108,29 @@ function LiveDesk({
     );
   }, [fresh]);
 
-  const add = (legs: NewLeg[]) =>
-    setPlan((old) => ({
-      ...old,
-      legs: [
-        ...old.legs,
-        ...legs.map((leg) => ({ ...leg, id: newId(), entry: null, counts: true })),
-      ].slice(0, 40),
-    }));
+  const [undo, setUndo] = useUndo<PlannedLeg>();
+  const planned = (leg: NewLeg): PlannedLeg => ({
+    ...leg,
+    id: newId(),
+    entry: null,
+    counts: true,
+  });
+  const setLegs = (legs: PlannedLeg[]) => setPlan((old) => ({ ...old, legs: legs.slice(0, 40) }));
+  const add = (legs: NewLeg[], name: string) => {
+    const added = legs.map(planned);
+    setLegs([...plan.legs, ...added]);
+    setUndo({ text: `Added ${name}.`, before: [], added: added.map((leg) => leg.id) });
+  };
+  // Nothing is ordered here, so a leg that is cancelled was never there.
+  const clickLeg = (leg: NewLeg) => {
+    const { legs, undo: back } = click(plan.legs, leg, {
+      isHeld: () => true,
+      leave: () => null,
+      enter: planned,
+    });
+    setLegs(legs);
+    setUndo(back);
+  };
   const changeLeg = (id: string, part: Partial<PlannedLeg>) =>
     setPlan((old) => ({
       ...old,
@@ -132,6 +147,7 @@ function LiveDesk({
           onChange={(event) => {
             setPlan({ underlying: event.target.value, expiry: null, legs: [] });
             setLots(null);
+            setUndo(null);
             setTarget(null);
             setShift(0);
           }}
@@ -150,7 +166,7 @@ function LiveDesk({
           </span>
         )}
         <span className="muted small">
-          Press B or S to add a leg. Nothing is ordered until you place it.
+          Nothing is ordered until you place it.
         </span>
         <Link className="button quiet gap" to="/simulator">
           Practise on past days
@@ -178,6 +194,12 @@ function LiveDesk({
             onLots={setLots}
             onExpiry={(expiry) => setPlan((old) => ({ ...old, expiry }))}
             onAdd={add}
+            onClick={clickLeg}
+            undo={undo?.text ?? null}
+            onUndo={() => {
+              if (undo) setLegs(takeBack(plan.legs, undo));
+              setUndo(null);
+            }}
             onMore={() => setAround((old) => Math.min(old * 2, 60))}
             busy={false}
           />

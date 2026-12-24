@@ -532,6 +532,13 @@ main:has(.simulator) { max-width: 1760px; padding: 1.25rem; }
 @container (max-width: 640px) { .chain[data-interest] .iv { display: none; } }
 .trade button { padding: 0 0.4rem; font-size: 0.8rem; line-height: 1.5rem; border-radius: 4px; background: none; border: 1px solid var(--line); color: var(--muted); }
 .trade button + button { margin-left: 0.2rem; }
+.trade button { min-width: 1.5rem; }
+/* The pointer over a lit button shows what the next click does. */
+@media (hover: hover) {
+  .trade button[data-held]:hover:not(:disabled) span { display: none; }
+  .trade button[data-held]:hover:not(:disabled)::after { content: "✕"; }
+}
+.undo { display: flex; align-items: baseline; gap: 0.6rem; min-height: 1.5rem; margin: 0 0 0.35rem; }
 .trade button:hover, .trade button[data-held] { color: #fff; }
 .trade .buys:hover:not(:disabled), .trade .buys[data-held], .side.buy { background: light-dark(#2160e0, #3a74ea); border-color: transparent; color: #fff; }
 .trade .sells:hover:not(:disabled), .trade .sells[data-held], .side.sell { background: light-dark(#c2470a, #c9541a); border-color: transparent; color: #fff; }
