@@ -16,7 +16,9 @@ from tests.exchange import Desk as Exchange
 from tests.exchange import add_crypto
 from tests.market import add_days, add_share
 from tests.test_api import sign_in
+from tests.test_backtest import DAY as OI_DAY
 from tests.test_lab_ai import claude_that, stream
+from tests.test_oi import a_day, flow_of
 from trading.alerts.models import Alert
 from trading.api.main import app
 from trading.api.trading import brokers
@@ -104,9 +106,21 @@ class Options:
         return {"C-NEW": 1005.0, "P-NEW": 905.0}
 
 
+class Interest:
+    """Bitcoin's open interest on the day that `tests/test_oi.py` makes up."""
+
+    def expiries(self, underlying: Underlying, now: datetime) -> list[date]:
+        return [OI_DAY] if underlying == Underlying.BTC else []
+
+    def flow(self, underlying: Underlying, expiry: date, now: datetime) -> Any:
+        return flow_of(a_day(), until=13 * 60)
+
+
 def copilot(exchange: Exchange, ai: Any, *, at: datetime | None = None) -> Copilot:
     prices: Any = SimpleNamespace(
-        venue=lambda account: exchange.venue, delta_options=Options(datetime.now(IST).date())
+        venue=lambda account: exchange.venue,
+        delta_options=Options(datetime.now(IST).date()),
+        interest=Interest(),
     )
     clock = exchange.clock if at is None else lambda: at
     return Copilot(exchange.engine, prices, lambda _: ai, clock, lambda _: None)
@@ -180,6 +194,7 @@ def every_call(exchange: Exchange) -> list[tuple[str, dict[str, Any]]]:
         "share": {"symbol": "SBIN"},
         "find_contracts": {"words": "BTCUSD"},
         "option_chain": {"underlying": "BTC"},
+        "open_interest": {"underlying": "BTC"},
         "calculate": {"expression": "1 + 1"},
         "draft_order": {"account_id": account, "name": "Buy", "legs": [leg], "stop_loss": 50},
         "draft_scan": {"name": "Low RSI", "rules": [rule]},
@@ -229,7 +244,8 @@ def test_there_is_no_function_that_trades() -> None:
     allowed = {
         "system_state", "accounts", "risk_now", "trades", "day_report", "past_results", "orders",
         "order_details", "running_strategies", "tests", "test_report", "share", "scan_matches",
-        "find_contracts", "option_chain", "calculate", "scan_filters", "draft_order", "draft_scan",
+        "find_contracts", "option_chain", "open_interest", "calculate", "scan_filters",
+        "draft_order", "draft_scan",
     }  # fmt: skip
     assert set(tools.TOOLS) == allowed
     for item in tools.described():
@@ -381,6 +397,16 @@ def test_crypto_options_come_from_delta(exchange: Exchange) -> None:
     found = looked_up(exchange, "option_chain", underlying="BTC", expiry=str(soon.date()))
     [row] = found["strikes"]
     assert row["call"] == {"contract_id": call, "price": 1005.0}
+
+
+def test_open_interest(exchange: Exchange) -> None:
+    found = looked_up(exchange, "open_interest", underlying="BTC")
+    assert found["signal_today"]["at"] == "12:12"
+    assert found["signal_today"]["direction"] == "up"
+    assert found["reading"]["fires"] is False  # not any more
+    assert {gate["key"] for gate in found["reading"]["gates"]} >= {"premium", "room", "wall"}
+    missing = looked_up(exchange, "open_interest", underlying="NIFTY")
+    assert "needs a Fyers login" in missing
 
 
 # Figures

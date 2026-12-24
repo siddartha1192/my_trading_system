@@ -12,6 +12,7 @@ One system for trading and analysis across Fyers, Zerodha, Kotak Neo and Delta E
 - **Option simulator:** go back to any past minute, build a position from the option chain, and move the clock to see what happens. Tested on Delta's real past prices. **Indian options are tested only on simulated recordings.**
 - **Live strategy builder:** build a position from today's option chain with live bid and ask, see its payoff and Greeks move with the market, and trade it on paper or with real money. Tested on Delta's live prices. **Indian chains are tested only against a simulated Fyers.**
 - **TradingView alerts:** an alert opens, turns or closes a share, future, option or saved option strategy on one or more accounts. Tested through the web address on Delta's live prices, and against a simulated Fyers. **No alert from TradingView itself has been received yet.**
+- **Open interest:** charts for the five main indices, BTC and ETH, live and for past days, with a signal that can be tested, sent as an alert, and traded. Tested on Delta's real past figures. **Indian figures are tested only on invented chains.**
 - **Strategy lab with AI:** describe a strategy or paste one you have, test it, find its best inputs, and trade it on paper or live. Tests and paper trading ran on Delta's real prices, and on NSE shares, Nifty and Bank Nifty with a simulated Fyers. **The AI has only been tested against a simulated service**, because it needs your key.
 - **Risk reports:** what a market jump would cost now, Greeks, Value at Risk, how much of each limit is used, and a report for every day. Checked by calculating the same figures separately, on simulated NSE positions and on Delta's live prices. **No daily report has been compared with a real contract note yet.**
 - **AI co-pilot:** ask about your accounts, risk, orders, tests and shares on any page, get a morning brief, and let it prepare orders and scans. It can read and draft, never trade. Used on a simulated NSE day with **a simulated AI service**, because it needs your key.
@@ -157,6 +158,21 @@ Open **Strategy builder**. It looks like the simulator, but shows the market as 
 - **Turn into a strategy** writes the legs as rules, such as "two strikes out of the money", so that you can backtest them or let them trade every day. The simulator has the same button.
 - **Your legs are kept** in this browser when you leave the page.
 - **How often it updates:** about every 2 seconds for crypto. Indian chains update every 3 seconds with Fyers Prime and every 10 with Standard, to stay inside its limits.
+
+## Trade with open interest
+
+Open **Open interest** and choose an index. BTC and ETH work without a login. Indian indices need today's Fyers login, before the market opens, because the figures of a day cannot be recorded afterwards.
+
+- **The signal** says Wait, or Setup to buy a call or a put. Each condition is listed with its figure. Move the time, or choose a past day, to see what it said then and what the option did next.
+- **The trade** shows the option, stop, target and how many lots fit the loss you allow. **Paper order** opens the ticket filled in. Nothing is sent until you place it.
+- **Tell me when it comes** sends an alert, also to Telegram if it is connected. At most one a day for each index, and it never places an order.
+- **Test it, or let it trade by itself** opens the strategy. There are three: "OI wall break", the same as a spread, and "OI flow". You can change them or add the signal to a strategy of your own.
+- **Ask what speaks against it** sends that question to the co-pilot.
+- **Your monthly goal** works out what a sum such as ₹20,000 a month would take, from your own test: the size, the capital and the bad months.
+
+Test a strategy before you trade it. Past open interest of Indian options comes from days this system recorded, or from Fyers, in practice with Prime.
+
+**Does it earn money?** Not shown yet. The test on real BTC and ETH data is still running.
 
 ## Practise in the option simulator
 

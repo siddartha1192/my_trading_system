@@ -30,7 +30,9 @@ from trading.api import lab as lab_api
 from trading.api import trading as desk
 from trading.autorun.prices import DeltaPrices, NoPrices
 from trading.backtest.definition import Underlying
+from trading.backtest.history import HistoryError
 from trading.backtest.models import BacktestRun
+from trading.backtest.templates import templates
 from trading.copilot import shares
 from trading.core.config import IST
 from trading.fyers import connection
@@ -47,6 +49,9 @@ from trading.lab.models import LabRun, LabStrategy, LabVersion
 from trading.lab.writer import figures
 from trading.market_data.calendar import is_open, is_trading_day
 from trading.market_data.models import FeedStatus, OptionSnapshot
+from trading.oi import signal as oi_signal
+from trading.oi import view as oi_view
+from trading.oi.book import TodayBook, why_missing
 from trading.orders import contracts
 from trading.orders.broker import Venue
 from trading.orders.models import Account, AccountKind
@@ -74,6 +79,7 @@ class Prices:
         self._testnet = DeltaVenue(client, DELTA_TESTNET)
         self._fyers = FyersVenue(engine, client)
         self.delta_options = DeltaPrices(client)
+        self.interest = TodayBook(engine, client)
 
     def venue(self, account: Account) -> Venue:
         if account.kind == AccountKind.DELTA_TESTNET:
@@ -863,6 +869,62 @@ def _crypto_chain(desk_: Desk, underlying: Underlying, expiry: date) -> dict[str
             for option in chain.options
             if option.symbol in ids
         ],
+    }
+
+
+class _Interest(_Input):
+    underlying: Underlying
+    strategy: Annotated[
+        Literal["wall", "flow"], Field(description="wall: OI wall break. flow: OI flow")
+    ] = "wall"
+
+
+@_tool(
+    "open_interest",
+    "Reading open interest",
+    """What open interest of the nearest expiry says today, as the Open interest page shows it:
+    the score from -100 (down) to 100 (up) with its reasons, the conditions for a trade and
+    which of them fail, the strikes with the most open interest, put-call ratio, max pain, and
+    whether the signal of the strategy came today. `fires` true means that all conditions hold
+    now. The score is a rule and not a probability. That a rise in open interest means somebody
+    is selling the option is an assumption. Say how the strategy did in tests, from `tests`,
+    before you say anything about how good a signal is.""",
+    _Interest,
+)
+def _interest(desk_: Desk, given: _Interest) -> Any:
+    underlying, book = given.underlying, desk_.prices.interest
+    strategy = next(
+        item
+        for _, _, item in templates(underlying)
+        if item.signal and item.signal.setup == given.strategy
+    )
+    rule = strategy.signal
+    assert rule is not None
+    try:
+        expiries = book.expiries(underlying, desk_.now)
+        flow = book.flow(underlying, expiries[0], desk_.now) if expiries else None
+    except (HistoryError, TimeoutError) as exc:
+        raise Unusable(str(exc) or "Delta takes too long to answer") from None
+    if flow is None:
+        raise Unusable(why_missing(underlying))
+    start = strategy.enter_at.hour * 60 + strategy.enter_at.minute
+    now = oi_view.moment(flow, len(flow) - 1, rule, start)
+    del now["rows"], now["minute"]
+    until = rule.until.hour * 60 + rule.until.minute
+    came = oi_signal.first_signal(flow, rule, start, until)
+    return {
+        "underlying": underlying,
+        "expiry": flow.expiry,
+        "looks_for_a_trade": f"{strategy.enter_at:%H:%M} to {rule.until:%H:%M}",
+        **now,
+        "signal_today": None
+        if came is None
+        else {
+            "at": f"{came.minute // 60:02}:{came.minute % 60:02}",
+            "direction": came.direction,
+            "score": came.score,
+            "price_then": came.spot,
+        },
     }
 
 

@@ -269,6 +269,7 @@ button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger
 
 .filters { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1rem; }
 .filters input { flex: 1 1 16rem; }
+.filters label { display: flex; align-items: center; gap: 0.5rem; }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
 .split aside { position: sticky; top: 5rem; }
 .heading { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem 1rem; }
@@ -567,6 +568,47 @@ main:has(.simulator) { max-width: 1760px; padding: 1.25rem; }
 .legend { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; color: var(--muted); font-size: 0.85rem; }
 .chart .legend svg { display: inline-block; border: 0; border-radius: 0; width: 1.5rem; height: 0.7rem; margin-right: 0.35rem; vertical-align: baseline; }
 .loading { display: grid; gap: 0.5rem; max-width: 34rem; }
+
+/* Open interest. The strike colours were checked in this order, on both backgrounds. */
+:root {
+  --strike-1: light-dark(#257de0, #338ced);
+  --strike-2: light-dark(#f47230, #e76624);
+  --strike-3: light-dark(#00b894, #00a888);
+  --strike-4: light-dark(#f2a600, #d28e05);
+  --strike-5: light-dark(#ee7fac, #e24d8b);
+}
+.clock .tabs { margin: 0; }
+.clock .tabs + .tabs { padding-left: 0.5rem; border-left: 1px solid var(--line); }
+.signal-card .row, .desk > .card > .row { margin-top: 0.75rem; }
+.signal-card details { margin-top: 0.75rem; }
+.verdict { font-size: 1.6rem; letter-spacing: -0.02em; margin: 0; }
+.signal-card[data-setup] { border-color: var(--hue); box-shadow: inset 0 3px 0 var(--hue); }
+.signal-card[data-setup] .verdict { color: var(--hue); }
+.score { margin: 0.75rem 0; }
+.score-bar { position: relative; height: 0.6rem; border-radius: 99px; background: var(--neutral); }
+.score-bar::after { content: ""; position: absolute; left: 50%; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--muted); }
+.score-bar span { position: absolute; inset-block: 0; background: var(--hue); border-radius: 3px; }
+.score-bar i { position: absolute; top: -3px; bottom: -3px; width: 0; border-left: 2px dotted var(--muted); }
+.score-names { display: flex; justify-content: space-between; margin-top: 0.35rem; }
+.score-names strong { color: var(--text); }
+.gates { list-style: none; margin: 0.5rem 0 0.75rem; padding: 0; display: grid; gap: 0.35rem; }
+.gates li { display: grid; grid-template-columns: 1.15rem 1fr; gap: 0.6rem; align-items: start; }
+.gates svg { margin-top: 0.15rem; color: var(--muted); }
+.gates li[data-ok="true"] svg { color: var(--hue); }
+.time-bar { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0.9rem; font-variant-numeric: tabular-nums; }
+.time-bar input { width: 100%; padding: 0; accent-color: var(--hue); }
+.panels { display: grid; gap: 0.75rem; }
+.panels .chart { margin: 0; }
+.panels .legend .value { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.legend .strong { color: var(--text); }
+.chart .signal-line { stroke: var(--hue); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.chart .slot { fill: transparent; }
+.chart .slot[data-chosen] { fill: var(--neutral); }
+.strikes { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.75rem; }
+.strikes button { padding: 0.2rem 0.6rem; font-size: 0.85rem; }
+.strikes button[aria-pressed="true"] { background: color-mix(in srgb, var(--hue) 16%, transparent); border-color: var(--hue); }
+.goal-fields { grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); }
+.goal-answer { font-size: 1.1rem; }
 
 /* Trading */
 .kill-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1rem; padding-block: 0.85rem; border-color: color-mix(in srgb, var(--danger) 30%, var(--line)); }

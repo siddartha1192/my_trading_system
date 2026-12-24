@@ -21,6 +21,7 @@ import { Login } from "./pages/Login";
 import { MarketData } from "./pages/MarketData";
 import { Overview } from "./pages/Overview";
 import { Accounts } from "./pages/Accounts";
+import { OpenInterest } from "./pages/OpenInterest";
 import { OrderHistory } from "./pages/OrderHistory";
 import { OrderTicket } from "./pages/OrderTicket";
 import { PastResults } from "./pages/PastResults";
@@ -90,6 +91,7 @@ export function App() {
           <Route path="/backtests" element={<Backtests />} />
           <Route path="/backtests/runs/:id" element={<BacktestReport />} />
           <Route path="/backtests/:id" element={<StrategyEditor />} />
+          <Route path="/open-interest" element={<OpenInterest />} />
           <Route path="/builder" element={<Builder />} />
           <Route path="/simulator" element={<Simulator />} />
           <Route path="/scanner" element={<Scanner />} />

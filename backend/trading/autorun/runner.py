@@ -35,12 +35,16 @@ from trading.autorun.models import (
 from trading.autorun.plan import Choice, UnknownContract
 from trading.autorun.prices import LiveOption, LivePrices, NoPrices, Prices
 from trading.backtest.definition import Strategy, Underlying
+from trading.backtest.history import HistoryError, to_minute
 from trading.backtest.rules import FILL_WITHIN, LegLimits, Missing, TradeLimits, is_back_at_cost
 from trading.core.config import IST
 from trading.core.service import run_until_stopped
 from trading.instruments.models import Market
 from trading.instruments.sync import SyncAlreadyRunning, sync_market
 from trading.market_data.calendar import is_open
+from trading.oi import signal as oi
+from trading.oi.book import NotYet, TodayBook, why_missing
+from trading.oi.flow import STEP, Flow
 from trading.orders.contracts import Contract
 from trading.orders.models import (
     ACTIVE_GROUPS,
@@ -60,6 +64,7 @@ log = logging.getLogger(__name__)
 NAME = "strategies"
 SOURCE = "strategy"
 _GRACE = timedelta(minutes=FILL_WITHIN)
+_OLD = 10  # minutes. India's chains come every three.
 _SEEN_EVERY = timedelta(seconds=10)
 _REFRESH_EVERY = timedelta(minutes=10)
 _LIVE = ("opening", "open", "closing")
@@ -87,6 +92,9 @@ REASONS = {
     "outside": "Closed outside this system",
     "signal": "TradingView alert",
 }
+QUIET = "The signal did not come"
+
+type Flows = Callable[[Underlying, date, datetime], Flow | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,11 +112,14 @@ class StrategyRunner:
         prices: Callable[[Underlying], LivePrices],
         clock: Callable[[], datetime],
         refresh_contracts: Callable[[], None] = lambda: None,
+        flows: Flows = lambda *_: None,
     ) -> None:
+        """`flows` returns today's open interest, or raises NotYet instead of waiting."""
         self._engine = engine
         self._prices = prices
         self._clock = clock
         self._refresh_contracts = refresh_contracts
+        self._flows = flows
         self._refreshed_at: datetime | None = None
 
     def step(self) -> None:
@@ -144,15 +155,23 @@ class StrategyRunner:
             session.commit()
             if not wants:
                 return
-            account_id, tag, name = run.account_id, run.tag, run.name
+            account_id, tag, name, begun = run.account_id, run.tag, run.name, run.started_at
             max_loss = plan.loss_limit(session, account_id, run.max_loss, now)
         prices = self._prices(strategy.underlying)
         allowed = strategy.days_to_expiry
         problem = ""
+        reading: oi.Reading | None = None
+        # A signal belongs to the contracts of when it began to look, as in a backtest.
+        moment = plan.entry_time(strategy, today) if strategy.signal else now
         try:
-            if allowed and plan.days_to_expiry(prices, strategy, now) not in allowed:
+            if allowed and plan.days_to_expiry(prices, strategy, moment) not in allowed:
                 self._note(run_id, None, considered=today)
                 return
+            if strategy.signal is not None:
+                reading = self._signal(run_id, prices, strategy, begun, now)
+                if reading is None:
+                    return
+                strategy = strategy.pointing(reading.direction == "up")
             chosen = plan.make_plan(prices, strategy, now)
             with Session(self._engine) as session:
                 known = plan.find_contracts(session, strategy, chosen.choices, now)
@@ -166,7 +185,7 @@ class StrategyRunner:
                 max_loss=max_loss,
             )
             request.check()
-        except (NoPrices, Missing, BadRequest) as exc:
+        except (NoPrices, Missing, BadRequest, HistoryError) as exc:
             problem = str(exc)
         except UnknownContract as exc:
             problem = f"{exc} is not in the contract list yet"
@@ -181,6 +200,7 @@ class StrategyRunner:
             if not run.is_on or (run.considered is not None and run.considered >= today):
                 return
             day = AutoDay(run_id=run.id, day=today, state=ENTERING, spot=chosen.spot)
+            day.signal = oi.as_json(reading) if reading else None
             group, _ = request_entry(
                 session,
                 request,
@@ -201,6 +221,59 @@ class StrategyRunner:
             session.commit()
         log.info("strategy run %d: entry requested for %s", run_id, today)
 
+    def _signal(
+        self, run_id: int, prices: LivePrices, strategy: Strategy, begun: datetime, now: datetime
+    ) -> oi.Reading | None:
+        """The signal to trade at this moment. None if it has not come, or is over."""
+        rule = strategy.signal
+        assert rule is not None
+        today = now.astimezone(IST).date()
+        midnight = datetime.combine(today, datetime.min.time(), IST)
+        first, last = (
+            to_minute(moment) - to_minute(midnight)
+            for moment in (plan.entry_time(strategy, today), plan.last_entry(strategy, today))
+        )
+        try:
+            flow = self._flows(strategy.underlying, plan.first_expiry(prices, strategy, today), now)
+        except NotYet:
+            return None
+        if flow is None:
+            raise Missing(why_missing(strategy.underlying))
+        found = oi.first_signal(flow, rule, first, last)
+        if found is None:
+            seen = int(flow.minutes[-1])
+            if seen + STEP > last:
+                self._pass(run_id, today, QUIET)
+                return None
+            old = None
+            if to_minute(now) - to_minute(midnight) - seen > _OLD:
+                old = f"No new open interest since {seen // 60:02}:{seen % 60:02}"
+            self._note(run_id, old)
+            return None
+        came = midnight + timedelta(minutes=found.minute)
+        if came < begun - timedelta(minutes=1):
+            self._pass(run_id, today, f"The signal came at {came:%H:%M}, before this was started")
+            return None
+        if now - came > _GRACE:
+            with Session(self._engine) as session:
+                run = _lock(session, run_id)
+                why = run.problem or "nothing was running then, or the last trade was still open"
+                reason = f"The signal came at {came:%H:%M} and was missed: {why}"
+                self._skip(session, run, today, reason)
+                run.considered, run.problem = today, None
+                session.commit()
+            return None
+        return found
+
+    def _pass(self, run_id: int, day: date, reason: str) -> None:
+        """A day without a trade, as it should be. Nobody needs an alert about it."""
+        with Session(self._engine) as session:
+            run = _lock(session, run_id)
+            if run.considered is None or run.considered < day:
+                session.add(AutoDay(run_id=run.id, day=day, state=SKIPPED, reason=reason))
+                run.considered, run.problem = day, None
+            session.commit()
+
     def _retire(self, run_id: int) -> None:
         """A run that an alert started has only one trade, so then it is over."""
         with Session(self._engine) as session:
@@ -218,21 +291,22 @@ class StrategyRunner:
         """Settle everything that can be decided without prices."""
         started = run.started_at.astimezone(IST).date()
         first = run.considered + timedelta(days=1) if run.considered else started
-        clock = f"{strategy.enter_at:%H:%M}"
+        clock = f"{plan.last_entry(strategy, today).astimezone(IST):%H:%M}"
         for back in range((today - first).days, 0, -1):
             day = today - timedelta(days=back)
             run.considered = day
-            missed = plan.entry_time(strategy, day) >= run.started_at
+            missed = plan.last_entry(strategy, day) >= run.started_at
             # Whether the days to expiry were right is no longer known, so nothing is said.
             if missed and plan.trades_on(strategy, day) and not strategy.days_to_expiry:
                 self._skip(session, run, day, f"The system was not running at {clock}")
-        due = plan.entry_time(strategy, today)
+        due, last = plan.entry_time(strategy, today), plan.last_entry(strategy, today)
         if now < due or (run.considered is not None and run.considered >= today):
             return False
-        if due < run.started_at or not plan.trades_on(strategy, today):
+        if last < run.started_at or not plan.trades_on(strategy, today):
             run.considered = today
             return False
-        late = now - due > _GRACE
+        # After the last row of open interest is due, there is one more grace period for it.
+        late = now - last > (_GRACE if strategy.signal is None else 2 * _GRACE)
         waiting = False
         for state, ends_at, expires_at in session.execute(
             select(AutoDay.state, func.max(AutoLeg.ends_at), func.max(AutoLeg.expires_at))
@@ -244,7 +318,7 @@ class StrategyRunner:
             )
             .group_by(AutoDay.id)
         ).tuples():
-            if ends_at > due and state != LEAVING:
+            if ends_at > last and state != LEAVING:
                 # As in a backtest: one trade at a time, and the next day starts afresh.
                 run.considered = today
                 return False
@@ -504,7 +578,9 @@ class StrategyRunner:
         for leg in legs:
             if leg.waits and strategy.legs[leg.leg].reenter == "now":
                 try:
-                    found[leg.id] = plan.choose(source, strategy, leg.leg, now)[0]
+                    # A strategy that follows a signal may have been turned around.
+                    way = strategy.pointing(leg.kind == strategy.legs[leg.leg].option)
+                    found[leg.id] = plan.choose(source, way, leg.leg, now)[0]
                 except Missing:
                     found[leg.id] = None  # it can no longer be opened, so it stays closed
         return found
@@ -765,5 +841,11 @@ def main(engine: Engine) -> None:
             log.info("the contract list is being updated already")
 
     with httpx.Client() as client:
-        runner = StrategyRunner(engine, Prices(engine, client), lambda: datetime.now(UTC), refresh)
+        runner = StrategyRunner(
+            engine,
+            Prices(engine, client),
+            lambda: datetime.now(UTC),
+            refresh,
+            TodayBook(engine, client).flow_soon,
+        )
         run_until_stopped(NAME, lambda _: runner.step(), every_seconds=1)

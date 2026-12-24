@@ -78,6 +78,184 @@ export interface StrategyDefinition {
   limit_unit: "money" | "premium";
   trail: boolean;
   move_to_cost: boolean;
+  signal?: OiSignal; // it waits for open interest instead of entering at a fixed time
+}
+
+/** When open interest says that an option is worth buying */
+export interface OiSignal {
+  setup: "wall" | "flow";
+  until: string;
+  lookback: number; // minutes
+  strikes: number; // on each side of the money
+  min_score: number;
+}
+
+export interface OiRule {
+  start: string;
+  signal: OiSignal;
+}
+
+export interface OiReason {
+  minute: number;
+  spot: number;
+  score: number;
+  direction: "up" | "down";
+  parts: { name: string; points: number; text: string }[];
+}
+
+export interface OiWatch extends OiRule {
+  underlying: string;
+  rule: OiSignal;
+  decided_on: string | null;
+  outcome: OiReason | null;
+  problem: string | null;
+  is_running: boolean;
+}
+
+export interface OiSetup {
+  template: number;
+  name: string;
+  about: string;
+  definition: StrategyDefinition & { signal: OiSignal };
+}
+
+export interface OiIndex {
+  key: string;
+  market: Market;
+  currency: Currency;
+  first_day: string;
+  last_day: string;
+  setups: OiSetup[];
+}
+
+export interface OiOptions {
+  underlyings: OiIndex[];
+  today: string;
+  fyers: "none" | "standard" | "prime";
+  watches: OiWatch[];
+}
+
+export interface OiAsk {
+  underlying: string;
+  day: string | null; // null: today so far
+  expiry: string | null; // null: the nearest
+  rule: OiRule;
+}
+
+type Row = (number | null)[];
+
+export interface OiDay {
+  day: string;
+  expiry: string;
+  minutes: number[]; // since midnight in India
+  strikes: number[];
+  spot: number[];
+  calls: Row[]; // by moment, then by strike
+  puts: Row[];
+  pcr: Row;
+  max_pain: Row;
+  scores: Row;
+  signal:
+    | (OiReason & {
+        after: {
+          strike: number;
+          kind: OptionKind;
+          price: number;
+          highest: number;
+          lowest: number;
+          last: number;
+          last_minute: number;
+        } | null;
+      })
+    | null;
+}
+
+export interface OiContract {
+  instrument_id: number;
+  symbol: string;
+  strike: number;
+  units: number;
+  price: number;
+  spread_pct: number | null;
+}
+
+export interface OiReading {
+  minute: number;
+  score: number;
+  direction: "up" | "down" | null;
+  fires: boolean;
+  parts: { key: string; name: string; points: number; most: number; text: string }[];
+  gates: { key: string; name: string; ok: boolean; text: string }[];
+  at_the_money: number;
+  call_wall: number | null;
+  put_wall: number | null;
+  next_wall: number | null;
+  straddle: number | null;
+  move: number | null;
+}
+
+export interface OiRow {
+  strike: number;
+  call: number | null;
+  put: number | null;
+  call_today: number | null;
+  put_today: number | null;
+  call_now: number | null;
+  put_now: number | null;
+  call_price: number | null;
+  put_price: number | null;
+  volatility: number | null;
+  gamma: number | null;
+}
+
+export interface OiMoment {
+  minute: number;
+  at: string;
+  spot: number;
+  minutes_left: number;
+  days_to_expiry: number;
+  pcr: number | null;
+  max_pain: number | null;
+  gamma: number | null;
+  in_window: boolean;
+  reading: OiReading | null;
+  rows: OiRow[];
+  contracts?: { spot: number; CE: OiContract; PE: OiContract } | null; // only for now
+}
+
+export type OiAnswer<T> =
+  | { state: "ready"; live: boolean; partly: boolean; expiries: string[]; view: T }
+  | {
+      state: "loading" | "failed";
+      progress: number;
+      doing: string | null;
+      error: string | null;
+      last_day: string | null;
+    };
+
+export interface OiGoal {
+  average: number;
+  low: number;
+  high: number;
+  losing_months_pct: number;
+  reached_pct: number;
+  losing_year_pct: number;
+  trades: number;
+  times: number | null;
+  capital: number | null;
+  worst_fall: number;
+  currency: Currency | null;
+  tested: number | null;
+}
+
+export interface OiGoalAsk {
+  target: number;
+  risk_pct: number;
+  run_id?: number;
+  win_pct?: number;
+  win?: number;
+  loss?: number;
+  trades?: number;
 }
 
 export type Currency = "INR" | "USD";
@@ -358,6 +536,7 @@ export interface BacktestReport {
   days: number;
   skipped: { day: string; reason: string }[];
   skipped_count: number;
+  quiet?: number; // days on which its open interest signal did not come
   versions_tried: number;
   warnings: string[];
 }
@@ -518,6 +697,7 @@ export interface AutoDay {
   fees: string;
   legs: AutoLeg[];
   comparison: AutoComparison | null;
+  signal: OiReason | null; // the open interest behind it
 }
 
 /** A strategy that trades by itself on one account. */
@@ -532,6 +712,7 @@ export interface AutoRun {
   name: string;
   underlying: string;
   enter_at: string;
+  enter_until: string | null; // it waits for a signal between the two
   is_on: boolean;
   is_running: boolean;
   is_outdated: boolean;
@@ -1559,6 +1740,20 @@ export const api = {
     send<SimulatorAnswer>("POST", "/simulator/view", { ...ask, again }),
   prepareSimulator: (ask: { setup: SimulatorSetup; around: number }) =>
     send<PreparedDays>("POST", "/simulator/prepare", ask),
+  oiOptions: () => request<OiOptions>("/oi/options"),
+  oiDay: (ask: OiAsk, again: boolean) =>
+    send<OiAnswer<OiDay>>("POST", "/oi/day", { ...ask, again }),
+  oiMoment: (ask: OiAsk, minute: number | null) =>
+    send<OiAnswer<OiMoment>>("POST", "/oi/moment", { ...ask, minute }),
+  watchOi: (underlying: string, rule: OiRule) =>
+    send<OiWatch>("PUT", `/oi/watches/${underlying}`, rule),
+  unwatchOi: (underlying: string) => 
+    request<undefined>(`/oi/watches/${underlying}`, { method: "DELETE" }),
+  oiTests: () =>
+    request<{ id: number; name: string; currency: Currency; trades: number; net: number }[]>(
+      "/oi/tests",
+    ),
+  oiGoal: (ask: OiGoalAsk) => send<OiGoal>("POST", "/oi/goal", ask),
   builderOptions: () =>
     request<{ key: string; market: Market; currency: Currency }[]>("/builder/options"),
   builderView: (ask: BuilderAsk) => send<BuilderAnswer>("POST", "/builder/view", ask),

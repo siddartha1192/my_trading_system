@@ -230,6 +230,19 @@ services:
       start_period: 30s
       start_interval: 2s
 
+  oi-watcher: # tells about open interest signals. It never places an order.
+    <<: *backend
+    command: trading oi-watcher
+    mem_limit: 512m
+    cpu_shares: 256
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: test -n "$$(find /tmp/oi-watcher-heartbeat -mmin -2)"
+      interval: 30s
+      start_period: 30s
+      start_interval: 2s
+
   order-worker-paper: &order-worker
     <<: *backend
     command: trading order-worker paper

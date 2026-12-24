@@ -95,6 +95,13 @@ export function Ask({ text, children }: { text: string; children: ReactNode }) {
 
 const IDEAS: [RegExp, string[]][] = [
   [
+    /^\/open-interest/,
+    [
+      "What does open interest say about Nifty, and what speaks against a trade now?",
+      "How did my open interest strategies do in tests?",
+    ],
+  ],
+  [
     /^\/risk/,
     ["What is my largest risk, and how would a hedge look?", "What happens if Nifty falls 5%?"],
   ],

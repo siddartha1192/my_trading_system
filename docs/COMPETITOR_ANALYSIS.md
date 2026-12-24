@@ -130,6 +130,34 @@ What we took from them:
 
 What is still better elsewhere: Robinhood watches breaking news that may affect your portfolio. Ours has no news source yet.
 
+## Open interest tools in detail
+
+Compared in December 2026 from published pages, before building ours. We did not use the products. The StockMojo column also rests on a screenshot of its live page.
+
+| | StockMojo | OIData | Quantsapp | Sensibull | **Ours** |
+|---|---|---|---|---|---|
+| Price a month | Its pages list these tools as free | ₹1,499 (its own page) | ₹4,000 (OIData) | ₹800, free with Zerodha (OIData) | Your server and Fyers plan |
+| Open interest through the day, several strikes | Yes, 5 at first and up to 10 | Yes | Yes | Yes | Yes, any number as a sum, 5 as lines |
+| Volume beside open interest | Yes | Not stated | Yes | Not stated | **No** |
+| Put-call ratio, max pain, gamma exposure | Yes | Yes | Not checked | Not checked | Yes |
+| Past days | Yes | Yes, with replay | Yes | Not checked | Yes, minute by minute |
+| Symbols | Main indices and over 200 shares | Not checked | Indices and shares | Indices and shares | 5 indices, BTC and ETH. **No shares yet** |
+| Says when its rule for a trade is met | Not found | Alert rules, "never tips" | Trade ideas | Not found | **Yes, with every condition shown** |
+| The same rule can be backtested with costs | Not found | Not found | Sample strategies, method not published | Not found | **Yes** |
+| The same rule trades by itself, on paper or live | Not found | No, "never places orders" | Not checked | Not found | **Yes, with your risk limits** |
+| AI | Not found | Not found | Not checked | Not checked | Co-pilot reads the signal, your tests and your risk |
+
+"OIData" in brackets means that the price comes from OIData's own comparison of its rivals.
+
+**What we concluded:**
+
+- **Charts are not the gap.** They are free or cheap everywhere. What we did not find anywhere is one rule that is shown, tested with costs, and traded in the same way.
+- **Nobody shows that it works.** We found no test of put-call ratio, max pain or open interest on Nifty that used unseen days and costs. The put-call ratio and max pain are therefore shown, but no rule uses them.
+- **Open interest does not say who sold.** Every contract has a buyer and a seller. All these tools assume that writers are the informed side. Ours does too, says so on the page, and trades only when the price agrees.
+- **Gamma exposure is a guess about dealers.** The usual sign assumes that dealers hold the calls and are short the puts. No exchange publishes that, so ours is shown with this warning and is not used.
+
+**The hard part is option buying itself.** SEBI's study of 2025-26, [as reported by Open](https://openthemagazine.com/business/sebi-fo-loss-study-explained-why-9-in-10-retail-traders-lost-91685-crore-in-fy26), found that 87.7% of individuals in futures and options lost money. Nearly 97% of them mainly bought options, and buyers did clearly worse than sellers. No tool changes that by showing the same data more nicely.
+
 ## An honest cost check
 
 Hosted products cost a few hundred to a few thousand rupees a month. Building takes far more effort, and you become responsible for keeping it running in market hours. It is worth it if you need several brokers together, crypto with Indian markets, your own data, or full control. If you only want one option strategy on one broker, AlgoTest is the sensible choice.
@@ -148,5 +176,6 @@ Hosted products cost a few hundred to a few thousand rupees a month. Building ta
 - TradingView alerts: [AlgoTest trade signals](https://docs.algotest.in/signals/trade-signals/) and [signal connection](https://docs.algotest.in/signals/signal-connection/), [OpenAlgo with TradingView](https://docs.openalgo.in/trading-platform/tradingview) and [smart orders](https://docs.openalgo.in/api-documentation/v1/orders-api/placesmartorder), [Tradetron with TradingView](https://tradetron.tech/blog/how-to-connect-trading-view-strategies-with-tradetron-integration), [TradersPost webhooks](https://docs.traderspost.io/docs/core-concepts/webhooks), [TradingView webhooks](https://www.tradingview.com/support/solutions/43000529348-how-to-configure-webhook-alerts/) and [strategy alerts](https://www.tradingview.com/support/solutions/43000481368-strategy-alerts/)
 - AI strategy builders: [TradingView AI Copilot](https://www.tradingview.com/support/solutions/43000795135/), [AlgoTest and Tradetron AI tools](https://algotest.in/blog/3-best-ai-trading-tools-in-india/) (written by AlgoTest), [QuantConnect Mia](https://www.quantconnect.com/docs/v2/ai-assistance/predefined-agents/mia.md) and [its launch](https://www.quantconnect.com/announcements/19846/your-ai-quant-developer/), [Composer's AI](https://help.composer.trade/article/217-9-creating-a-new-composer-symphony-with-ai) and [its notes on overfitting](https://www.composer.trade/learn/9-proven-strategies-to-dodge-overfitting-in-algorithmic-trading)
 - AI co-pilots: [Zerodha Kite MCP](https://support.zerodha.com/category/trading-and-markets/kite-web-and-mobile/articles/connect-zerodha-ai-assistant), [FYERS MCP](https://fyers.in/mcp), [Robinhood Cortex](https://robinhood.com/us/en/support/articles/cortex/), [Ask IBKR, by NerdWallet](https://www.nerdwallet.com/investing/learn/ai-trading-brokers), [which Indian brokers' AI connections can order](https://onetradejournal.com/ai-trading/indian-broker-mcp-servers)
+- Open interest tools: [StockMojo multi-strike](https://stockmojo.in/multistrike-oi) and [home](https://stockmojo.in/), [OIData's comparison](https://www.oidata.in/blog/best-oi-analysis-tools-in-india-2026-compared) (written by OIData), Quantsapp [open interest](https://www.quantsapp.com/open-interest) and [sample strategies](https://www.quantsapp.com/backtesting/strategies), [NiftyTrader](https://www.niftytrader.in/banknifty-live-oi-tracker), [Sensibull on multi-strike charts](https://blog.sensibull.com/2023/01/13/live-options-charts-multi-straddle-strangle-charts/)
 - User experience: [AlgoTest blog review](https://aseemjuneja.in/algotest/), [Techjockey reviews](https://www.techjockey.com/reviews/algotest1)
 - [NautilusTrader](https://pypi.org/project/nautilus_trader/), [Zerodha Kite MCP](https://zerodha.com/products/mcp/)

@@ -4,6 +4,7 @@ import {
   BookOpen,
   Bot,
   CandlestickChart,
+  ChartColumn,
   Clock,
   Database,
   FlaskConical,
@@ -48,6 +49,7 @@ export const SECTIONS: { name: string; items: Section[] }[] = [
     name: "Trade",
     items: [
       { to: "/trading", name: "Trading", icon: CandlestickChart, hue: "sky" },
+      { to: "/open-interest", name: "Open interest", icon: ChartColumn, hue: "orange" },
       { to: "/builder", name: "Strategy builder", icon: Layers, hue: "teal" },
       { to: "/signals", name: "TradingView", icon: Bell, hue: "fuchsia" },
       { to: "/risk", name: "Risk", icon: ShieldCheck, hue: "amber" },

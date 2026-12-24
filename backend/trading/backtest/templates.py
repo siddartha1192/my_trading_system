@@ -3,7 +3,7 @@
 from datetime import time
 from typing import Any
 
-from trading.backtest.definition import Leg, Strategy, Strike, Underlying
+from trading.backtest.definition import Leg, OiSignal, Strategy, Strike, Underlying
 from trading.instruments.models import Market
 
 
@@ -19,6 +19,17 @@ def _strategy(underlying: Underlying, legs: list[Leg], **rules: Any) -> Strategy
 
 def _pair(side: Any, strike: Strike, **rules: Any) -> list[Leg]:
     return [Leg(side=side, option=option, strike=strike, **rules) for option in ("CE", "PE")]
+
+
+def _on_open_interest(underlying: Underlying, legs: list[Leg], **signal: Any) -> dict[str, Any]:
+    """What the strategies that wait for open interest share."""
+    india = underlying.market == Market.INDIA
+    return {
+        "legs": legs,
+        # The first half hour is left to settle, and late trades have too little time left.
+        "enter_at": time(9, 45) if india else time(9, 30),
+        "signal": OiSignal(until=time(14, 0) if india else time(15, 0), **signal),
+    }
 
 
 def templates(underlying: Underlying) -> list[tuple[str, str, Strategy]]:
@@ -82,6 +93,54 @@ def _all(underlying: Underlying) -> list[tuple[str, str, Strategy]]:
                     Leg(side="sell", option="PE"),
                 ],
                 hold_to_expiry=True,
+            ),
+        ),
+        (
+            "OI wall break",
+            "Buys the option at the money when the price goes through the strike with the most"
+            " open interest and its writers start to leave. A call on the way up, a put on the"
+            " way down. Many days have no trade.",
+            _strategy(
+                underlying,
+                **_on_open_interest(
+                    underlying,
+                    [Leg(side="buy", option="CE", stop_pct=25, target_pct=60, trail=True)],
+                    setup="wall",
+                ),
+            ),
+        ),
+        (
+            "OI wall break, spread",
+            "The same signal, but it also sells an option two strikes further out. That costs"
+            " less and loses less to time, and limits the gain.",
+            _strategy(
+                underlying,
+                **_on_open_interest(
+                    underlying,
+                    [
+                        Leg(side="buy", option="CE"),
+                        Leg(side="sell", option="CE", strike=Strike(by="steps", value=2)),
+                    ],
+                    setup="wall",
+                ),
+                stop=35,
+                target=70,
+                limit_unit="premium",
+            ),
+        ),
+        (
+            "OI flow",
+            "Buys the option at the money when new positions, today's positions and the price"
+            " all point the same way strongly, whether or not a wall broke. It trades more"
+            " often.",
+            _strategy(
+                underlying,
+                **_on_open_interest(
+                    underlying,
+                    [Leg(side="buy", option="CE", stop_pct=25, target_pct=60, trail=True)],
+                    setup="flow",
+                    min_score=70,
+                ),
             ),
         ),
     ]

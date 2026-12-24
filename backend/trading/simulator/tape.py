@@ -32,7 +32,7 @@ from trading.backtest.history import (
 from trading.instruments.models import ContractSpec, Instrument, Kind, Market
 from trading.market_data.models import OptionSnapshot
 
-_FULL_DAY = 110  # recorded chains. A whole day has about 125.
+FULL_DAY = 110  # recorded chains. A whole day has about 125.
 _KEPT = 12  # recorded days, at most a few MB each
 _CLOSED_FOR = 10  # days. The exchange has never been closed for longer.
 
@@ -96,14 +96,15 @@ class Recordings:
             if key in self._days:
                 self._days.move_to_end(key)
                 return self._days[key]
-        found = self._read(underlying, day, expiry)
+        found = self.read(underlying, day, expiry)
         with self._lock:
             self._days[key] = found
             while len(self._days) > _KEPT:
                 self._days.popitem(last=False)
         return found
 
-    def _read(self, underlying: Underlying, day: date, expiry: date) -> Recorded:
+    def read(self, underlying: Underlying, day: date, expiry: date) -> Recorded:
+        """As it is saved at this moment. The present day still grows."""
         start = midnight(day)
         snapshot = OptionSnapshot
         with Session(self._engine) as session:
@@ -301,7 +302,7 @@ class Tape:
 
     def _recorded(self, underlying: Underlying, day: date, expiry: date, partly: bool) -> bool:
         times = self._recordings.expiries(underlying, day).get(expiry, 0)
-        return times >= (1 if partly else _FULL_DAY)
+        return times >= (1 if partly else FULL_DAY)
 
     def _recorded_expiries(self, underlying: Underlying, day: date, partly: bool) -> list[date]:
         return sorted(
@@ -329,7 +330,7 @@ class Tape:
 
     def _expiries(self, underlying: Underlying, day: date, partly: bool) -> list[date]:
         if underlying.market == Market.CRYPTO:
-            return _crypto_expiries(day)
+            return crypto_expiries(day)
         if recorded := self._recorded_expiries(underlying, day, partly):
             return recorded
         years = [day.year] + ([day.year + 1] if day.month >= 11 else [])
@@ -452,7 +453,7 @@ def near(
     )
 
 
-def _crypto_expiries(day: date) -> list[date]:
+def crypto_expiries(day: date) -> list[date]:
     """Delta lists the next days, the next Fridays and the last Fridays of the next months."""
     fridays = [
         rules.crypto_expiry(_LEGS["weekly"], day + timedelta(days=7 * n), 0) for n in range(3)

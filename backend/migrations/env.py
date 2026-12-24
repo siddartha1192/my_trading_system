@@ -10,6 +10,7 @@ import trading.fyers.models
 import trading.instruments.models
 import trading.lab.models
 import trading.market_data.models
+import trading.oi.models
 import trading.orders.models
 import trading.risk.models
 import trading.scanner.models

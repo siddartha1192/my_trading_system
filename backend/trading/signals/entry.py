@@ -169,6 +169,10 @@ def strategy_now(
     before = Strategy.model_validate(saved.definition)
     if local.weekday() not in before.weekdays:
         raise CannotEnter(f"{saved.name} does not trade on {local:%A}s")
+    if before.signal is not None:
+        raise CannotEnter(
+            f"{saved.name} waits for open interest itself, so an alert cannot start it"
+        )
     minute = local.time().replace(second=0, microsecond=0)
     if before.underlying.market == Market.INDIA:
         minute = max(minute, time(INDIA_OPENS.hour, INDIA_OPENS.minute + 1))

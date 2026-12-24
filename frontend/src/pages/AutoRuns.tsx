@@ -10,12 +10,14 @@ import {
   type AutoRun,
   type Currency,
   type LabLive,
+  type OiReason,
 } from "../api";
 import { formatDate, formatGain, formatMoney, formatTime, gainClass } from "../format";
 import { Back, Empty, Loading, Title, TradingNav } from "../ui";
 import { reasonName } from "./BacktestReport";
 import { useAutoRuns } from "./Backtests";
 import { sideName, useLives } from "./Lab";
+import { clockOf } from "./OiCharts";
 import { LiveTag, PaperTag } from "./Signals";
 
 const DAY_STATE: Record<AutoDay["state"], string> = {
@@ -63,6 +65,12 @@ function Status({ run }: { run: AutoRun }) {
   if (!run.is_running && isStarting(run)) return <>Starting…</>;
   if (!run.is_running) return <span className="bad-text">Not being watched</span>;
   if (open) return <>{run.is_on ? "Trade open" : "Stopping after this trade"}</>;
+  if (run.enter_until)
+    return (
+      <>
+        Waiting for a signal, {run.enter_at} to {run.enter_until}
+      </>
+    );
   return <>Waiting for {run.enter_at}</>;
 }
 
@@ -501,6 +509,17 @@ function Comparison({
   );
 }
 
+/** The open interest behind a trade */
+function Why({ signal }: { signal: OiReason }) {
+  const agree = signal.parts.filter((part) => part.points * signal.score > 0);
+  return (
+    <p className="small">
+      Open interest pointed {signal.direction} at {clockOf(signal.minute)}, score{" "}
+      {Math.abs(signal.score)}. {agree.map((part) => `${part.name}: ${part.text}`).join(". ")}.
+    </p>
+  );
+}
+
 function PastDay({ day, currency }: { day: AutoDay; currency: Currency }) {
   const test = day.comparison;
   return (
@@ -522,6 +541,7 @@ function PastDay({ day, currency }: { day: AutoDay; currency: Currency }) {
         )}
       </summary>
       {day.state === "skipped" && <p>{day.reason}.</p>}
+      {day.signal && <Why signal={day.signal} />}
       {day.legs.some((leg) => leg.opened_at) && (
         <>
           <p className="muted small">

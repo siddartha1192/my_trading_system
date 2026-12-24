@@ -7,6 +7,7 @@ What keeps it honest:
 - A price that jumps past a stop fills where it landed, not at the stop.
 - Every order pays slippage and charges. Lot sizes and taxes are those of the day.
 - A day with missing prices is left out and reported, never filled in.
+- An open interest signal is worked out for each moment in turn, from what was known then.
 """
 
 from bisect import bisect_right
@@ -33,9 +34,12 @@ from trading.backtest.history import (
 from trading.backtest.rules import FILL_WITHIN, FURTHEST, LegLimits, Missing, TradeLimits
 from trading.instruments.models import Kind, Market
 from trading.market_data.calendar import is_trading_day
+from trading.oi.book import PastBook
+from trading.oi.signal import Reading, first_signal, read
 from trading.orders import payoff
 from trading.orders.contracts import Contract
 from trading.orders.risk import estimate_margin
+from trading.simulator.tape import Recordings
 
 STILL_OPEN = "It would still be open today"
 _FRESH = 5  # minutes. Older prices do not count as the price now.
@@ -116,6 +120,7 @@ class Outcome:
     days: int = 0  # on which it could have traded
     calendar: list[date] = field(default_factory=list)  # every day the market was open
     unconfirmed_lots: int = 0
+    quiet: int = 0  # days on which its open interest signal did not come
 
 
 type Progress = Callable[[float, str], None]
@@ -123,6 +128,15 @@ type Progress = Callable[[float, str], None]
 
 def _nothing(_: float, __: str) -> None:
     pass
+
+
+@dataclass(frozen=True, slots=True)
+class Entry:
+    """When a day's trade begins, and its legs for the direction it takes."""
+
+    start: int  # minutes since the epoch
+    strategy: Strategy
+    signal: Reading | None = None
 
 
 class Backtest:
@@ -136,6 +150,8 @@ class Backtest:
         self._underlying = strategy.underlying
         self._spots: dict[date, DayPrices] = {}
         self._days: list[date] = []  # on which the underlying traded
+        self._book = PastBook(history, Recordings(history.engine))
+        self._entries: dict[date, Entry | None] = {}  # None: no signal came
 
     def run(self, progress: Progress = _nothing) -> Outcome:
         outcome = Outcome()
@@ -145,14 +161,18 @@ class Backtest:
         for day in entries:
             if self._history.stopped.is_set():
                 raise Stopped
-            if self._start(day) < busy_until:
-                continue  # the last trade is still open
             try:
-                trade = Replay(self, day, self._start(day)).run() if self._wants(day) else None
+                if not self._wants(day):
+                    continue
+                entry = self.entry(day)
+                if entry is None:
+                    outcome.quiet += 1
+                    continue
+                if entry.start < busy_until:
+                    continue  # the last trade is still open
+                trade = Replay(self, day, entry).run()
             except Missing as exc:
                 outcome.skipped.append(Skipped(day, str(exc)))
-                continue
-            if trade is None:
                 continue
             outcome.trades.append(trade)
             busy_until = trade.exited_at
@@ -219,10 +239,9 @@ class Backtest:
             if self._history.stopped.is_set():
                 return
             try:
-                if self._wants(day):
-                    start = self._start(day)
-                    for leg in self.strategy.legs:
-                        option = self.choose(leg, day, start)
+                if self._wants(day) and (entry := self.entry(day)) is not None:
+                    for leg in entry.strategy.legs:
+                        option = self.choose(leg, day, entry.start)
                         self.candles(option, day, self.exit_minute(option, day))
             except Missing:
                 pass  # reported when the day is tested
@@ -236,6 +255,28 @@ class Backtest:
 
     def _start(self, day: date) -> int:
         return _at(day, self.strategy.enter_at)
+
+    def entry(self, day: date) -> Entry | None:
+        """None if the strategy waits for a signal that did not come."""
+        rule = self.strategy.signal
+        if rule is None:
+            return Entry(self._start(day), self.strategy)
+        if day not in self._entries:
+            expiry = self._expiry(self.strategy.legs[0], day, self._start(day))
+            flow = self._book.flow(
+                self._underlying, day, expiry, self._spots[day], around=rule.strikes
+            )
+            if flow is None or all(read(flow, row, rule) is None for row in range(len(flow))):
+                raise Missing(f"No open interest for the {expiry:%d %b %Y} options")
+            begins = midnight(day)
+            until = _at(day, rule.until) - begins
+            found = first_signal(flow, rule, self._start(day) - begins, until)
+            self._entries[day] = (
+                Entry(begins + found.minute, self.strategy.pointing(found.direction == "up"), found)
+                if found
+                else None
+            )
+        return self._entries[day]
 
     def _wants(self, day: date) -> bool:
         allowed = self.strategy.days_to_expiry
@@ -416,11 +457,11 @@ class _Open:
 class Replay:
     """One trade, from its entry until everything is closed."""
 
-    def __init__(self, test: Backtest, day: date, start: int) -> None:
+    def __init__(self, test: Backtest, day: date, entry: Entry) -> None:
         self._test = test
-        self._strategy = test.strategy
+        self._strategy = entry.strategy
         self._day = day
-        self._start = start
+        self._start = entry.start
         self._open: list[_Open] = []
         self._waiting: list[_Open] = []  # stopped, and to be opened again
         self._closed: list[LegResult] = []

@@ -3,7 +3,7 @@
 import re
 import threading
 import time
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -22,6 +22,7 @@ from trading.backtest.history import (
     each_day,
     midnight,
     to_minute,
+    without_interest,
 )
 from trading.backtest.terms import lot_size
 from trading.core.config import IST
@@ -188,6 +189,7 @@ INDIA_INDEX_KEYS = {
 # Year, then a month such as MAR or a day such as 327 or O09, then the strike.
 _FYERS_OPTION = re.compile(r"^\d\d(?:[A-Z]{3}|[1-9OND]\d\d)(\d+(?:\.\d+)?)(CE|PE)$")
 _FYERS_DAYS = 90  # it allows 100 in one call
+_ANSWERS_KEPT = 16
 
 
 class FyersSource:
@@ -206,6 +208,9 @@ class FyersSource:
         self._rest = FyersRest(engine, client)
         self._today = today
         self._clock = clock
+        # Prices and open interest come in one answer, but are asked for one after the other.
+        self._answers: OrderedDict[tuple[str, date, date], list[list[Any]]] = OrderedDict()
+        self._lock = threading.Lock()
         with Session(engine) as session:
             self._symbols = {
                 key: symbol
@@ -338,19 +343,38 @@ class FyersSource:
             first = min(first, expiry - timedelta(days=6))
             last = min(expiry, first + timedelta(days=_FYERS_DAYS - 1))
         last = min(last, yesterday)
-        if expiry is not None and expiry < self._today:
-            rows = self._ask(
-                lambda login: self._rest.past_minute_candles(login, symbol, first, last),
-                expired=True,
-            )
+        name, wants_interest = without_interest(symbol)
+        key = (name, first, last)
+        with self._lock:
+            kept = self._answers.pop(key, None)
+        if kept is not None:
+            rows = kept
         else:
-            rows = self._ask(
-                lambda login: self._rest.minute_candles(login, symbol, first, last, bulk=True)
-            )
-        # Volume is zero for an index. For an option it means that nothing was traded.
-        packed = [
-            (row[0] // 60, *(float(value) for value in row[1:5]))
-            for row in rows
-            if expiry is None or row[5]
-        ]
+            if expiry is not None and expiry < self._today:
+                rows = self._ask(
+                    lambda login: self._rest.past_minute_candles(login, name, first, last),
+                    expired=True,
+                )
+            else:
+                rows = self._ask(
+                    lambda login: self._rest.minute_candles(login, name, first, last, bulk=True)
+                )
+            if expiry is not None:
+                with self._lock:
+                    self._answers[key] = rows
+                    while len(self._answers) > _ANSWERS_KEPT:
+                        self._answers.popitem(last=False)
+        if wants_interest:
+            packed = [
+                (row[0] // 60, *([float(row[6])] * 4))
+                for row in rows
+                if len(row) > 6 and row[6] is not None
+            ]
+        else:
+            # Volume is zero for an index. For an option it means that nothing was traded.
+            packed = [
+                (row[0] // 60, *(float(value) for value in row[1:5]))
+                for row in rows
+                if expiry is None or row[5]
+            ]
         return _pack(packed, each_day(first, last))  # type: ignore[arg-type]
