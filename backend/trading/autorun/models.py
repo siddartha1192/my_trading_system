@@ -85,6 +85,7 @@ class AutoDay(Base):
     reason: Mapped[str | None]  # why it ended or was skipped
     trade_id: Mapped[int | None] = mapped_column(ForeignKey("trades.id"))
     spot: Mapped[float | None]
+    signal: Mapped[dict[str, Any] | None] = mapped_column(JSONB)  # the open interest behind it
     entered_at: Mapped[datetime | None] = mapped_column(Moment)
     exited_at: Mapped[datetime | None] = mapped_column(Moment)
     # The limits for the whole trade, and how far it has gone each way.

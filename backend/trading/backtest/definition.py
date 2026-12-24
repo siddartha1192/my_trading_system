@@ -87,6 +87,22 @@ class Leg(_Strict):
         return self
 
 
+class OiSignal(_Strict):
+    """Wait for open interest to show a direction, instead of entering at a fixed time.
+
+    The legs are written for a rising market. When the signal points down, calls and puts
+    change places. What the signal looks at is in `trading/oi/signal.py`.
+    """
+
+    # wall: the price has just gone through the strike with the most open interest, and its
+    # writers are leaving. flow: new positions and the price agree, wall or not.
+    setup: Literal["wall", "flow"] = "wall"
+    until: time  # no entry after this. The strategy's `enter_at` is when it starts looking.
+    lookback: int = Field(default=15, ge=6, le=90, multiple_of=3)  # minutes
+    strikes: int = Field(default=6, ge=3, le=15)  # looked at on each side of the money
+    min_score: int = Field(default=60, ge=30, le=95)  # out of 100
+
+
 class Strategy(_Strict):
     underlying: Underlying
     legs: list[Leg] = Field(min_length=1, max_length=8)
@@ -107,19 +123,41 @@ class Strategy(_Strict):
     trail: bool = False
     # When one leg is stopped, the others are closed if they fall back to their entry price.
     move_to_cost: bool = False
+    # Left out when there is none, so that strategies saved before it existed stay the same.
+    signal: OiSignal | None = Field(default=None, exclude_if=lambda signal: signal is None)
 
     @model_validator(mode="after")
     def _fits_together(self) -> Self:
-        for moment in (self.enter_at, self.exit_at):
+        moments = [self.enter_at, self.exit_at] + ([self.signal.until] if self.signal else [])
+        for moment in moments:
             if moment.second or moment.microsecond or moment.tzinfo:
                 raise ValueError("Times must be whole minutes in India time")
             if self.underlying.market == Market.INDIA and not (INDIA_OPENS < moment < INDIA_CLOSES):
                 raise ValueError("Indian strategies must trade between 09:16 and 15:29")
         if not self.hold_to_expiry and not self.exit_after_days and self.exit_at <= self.enter_at:
             raise ValueError("The exit must come after the entry")
+        if self.signal is not None:
+            if self.signal.until <= self.enter_at:
+                raise ValueError("The last entry must come after the first")
+            if (
+                not self.hold_to_expiry
+                and not self.exit_after_days
+                and self.exit_at <= self.signal.until
+            ):
+                raise ValueError("The exit must come after the last entry")
         if self.trail and self.stop is None:
             raise ValueError("Trailing needs a stop loss for the whole trade")
         return self
+
+    def pointing(self, up: bool) -> Self:
+        """The strategy for a rising or a falling market."""
+        if up:
+            return self
+        turned = [
+            leg.model_copy(update={"option": "PE" if leg.option == "CE" else "CE"})
+            for leg in self.legs
+        ]
+        return self.model_copy(update={"legs": turned})
 
 
 class Period(_Strict):

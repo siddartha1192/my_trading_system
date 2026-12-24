@@ -1,4 +1,5 @@
-"""Downloads what the simulator needs, once, and then answers from what is saved.
+"""Downloads what the simulator and the Open interest page need, once, and then answers from
+what is saved.
 
 The dashboard never waits for a broker. It asks for a moment; if its prices are saved, the
 answer comes at once, and otherwise one download is queued for this process. Moving the clock
@@ -28,6 +29,7 @@ from trading.core.config import IST
 from trading.core.jobs import Watch
 from trading.core.service import heartbeat, run_until_stopped
 from trading.instruments.models import Market
+from trading.oi.book import InterestNeed, PastBook
 from trading.simulator.models import SimulatorLoad
 from trading.simulator.tape import Need, Recordings, Scene, Tape
 
@@ -52,7 +54,8 @@ class Desk:
         self._recordings = Recordings(engine)
         self._saved: dict[Market, tuple[datetime, date, History]] = {}
 
-    def _history(self, underlying: Underlying) -> History:
+    def history(self, underlying: Underlying) -> History:
+        """Only what is saved. Raises NotSaved for the rest."""
         now = datetime.now(UTC)
         today = now.astimezone(IST).date()
         with self._lock:
@@ -64,17 +67,20 @@ class Desk:
                 self._recordings = Recordings(self._engine)
             return saved[2]
 
+    def book(self, underlying: Underlying) -> PastBook:
+        return PastBook(self.history(underlying), self._recordings)
+
     def scene(self, need: Need, *, partly: bool = False) -> Scene:
         """Raises NotSaved if something has to be downloaded first."""
-        return Tape(self._history(need.underlying), self._recordings).scene(need, partly=partly)
+        return Tape(self.history(need.underlying), self._recordings).scene(need, partly=partly)
 
 
-def key_of(need: Need) -> str:
+def key_of(need: Need | InterestNeed) -> str:
     return hashlib.sha256(json.dumps(need.as_json(), sort_keys=True).encode()).hexdigest()
 
 
 def request_load(
-    session: Session, need: Need, *, again: bool = False, background: bool = False
+    session: Session, need: Need | InterestNeed, *, again: bool = False, background: bool = False
 ) -> SimulatorLoad:
     """Queue a download, or find the one that was queued already.
 
@@ -123,6 +129,10 @@ def request_load(
     return load
 
 
+def _need(saved: dict[str, Any]) -> Need | InterestNeed:
+    return InterestNeed.from_json(saved) if "interest" in saved else Need.from_json(saved)
+
+
 class Loader:
     """Does the downloads, one after the other."""
 
@@ -167,7 +177,7 @@ class Loader:
                 session.commit()
                 return False
             load.status, load.attempts = "running", load.attempts + 1
-            load_id, need = load.id, Need.from_json(load.need)
+            load_id, need = load.id, _need(load.need)
             session.commit()
 
         watch = Watch(self._engine, SimulatorLoad, load_id, NAME, stop)
@@ -177,7 +187,11 @@ class Loader:
             source = self._make_source(need.underlying, today)
             history = History(self._engine, source, today)
             with watch.over(history.stopped):
-                Tape(history, Recordings(self._engine)).scene(need, progress=watch.report)
+                recordings = Recordings(self._engine)
+                if isinstance(need, InterestNeed):
+                    PastBook(history, recordings).download(need, watch.report)
+                else:
+                    Tape(history, recordings).scene(need, progress=watch.report)
             values = {"status": "done", "progress": 100, "finished_at": func.now()}
             log.info("loaded %s %s in %d calls", need.underlying, need.day, history.downloads)
         except Stopped:

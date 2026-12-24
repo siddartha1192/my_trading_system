@@ -97,4 +97,6 @@ def _describe(test: Backtest) -> dict[str, Any] | None:
             row[name] = row[name].isoformat()
         return {"status": "traded", **row}
     reason = outcome.skipped[0].reason if outcome.skipped else "The strategy does not trade then"
+    if outcome.quiet:
+        reason = "The signal did not come"
     return None if reason == STILL_OPEN else {"status": "skipped", "reason": reason}

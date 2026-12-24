@@ -37,6 +37,7 @@ def build(outcome: Outcome, strategy: Strategy, period: Period) -> dict[str, Any
         "halves": _halves(outcome),
         "chance": _chance(nets, period.capital),
         "days": outcome.days,
+        "quiet": outcome.quiet,
         "skipped": [
             {"day": item.day.isoformat(), "reason": item.reason}
             for item in outcome.skipped[:_SKIPPED_LISTED]

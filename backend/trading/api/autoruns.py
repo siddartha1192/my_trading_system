@@ -82,6 +82,7 @@ class DayOut(BaseModel):
     fees: Decimal
     legs: list[LegOut]
     comparison: dict[str, Any] | None
+    signal: dict[str, Any] | None  # the open interest behind it
 
 
 class RunOut(BaseModel):
@@ -182,6 +183,7 @@ def _day_out(day: AutoDay, legs: list[AutoLeg]) -> DayOut:
         fees=day.fees if day.fees is not None else Decimal(str(sum(leg.fees for leg in out))),
         legs=out,
         comparison=day.comparison,
+        signal=day.signal,
     )
 
 

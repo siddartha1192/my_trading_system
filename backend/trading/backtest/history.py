@@ -2,7 +2,7 @@
 
 import threading
 from collections import OrderedDict, defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol, Self
@@ -105,6 +105,19 @@ class Option:
         return {**asdict(self), "expiry": self.expiry.isoformat()}
 
 
+_INTEREST = "OI:"
+
+
+def interest_symbol(option: Option) -> str:
+    """The name under which a source gives a contract's open interest instead of its price."""
+    return _INTEREST + option.symbol.removeprefix("MARK:")
+
+
+def without_interest(symbol: str) -> tuple[str, bool]:
+    """The contract itself, and whether its open interest was asked for."""
+    return symbol.removeprefix(_INTEREST), symbol.startswith(_INTEREST)
+
+
 class DayPrices:
     """One contract's minutes on one day."""
 
@@ -179,7 +192,8 @@ class Source(Protocol):
     def fetch(
         self, symbol: str, first: date, last: date, expiry: date | None
     ) -> dict[date, DayPrices]:
-        """Minutes of a contract on at least these days, with every day it covers."""
+        """Minutes of a contract on at least these days, with every day it covers. A name from
+        `interest_symbol` asks for its open interest in place of its price."""
 
 
 class History:
@@ -211,6 +225,10 @@ class History:
         self.downloads = 0
 
     @property
+    def engine(self) -> Engine:
+        return self._engine
+
+    @property
     def last_day(self) -> date:
         return self._today - timedelta(days=1)
 
@@ -219,6 +237,11 @@ class History:
 
     def option(self, option: Option, first: date, last: date) -> dict[date, DayPrices]:
         return self._prices(option.symbol, first, min(last, option.expiry), option.expiry)
+
+    def interest(self, option: Option, first: date, last: date) -> dict[date, DayPrices]:
+        """Open interest in units of the underlying, kept in the same way as prices."""
+        symbol = interest_symbol(option)
+        return self._prices(symbol, first, min(last, option.expiry), option.expiry)
 
     def expiries(self, underlying: Underlying, year: int) -> list[date]:
         name = f"{underlying} expiries {year}"
@@ -322,15 +345,16 @@ class History:
             self._remember(symbol, fetched)
         return {day: found[day] for day in wanted}
 
-    def preload(self, options: Iterable[Option], first: date, last: date) -> None:
+    def preload(
+        self, options: Collection[Option], first: date, last: date, *, interest: bool = False
+    ) -> None:
         """Read what is saved of many contracts at once, which is much faster than singly."""
         days = each_day(first, min(last, self.last_day))
+        names = [option.symbol for option in options]
+        if interest:
+            names += [interest_symbol(option) for option in options]
         with self._lock:
-            symbols = {
-                option.symbol
-                for option in options
-                if any((option.symbol, day) not in self._days for day in days)
-            }
+            symbols = {name for name in names if any((name, day) not in self._days for day in days)}
         if symbols:
             self._load(symbols, days)
 

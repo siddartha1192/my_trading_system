@@ -19,6 +19,7 @@ from trading.lab import live as lab_live
 from trading.lab import service as lab
 from trading.lab import writer
 from trading.market_data import collector, feed
+from trading.oi import watcher as oi_watcher
 from trading.orders import service as orders
 from trading.orders.models import AccountKind
 from trading.sandbox import server as sandbox_server
@@ -82,6 +83,7 @@ def main() -> int:
     commands.add_parser("backtester", help="run backtests until stopped")
     commands.add_parser("simulator", help="download prices for the simulator until stopped")
     commands.add_parser("strategy-runner", help="trade strategies until stopped")
+    commands.add_parser("oi-watcher", help="tell about open interest signals until stopped")
     commands.add_parser("signal-worker", help="act on TradingView alerts until stopped")
 
     sandbox = commands.add_parser("sandbox", help="run strategy code, in a sealed container")
@@ -124,6 +126,8 @@ def main() -> int:
         copilot.main(get_engine())
     elif args.command == "lab-runner":
         lab_live.main(get_engine())
+    elif args.command == "oi-watcher":
+        oi_watcher.main(get_engine())
     elif args.command == "strategy-runner":
         strategies.main(get_engine())
     else:

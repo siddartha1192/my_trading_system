@@ -177,7 +177,8 @@ class FyersRest:
     def past_minute_candles(
         self, login: Login, symbol: str, first: date, last: date
     ) -> list[list[Any]]:
-        """Like `minute_candles`, for a contract that has expired."""
+        """Like `minute_candles`, for a contract that has expired. The last value of each candle
+        is the open interest, or None where Fyers has none."""
         body = self._get(
             login,
             "/history/fno/expired/historical-data",
@@ -187,10 +188,17 @@ class FyersRest:
                 "date_format": "1",
                 "range_from": first.isoformat(),
                 "range_to": last.isoformat(),
+                "include_oi": "1",
             },
             bulk=True,
         )
-        return body.get("candles") or []
+        # Fyers asks to find optional columns by name, because their place may change.
+        columns = body.get("columns") or []
+        place = columns.index("open_interest") if "open_interest" in columns else 6
+        return [
+            [*row[:6], row[place] if len(row) > place else None]
+            for row in body.get("candles") or []
+        ]
 
     def daily_candles(
         self, login: Login, symbol: str, first: date, last: date

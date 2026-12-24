@@ -49,6 +49,18 @@ def entry_time(strategy: Strategy, day: date) -> datetime:
     return datetime.combine(day, strategy.enter_at, IST)
 
 
+def last_entry(strategy: Strategy, day: date) -> datetime:
+    """The same, for strategies that wait for a signal until some time."""
+    if strategy.signal is None:
+        return entry_time(strategy, day)
+    return datetime.combine(day, strategy.signal.until, IST)
+
+
+def first_expiry(prices: LivePrices, strategy: Strategy, day: date) -> date:
+    """That of the first leg, which is the one whose open interest a signal looks at."""
+    return _expiry(prices, strategy, strategy.legs[0], entry_time(strategy, day))
+
+
 def trades_on(strategy: Strategy, day: date) -> bool:
     return day.weekday() in strategy.weekdays and (not is_india(strategy) or is_trading_day(day))
 
