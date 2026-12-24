@@ -2,6 +2,9 @@
 
 import csv
 import io
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from typing import Annotated, Any, Literal
@@ -33,6 +36,7 @@ from trading.lab.prices import warm_from
 from trading.lab.settings import Market, SearchSettings, TestSettings, fit_values
 from trading.lab.trial import try_out
 from trading.lab.writer import add_version
+from trading.orders.models import Position, Trade
 from trading.sandbox.check import LONGEST
 from trading.sandbox.client import Sandbox, SandboxDown
 from trading.signals import definition
@@ -607,6 +611,26 @@ class GoLiveIn(BaseModel):
     real_money: bool = False
 
 
+class ResultOut(BaseModel):
+    """What it made on one account since it was started, after charges."""
+
+    account_id: int
+    trades: int  # closed ones
+    won: int
+    net: Decimal  # of the closed ones
+    open_net: Decimal
+    fees: Decimal
+
+
+class TestedOut(BaseModel):
+    """The backtest of exactly this version and these settings."""
+
+    run_id: int
+    trades: int
+    win_rate: float | None
+    return_pct: float | None
+
+
 class LiveOut(BaseModel):
     signal: signals.SignalOut
     strategy_id: int
@@ -618,6 +642,10 @@ class LiveOut(BaseModel):
     held: dict[str, Any] | None
     waiting: dict[str, Any] | None
     problem: str | None
+    version_id: int
+    started_at: datetime
+    results: list[ResultOut]
+    test: TestedOut | None
 
 
 @router.post("/versions/{version_id}/live", status_code=status.HTTP_201_CREATED)
@@ -672,24 +700,97 @@ def go_live(db: Db, user: CurrentUser, version_id: int, body: GoLiveIn) -> dict[
     return {"id": signal.id}
 
 
+def _results(db: Session, tags: Sequence[str]) -> dict[str, list[ResultOut]]:
+    """Added up by strategy and account from the order engine's own records."""
+    worth = (Position.mark - Position.average_price) * Position.quantity * Position.multiplier
+    trades = (
+        select(
+            Trade.strategy,
+            Trade.account_id,
+            Trade.closed_at.is_not(None).label("is_closed"),
+            func.sum(Position.realised - Position.fees + func.coalesce(worth, 0)).label("net"),
+            func.sum(Position.fees).label("fees"),
+        )
+        .join(Position, Position.trade_id == Trade.id)
+        .where(Trade.strategy.in_(tags))
+        .group_by(Trade.id)
+        .subquery()
+    )
+    closed, net = trades.c.is_closed, trades.c.net
+    found: dict[str, list[ResultOut]] = defaultdict(list)
+    for strategy, account_id, count, won, made, still_open, fees in db.execute(
+        select(
+            trades.c.strategy,
+            trades.c.account_id,
+            func.count().filter(closed),
+            func.count().filter(closed, net > 0),
+            func.coalesce(func.sum(net).filter(closed), 0),
+            func.coalesce(func.sum(net).filter(~closed), 0),
+            func.sum(trades.c.fees),
+        )
+        .group_by(trades.c.strategy, trades.c.account_id)
+        .order_by(trades.c.account_id)
+    ):
+        found[strategy].append(
+            ResultOut(
+                account_id=account_id,
+                trades=count,
+                won=won,
+                net=made,
+                open_net=still_open,
+                fees=fees,
+            )
+        )
+    return found
+
+
+@dataclass(frozen=True, slots=True)
+class _Tested:
+    """A finished test, without its long lists of trades and prices."""
+
+    run_id: int
+    version_id: int
+    settings: Market  # those that trading has too
+    summary: dict[str, Any]
+    later_bars_used: bool
+
+
+def _finished_tests(db: Session, version_ids: Iterable[int]) -> list[_Tested]:
+    """The latest first."""
+    rows = db.execute(
+        select(
+            LabRun.id,
+            LabRun.version_id,
+            LabRun.settings,
+            LabRun.result["summary"],
+            LabRun.result["later_bars_used"],
+        )
+        .where(LabRun.version_id.in_(version_ids), LabRun.kind == "test", LabRun.status == "done")
+        .order_by(LabRun.id.desc())
+    )
+    return [
+        _Tested(
+            run_id,
+            version_id,
+            Market.model_validate(
+                {name: settings[name] for name in Market.model_fields if name in settings}
+            ),
+            summary,
+            bool(later_bars_used),
+        )
+        for run_id, version_id, settings, summary, later_bars_used in rows
+    ]
+
+
 def _not_ready(
     db: Session, version: LabVersion, settings: Market, *, needs_test: bool
 ) -> str | None:
     """Real money needs a finished test of exactly this version and these inputs."""
-    tests = db.scalars(
-        select(LabRun)
-        .where(LabRun.version_id == version.id, LabRun.kind == "test", LabRun.status == "done")
-        .order_by(LabRun.id.desc())
-    )
     found = False
-    for run in tests:
-        assert run.result is not None
-        if run.result["later_bars_used"]:
+    for test in _finished_tests(db, [version.id]):
+        if test.later_bars_used:
             return "Its test showed that it uses prices from the future, so it cannot be traded"
-        shared = Market.model_validate(
-            {name: run.settings[name] for name in Market.model_fields if name in run.settings}
-        )
-        found = found or shared == settings
+        found = found or test.settings == settings
     if needs_test and not found:
         return "Test this version with exactly these settings before it trades real money"
     return None
@@ -711,6 +812,21 @@ def live(db: Db, strategy_id: int | None = None) -> list[LiveOut]:
     described = {
         item.id: item for item in signals.describe(db, [signal for _, _, signal, _ in rows])
     }
+    results = _results(db, [signal.tag for _, _, signal, _ in rows])
+    tests = _finished_tests(db, {version.id for _, version, _, _ in rows})
+
+    def tested(row: LabLive) -> TestedOut | None:
+        settings = Market.model_validate(row.settings)
+        for test in tests:
+            if test.version_id == row.version_id and test.settings == settings:
+                return TestedOut(
+                    run_id=test.run_id,
+                    trades=test.summary["trades"],
+                    win_rate=test.summary["win_rate"],
+                    return_pct=test.summary["return_pct"],
+                )
+        return None
+
     return [
         LiveOut(
             signal=described[row.signal_id],
@@ -723,8 +839,12 @@ def live(db: Db, strategy_id: int | None = None) -> list[LiveOut]:
             held=row.held,
             waiting=row.waiting,
             problem=row.problem,
+            version_id=version.id,
+            started_at=signal.created_at,
+            results=results.get(signal.tag, []),
+            test=tested(row),
         )
-        for row, version, _, key in rows
+        for row, version, signal, key in rows
     ]
 
 

@@ -30,6 +30,7 @@ const SIZE: Record<Signal["accounts"][number]["size_by"], (size: string) => stri
 };
 
 export const LiveTag = () => <span className="tag bad">Real money</span>;
+export const PaperTag = () => <span className="tag paper">Paper</span>;
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 

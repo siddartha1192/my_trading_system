@@ -1,11 +1,12 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { useDeferredValue, useMemo, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
-import { type Account, api, type Instrument, type OrderDraft } from "../api";
+import { type Account, api, type Instrument, type Market, type OrderDraft } from "../api";
 import { formatMoney, formatPrice, trimNumber } from "../format";
 import { Empty, Title, TradingNav } from "../ui";
+import { type Mode, NoAccount } from "./Deploy";
 import { Checks } from "./OrderHistory";
 import { useAccounts } from "./Trading";
 
@@ -15,6 +16,13 @@ interface Leg {
   side: "buy" | "sell";
   lots: string;
   limit: string;
+}
+
+/** What the strategy builder hands over */
+export interface TicketState {
+  mode: Mode;
+  market: Market;
+  legs: { instrument_id: number; side: "buy" | "sell"; lots: number }[];
 }
 
 /** Works on plain http too, unlike crypto.randomUUID. */
@@ -28,11 +36,24 @@ export function OrderTicket() {
   const active = accounts.data?.filter((account) => account.is_active) ?? [];
   const [chosen, setChosen] = useState("");
   const [params] = useSearchParams();
-  const draft = useDraft(Number(params.get("draft")) || null);
-  const wanted = chosen || String(draft.data?.account ?? "");
-  const account = active.find((item) => String(item.id) === wanted) ?? active[0];
+  const built = useLocation().state as TicketState | null;
+  const drafted = useDraft(Number(params.get("draft")) || null);
+  const planned = usePlanned(built);
+  const draft = built ? planned : drafted;
+  const usable = built ? active.filter((item) => item.market === built.market) : active;
+  // The builder knows whether real money is meant, but not which account.
+  const suited = usable.find((item) =>
+    built?.mode === "live" ? item.is_live : item.kind === "paper",
+  );
+  const wanted = chosen || String((built ? suited?.id : drafted.data?.account) ?? "");
+  const account =
+    usable.find((item) => String(item.id) === wanted) ?? (built ? undefined : active[0]);
   // Its contracts belong to the account that it was written for.
-  const start = draft.data?.account === account?.id ? draft.data : undefined;
+  const start = built
+    ? planned.data
+    : drafted.data?.account === account?.id
+      ? drafted.data
+      : undefined;
   return (
     <>
       <div className="heading">
@@ -42,21 +63,24 @@ export function OrderTicket() {
       {accounts.isError && (
         <p className="notice bad">Accounts are unavailable. {accounts.error.message}</p>
       )}
-      {accounts.isSuccess && active.length === 0 && (
+      {built && accounts.isSuccess && !account && (
+        <NoAccount market={built.market} mode={built.mode} />
+      )}
+      {!built && accounts.isSuccess && active.length === 0 && (
         <p className="notice">
           First <Link to="/trading/accounts">add a paper account</Link>.
         </p>
       )}
-      {draft.isLoading && <p className="muted">Loading the draft…</p>}
+      {draft.isLoading && <p className="muted">Loading the order…</p>}
       {draft.isError && (
-        <p className="notice bad">The draft could not be opened. {draft.error.message}</p>
+        <p className="notice bad">The order could not be opened. {draft.error.message}</p>
       )}
       {account && !draft.isLoading && (
         <>
           <label className="row" style={{ alignItems: "center", marginBottom: "1rem" }}>
             Account
             <select value={account.id} onChange={(event) => setChosen(event.target.value)}>
-              {active.map((item) => (
+              {usable.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.name}
                   {item.is_live && " (real money)"}
@@ -66,8 +90,8 @@ export function OrderTicket() {
           </label>
           {start && (
             <p className="notice">
-              The co-pilot wrote this draft. Prices may have moved since, so check it before you
-              place it.
+              {built ? "These are the legs you built. " : "The co-pilot wrote this draft. "}
+              Prices may have moved since, so check it before you place it.
             </p>
           )}
           <Ticket key={account.id} account={account} start={start} />
@@ -78,12 +102,36 @@ export function OrderTicket() {
 }
 
 interface Start {
-  id: number;
-  account: number;
+  id: number | null; // of the co-pilot's draft
+  account: number | null;
   name: string;
   stop: string;
   legs: Leg[];
 }
+
+const asLeg = async (id: number, leg: Pick<Leg, "side" | "lots" | "limit">): Promise<Leg> => {
+  const instrument = await api.instrument(id);
+  return { ...leg, instrument, lotSize: Number(instrument.specs[0]?.lot_size ?? 1) };
+};
+
+/** The legs from the strategy builder, with the details of their contracts. */
+const usePlanned = (built: TicketState | null) =>
+  useQuery({
+    queryKey: ["planned-order", built],
+    enabled: built !== null,
+    staleTime: Infinity,
+    queryFn: async (): Promise<Start> => ({
+      id: null,
+      account: null,
+      name: "",
+      stop: "",
+      legs: await Promise.all(
+        (built?.legs ?? []).map((leg) =>
+          asLeg(leg.instrument_id, { side: leg.side, lots: String(leg.lots), limit: "" }),
+        ),
+      ),
+    }),
+  });
 
 /** An order that the co-pilot wrote, with today's details of its contracts. */
 const useDraft = (id: number | null) =>
@@ -95,16 +143,13 @@ const useDraft = (id: number | null) =>
       const draft = await api.copilotDraft(id ?? 0);
       if (draft.kind !== "order") throw new Error("It is not an order");
       const { body } = draft;
-      const legs = body.legs.map(async (leg): Promise<Leg> => {
-        const instrument = await api.instrument(leg.contract_id);
-        return {
-          instrument,
-          lotSize: Number(instrument.specs[0]?.lot_size ?? 1),
+      const legs = body.legs.map((leg) =>
+        asLeg(leg.contract_id, {
           side: leg.side,
           lots: String(leg.lots),
           limit: trimNumber(body.limit_price ?? ""),
-        };
-      });
+        }),
+      );
       return {
         id: draft.id,
         account: body.account_id,

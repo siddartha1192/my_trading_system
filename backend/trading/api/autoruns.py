@@ -34,6 +34,7 @@ from trading.orders.service import Brokers
 router = APIRouter(prefix="/autoruns", tags=["autoruns"])
 
 _SILENT_AFTER = 60  # seconds
+_NONE_YET = (0, 0, Decimal(0))  # trades, those that made money, and the result
 _PAGE = 60
 
 
@@ -103,6 +104,7 @@ class RunOut(BaseModel):
     started_at: datetime
     stopped_at: datetime | None
     trades: int
+    won: int
     net: Decimal
     today: DayOut | None  # the trade that is open, or else the latest day
 
@@ -196,9 +198,14 @@ def _describe(db: Session, runs: list[AutoRun]) -> list[RunOut]:
     now = datetime.now(UTC)
     ids = [run.id for run in runs]
     totals = {
-        run_id: (count, net or Decimal(0))
-        for run_id, count, net in db.execute(
-            select(AutoDay.run_id, func.count(), func.sum(AutoDay.net))
+        run_id: (count, won, net or Decimal(0))
+        for run_id, count, won, net in db.execute(
+            select(
+                AutoDay.run_id,
+                func.count(),
+                func.count().filter(AutoDay.net > 0),
+                func.sum(AutoDay.net),
+            )
             .where(AutoDay.run_id.in_(ids), AutoDay.state == DONE)
             .group_by(AutoDay.run_id)
         ).tuples()
@@ -239,8 +246,9 @@ def _describe(db: Session, runs: list[AutoRun]) -> list[RunOut]:
             slippage_pct=run.slippage_pct,
             started_at=run.started_at,
             stopped_at=run.stopped_at,
-            trades=totals.get(run.id, (0, Decimal(0)))[0],
-            net=totals.get(run.id, (0, Decimal(0)))[1],
+            trades=totals.get(run.id, _NONE_YET)[0],
+            won=totals.get(run.id, _NONE_YET)[1],
+            net=totals.get(run.id, _NONE_YET)[2],
             today=latest.get(run.id),
         )
         for run in runs

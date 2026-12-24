@@ -7,6 +7,7 @@ import {
   type Instrument,
   type InputValues,
   type LabInput,
+  type LabMarket,
   type LabRunRow,
   type LabSearch,
   type LabSettings,
@@ -373,6 +374,113 @@ export function LabForm({ version, last }: { version: LabVersion; last: LabRunRo
       </div>
       {start.isError && <p className="bad-text">Not started. {start.error.message}</p>}
     </form>
+  );
+}
+
+/** A symbol, bars and inputs to trade on paper, when there is no test to take them from. */
+export function SetupFields({
+  version,
+  onChange,
+}: {
+  version: LabVersion;
+  onChange: (chosen: { symbol: string; settings: LabMarket } | null) => void;
+}) {
+  const [symbol, setSymbol] = useState<Symbol | null>(null);
+  const [rest, setRest] = useState<Omit<LabMarket, "instrument_id">>({
+    timeframe: "15m",
+    values: defaultsOf(version.inputs),
+    direction: "both",
+    trade_as: "shares",
+    close_at: null,
+  });
+  const update = (part: Partial<typeof rest>, on = symbol) => {
+    const next = { ...rest, ...part };
+    // Shares cannot be sold before they are bought, and a day's bar ends after the close.
+    if (next.trade_as === "shares") next.direction = "long";
+    if (next.timeframe === "1d") next.close_at = null;
+    setRest(next);
+    const usable = Object.values(next.values).every((value) => !Number.isNaN(value));
+    onChange(on && usable ? { symbol: on.name, settings: { ...next, instrument_id: on.id } } : null);
+  };
+  return (
+    <>
+      <SymbolPicker
+        chosen={symbol}
+        onChoose={(next) => {
+          setSymbol(next);
+          const as = next
+            ? ({ crypto: "perpetual", index: "futures", share: "shares" } as const)[next.kind]
+            : rest.trade_as;
+          update({ trade_as: as, direction: as === "shares" ? "long" : "both" }, next);
+        }}
+      />
+      <div className="fields">
+        <label>
+          Bars
+          <select
+            value={rest.timeframe}
+            onChange={(event) => update({ timeframe: event.target.value })}
+          >
+            {TIMEFRAMES.map(([key, name]) => (
+              <option key={key} value={key}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {symbol?.kind === "share" && (
+          <label>
+            Trade it as
+            <select
+              value={rest.trade_as}
+              onChange={(event) =>
+                update({ trade_as: event.target.value as LabMarket["trade_as"] })
+              }
+            >
+              <option value="shares">Shares</option>
+              <option value="futures">Futures</option>
+            </select>
+          </label>
+        )}
+        <label>
+          Trades
+          <select
+            value={rest.direction}
+            disabled={rest.trade_as === "shares"}
+            onChange={(event) =>
+              update({ direction: event.target.value as LabMarket["direction"] })
+            }
+          >
+            <option value="both">Long and short</option>
+            <option value="long">Long only</option>
+            <option value="short">Short only</option>
+          </select>
+        </label>
+        {rest.timeframe !== "1d" && (
+          <label>
+            Close daily at (IST, optional)
+            <input
+              type="time"
+              min="09:30"
+              max="15:30"
+              value={rest.close_at === null ? "" : clockOf(rest.close_at)}
+              onChange={(event) =>
+                update({ close_at: event.target.value ? minutesOf(event.target.value) : null })
+              }
+            />
+          </label>
+        )}
+        {version.inputs.map((input) => (
+          <InputField
+            key={input.name}
+            input={input}
+            value={rest.values[input.name] ?? input.default}
+            onChange={(value) => update({ values: { ...rest.values, [input.name]: value } })}
+          />
+        ))}
+      </div>
+      {!symbol && <p className="muted small">Choose a symbol first.</p>}
+    </>
   );
 }
 

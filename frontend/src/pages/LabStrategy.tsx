@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { useEffect, useState } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 
 import {
   api,
@@ -11,7 +11,8 @@ import {
 } from "../api";
 import { formatChange, formatCount, formatDate, formatTime } from "../format";
 import { Back, Loading, Title } from "../ui";
-import { AskForm, LiveList, useAi } from "./Lab";
+import { Stages, TradeLinks, tradingStages } from "./Deploy";
+import { AskForm, LiveList, useAi, useLives } from "./Lab";
 import { LabForm } from "./LabForm";
 
 const ORIGINS: Record<LabVersion["origin"], string> = {
@@ -41,7 +42,14 @@ export function LabStrategy() {
     queryFn: () => api.labRuns(id),
     refetchInterval: 5_000,
   });
+  const lives = useLives(id);
   const [chosen, setChosen] = useState<number | null>(null);
+  // The page is empty at first, so the browser cannot follow a link to the test by itself.
+  const { hash } = useLocation();
+  const loaded = strategy.isSuccess && runs.isSuccess;
+  useEffect(() => {
+    if (loaded && hash === "#test") document.getElementById("test")?.scrollIntoView();
+  }, [loaded, hash]);
   const problem = strategy.error ?? runs.error;
   if (!strategy.data || !runs.data) {
     return problem ? (
@@ -53,12 +61,46 @@ export function LabStrategy() {
     );
   }
   const { versions } = strategy.data;
+  const tested = runs.data.find((run) => run.kind === "test" && run.status === "done");
   // The newest, unless an older one was picked.
   const version = versions.find((item) => item.id === chosen) ?? versions[0];
   return (
     <>
       <Back to="/lab">Strategy lab</Back>
       <Heading strategy={strategy.data} />
+      <Stages
+        stages={[
+          {
+            name: "Written",
+            detail: versions[0] ? `Version ${versions[0].number}` : "No code yet",
+            done: versions.length > 0,
+          },
+          {
+            name: "Backtest",
+            detail: tested
+              ? `${formatChange(tested.summary?.return_pct ?? 0)} on ${tested.symbol}`
+              : "Not tested yet",
+            to: tested ? `/lab/runs/${tested.id}` : "#test",
+            done: tested !== undefined,
+          },
+          ...tradingStages(
+            (lives.data ?? []).flatMap((row) =>
+              row.signal.accounts.map((account) => ({
+                is_live: account.is_live,
+                is_on: row.signal.is_on,
+                to: `/lab/live/${row.signal.id}`,
+              })),
+            ),
+            (mode) => `/lab/${id}/trade?mode=${mode}`,
+          ),
+        ]}
+      />
+      {versions.length > 0 && (
+        <p className="row">
+          <TradeLinks to={(mode) => `/lab/${id}/trade?mode=${mode}`} />
+        </p>
+      )}
+      <LiveList strategyId={id} />
       <Talk strategy={strategy.data} />
       {version && (
         <>
@@ -81,7 +123,7 @@ export function LabStrategy() {
           )}
           <Explained version={version} />
           <Code key={`code-${version.id}`} strategyId={id} version={version} onSaved={setChosen} />
-          <section>
+          <section id="test">
             <h2>Test it</h2>
             <LabForm
               key={`${version.id}-${runs.data[0]?.id ?? 0}`}
@@ -92,7 +134,6 @@ export function LabStrategy() {
         </>
       )}
       {runs.data.length > 0 && <Runs runs={runs.data} />}
-      <LiveList strategyId={id} />
     </>
   );
 }

@@ -1,267 +1,118 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
-import {
-  api,
-  type GoLive as Body,
-  type LabReport,
-  type LabRun,
-  type SavedStrategy,
-  type SignalDraft,
-} from "../api";
-import { formatPrice, formatTime } from "../format";
+import { api, type LabLive } from "../api";
+import { formatChange, formatGain, formatPrice, formatTime, gainClass } from "../format";
 import { Back, Loading, Title } from "../ui";
-import { useBacktestOptions } from "./Backtests";
-import { sideName } from "./Lab";
+import { percent } from "./BacktestReport";
+import { currencyOf, resultsOf, sideName } from "./Lab";
 import { clockOf } from "./LabForm";
 import { valuesText } from "./LabRun";
-import { Member, type SizeBy, type Slot, SlotPicker } from "./SignalEditor";
-import { Held, LiveTag, Log, Settings } from "./Signals";
-import { useAccounts } from "./Trading";
+import { useQuickTest } from "./LabTrade";
+import { Held, LiveTag, Log, PaperTag, Settings } from "./Signals";
 
-/** Put a tested strategy to work, with the settings of that test. */
-export function GoLive() {
-  const id = Number(useParams().id);
-  const run = useQuery({ queryKey: ["lab-run", id], queryFn: () => api.labRun(id) });
-  const accounts = useAccounts();
-  const strategies = useQuery({ queryKey: ["strategies"], queryFn: api.strategies });
-  const options = useBacktestOptions();
-  const instrument = run.data?.settings.instrument_id;
-  const choices = useQuery({
-    queryKey: ["lab-choices", instrument],
-    queryFn: () => api.labChoices(instrument ?? 0),
-    enabled: instrument !== undefined,
-  });
-  const problem = run.error ?? accounts.error ?? strategies.error ?? options.error ?? choices.error;
-  if (!run.data || !accounts.data || !strategies.data || !options.data || !choices.data) {
-    return problem ? (
-      <p className="notice bad">This page is unavailable. {problem.message}</p>
-    ) : (
-      <Loading />
-    );
-  }
-  if (run.data.status !== "done" || run.data.kind !== "test") {
-    return <p className="notice">Only a finished test can be traded.</p>;
-  }
-  const { trade_as: tradeAs } = run.data.settings;
-  const wanted = choices.data.find((item) => (item.kind === "FUT") === (tradeAs === "futures"));
-  const market = tradeAs === "perpetual" ? "crypto" : "india";
-  const marketOf = (strategy: SavedStrategy) =>
-    options.data.underlyings.find((item) => item.key === strategy.definition.underlying)?.market;
+/** What it made since it was started, beside what the backtest promised. */
+function Results({ row }: { row: LabLive }) {
+  const currency = currencyOf(row);
+  const { test } = row;
   return (
-    <>
-      <Back to={`/lab/runs/${id}`}>Back to the test</Back>
-      <Title>Trade {run.data.strategy_name}</Title>
-      <Form
-        run={run.data}
-        market={market}
-        instrument={wanted ? { id: wanted.instrument_id, name: wanted.name } : null}
-        accounts={accounts.data.filter((item) => item.market === market && item.is_active)}
-        strategies={strategies.data.filter((item) => marketOf(item) === market)}
-      />
-    </>
+    <section>
+      <h2>Results since {formatTime(row.started_at)}</h2>
+      <div className="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Account</th>
+              <th className="number">Closed trades</th>
+              <th className="number">Gained</th>
+              <th className="number">Charges</th>
+              <th className="number">Open now</th>
+              <th className="number">Result after charges</th>
+            </tr>
+          </thead>
+          <tbody>
+            {resultsOf(row).map((item) => (
+              <tr key={item.account.account_id}>
+                <td>
+                  {item.account.account} {item.account.is_live ? <LiveTag /> : <PaperTag />}
+                </td>
+                <td className="number">{item.trades}</td>
+                <td className="number">
+                  {item.trades ? percent((item.won / item.trades) * 100, 0) : "–"}
+                </td>
+                <td className="number">{formatGain(String(-Number(item.fees)), currency)}</td>
+                <td className={`number ${gainClass(item.open_net)}`}>
+                  {Number(item.open_net) ? formatGain(item.open_net, currency) : "–"}
+                </td>
+                <td className={`number ${gainClass(item.net)}`}>
+                  {formatGain(item.net, currency)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+          {test && (
+            <tfoot>
+              <tr>
+                <td>
+                  <Link to={`/lab/runs/${test.run_id}`}>Its backtest</Link>
+                </td>
+                <td className="number">{test.trades}</td>
+                <td className="number">{percent(test.win_rate, 0)}</td>
+                <td />
+                <td />
+                <td className="number">
+                  {test.return_pct === null ? "–" : formatChange(test.return_pct)}
+                </td>
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+      {test && (
+        <p className="muted small">
+          The share of trades that gained should come close to the backtest once there are enough of
+          them. If it stays far below, do not trust the backtest.
+        </p>
+      )}
+    </section>
   );
 }
 
-function Form({
-  run,
-  market,
-  instrument,
-  accounts,
-  strategies,
-}: {
-  run: LabRun;
-  market: "india" | "crypto";
-  instrument: Slot["instrument"];
-  accounts: ReturnType<typeof useAccounts>["data"] & object;
-  strategies: SavedStrategy[];
-}) {
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const report = run.result as LabReport;
-  const { settings } = run;
-  const failed = report.checks.filter((item) => item.ok === false);
-  // Shares cannot be sold short overnight, so going short is left out until it is chosen.
-  const canShort = settings.trade_as !== "shares";
-  const slot = (side: "buy" | "sell", on: boolean): Slot => ({
-    type: on ? "contract" : "none",
-    side,
-    instrument,
-    strategyId: "",
-  });
-  const [long, setLong] = useState(() => slot("buy", true));
-  const [short, setShort] = useState(() => slot("sell", canShort));
-  const [members, setMembers] = useState<Record<number, { by: SizeBy; size: string }>>({});
-  const [sure, setSure] = useState(false);
-  const start = useMutation({
-    mutationFn: (body: Body) => api.goLive(run.version_id, body),
-    onSuccess: async ({ id }) => {
-      await queryClient.invalidateQueries({ queryKey: ["lab-live"] });
-      await navigate(`/lab/live/${id}`);
-    },
-  });
-  const slots = [
-    ...(settings.direction === "short" ? [] : [long]),
-    ...(settings.direction === "long" ? [] : [short]),
-  ];
-  const usesStrategy = slots.some((item) => item.type === "strategy");
-  const chosen = accounts.filter((account) => account.id in members);
-  const live = chosen.filter((account) => account.is_live);
-  const incomplete =
-    slots.every((item) => item.type === "none") ||
-    slots.some(
-      (item) =>
-        (item.type === "contract" && !item.instrument) ||
-        (item.type === "strategy" && !item.strategyId),
-    );
-  const toSlot = (item: Slot): SignalDraft["on_long"] => {
-    if (item.type === "none") return null;
-    if (item.type === "strategy") return { type: "strategy", strategy_id: Number(item.strategyId) };
-    return { type: "contract", instrument_id: item.instrument?.id ?? 0, side: item.side };
-  };
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const { instrument_id, timeframe, values, direction, trade_as, close_at } = settings;
-    start.mutate({
-      name: String(form.get("name")),
-      settings: { instrument_id, timeframe, values, direction, trade_as, close_at },
-      on_long: toSlot(long),
-      on_short: toSlot(short),
-      stop_pct: String(form.get("stop_pct") ?? "") || null,
-      max_trades_per_day: Number(form.get("max_trades_per_day")),
-      accounts: chosen.map((account) => ({
-        account_id: account.id,
-        size_by: usesStrategy ? "lots" : (members[account.id]?.by ?? "lots"),
-        size: members[account.id]?.size ?? "1",
-      })),
-      real_money: sure,
-    });
-  };
+/** From paper to real money, with the same version and settings. */
+function Promote({ row }: { row: LabLive }) {
+  const quick = useQuickTest(row.version_id, row.settings);
   return (
-    <form className="stack" onSubmit={submit}>
-      <p className="muted" style={{ margin: 0 }}>
-        It follows {run.symbol} on {settings.timeframe} bars with the inputs of this test:{" "}
-        {valuesText(report.values, []) || "none"}. When a bar ends and the strategy changes side, it
-        places the order at once.
-      </p>
-      {failed.length > 0 && (
-        <div className="notice bad">
-          This test failed {failed.length} of its checks:{" "}
-          {failed.map((item) => item.name.toLowerCase()).join(", ")}. Use paper money until they
-          pass.
-        </div>
-      )}
-      <label>
-        Name
-        <input
-          name="name"
-          required
-          maxLength={60}
-          autoComplete="off"
-          defaultValue={`${run.strategy_name}, ${run.symbol}`.slice(0, 60)}
-        />
-      </label>
-      {settings.direction !== "short" && (
-        <SlotPicker
-          title="When the strategy goes long"
-          slot={long}
-          onChange={setLong}
-          market={market}
-          strategies={strategies}
-        />
-      )}
-      {settings.direction !== "long" && (
-        <SlotPicker
-          title="When the strategy goes short"
-          slot={short}
-          onChange={setShort}
-          market={market}
-          strategies={strategies}
-        />
-      )}
-      {!canShort && settings.direction !== "long" && (
-        <p className="muted small" style={{ margin: 0 }}>
-          Shares are held until the strategy sells them, so they cannot be sold short here. To trade
-          the short side, choose its future or a put option.
-        </p>
-      )}
-      <section style={{ margin: 0 }}>
-        <h2>Accounts</h2>
-        {accounts.length === 0 && (
-          <p className="notice">
-            There is no account for {market === "india" ? "India" : "crypto"} yet.{" "}
-            <Link to="/trading/accounts">Add a paper account</Link>, then come back.
+    <section className="card">
+      <h2>Ready for real money?</h2>
+      {row.test ? (
+        <>
+          <p>
+            Start it on a broker account with the same version and settings. This one keeps running
+            on paper, so that you can compare them.
           </p>
-        )}
-        {accounts.map((account) => (
-          <Member
-            key={account.id}
-            account={account}
-            value={members[account.id]}
-            lotsOnly={usesStrategy}
-            orders={false}
-            onChange={(value) => {
-              const next = { ...members };
-              if (value) next[account.id] = value;
-              else delete next[account.id];
-              setMembers(next);
-            }}
-          />
-        ))}
-        {live.length > 0 && (
-          <label className="check notice bad" style={{ marginTop: "0.75rem" }}>
-            <input
-              type="checkbox"
-              required
-              checked={sure}
-              onChange={(event) => setSure(event.target.checked)}
-            />
-            <span>
-              This strategy will place orders with real money on{" "}
-              {live.map((account) => account.name).join(", ")}, without asking me again.
-            </span>
-          </label>
-        )}
-      </section>
-      <div className="fields">
-        <label>
-          Safety stop: close when the price moves against it by (%)
-          <input
-            type="number"
-            name="stop_pct"
-            min="0.001"
-            max="1000"
-            step="any"
-            placeholder="The account's limit for one trade"
-            defaultValue="5"
-          />
-        </label>
-        <label>
-          New trades a day, for each account
-          <input
-            type="number"
-            name="max_trades_per_day"
-            min="1"
-            max="500"
-            required
-            defaultValue={10}
-          />
-        </label>
-      </div>
-      <p className="muted small" style={{ margin: 0 }}>
-        The strategy&apos;s own stops and targets are followed too. All stops are watched by this
-        system and not placed at the broker, so they only work while it is running.
-      </p>
-      <div className="row" style={{ alignItems: "center" }}>
-        <button disabled={start.isPending || incomplete || chosen.length === 0}>
-          Start trading
-        </button>
-        {chosen.length === 0 && <span className="muted">Choose an account.</span>}
-      </div>
-      {start.isError && <p className="bad-text">Not started. {start.error.message}</p>}
-    </form>
+          <p className="row" style={{ marginTop: "0.75rem" }}>
+            <Link
+              className="button"
+              to={`/lab/${row.strategy_id}/trade?mode=live&run=${row.test.run_id}`}
+            >
+              Go live with these settings
+            </Link>
+          </p>
+        </>
+      ) : (
+        <>
+          <p>
+            Real money needs a finished backtest of exactly these settings, and there is none yet.
+          </p>
+          <p className="row" style={{ marginTop: "0.75rem" }}>
+            <button disabled={quick.isPending} onClick={() => quick.mutate()}>
+              Backtest the last year
+            </button>
+          </p>
+          {quick.isError && <p className="bad-text">Not started. {quick.error.message}</p>}
+        </>
+      )}
+    </section>
   );
 }
 
@@ -300,6 +151,7 @@ export function LabLivePage() {
     }
     return <Loading />;
   }
+  const isLive = signal.data.accounts.some((item) => item.is_live);
   const busy = change.isPending || remove.isPending;
   const holds = signal.data.held.length > 0;
   const { settings } = row;
@@ -308,7 +160,7 @@ export function LabLivePage() {
       <Back to={`/lab/${row.strategy_id}`}>The strategy and its tests</Back>
       <div className="heading">
         <Title>
-          {signal.data.name} {signal.data.accounts.some((item) => item.is_live) && <LiveTag />}
+          {signal.data.name} {isLive ? <LiveTag /> : <PaperTag />}
         </Title>
         <span className={`tag ${signal.data.is_on ? "good" : ""}`}>
           {signal.data.is_on ? "On" : "Off"}
@@ -356,7 +208,9 @@ export function LabLivePage() {
           its end.
         </p>
       )}
+      <Results row={row} />
       <section>
+        <h2>What it does now</h2>
         <dl>
           <dt>Follows</dt>
           <dd>
@@ -405,6 +259,7 @@ export function LabLivePage() {
           )}
         </dl>
       </section>
+      {!isLive && <Promote row={row} />}
       <Settings signal={signal.data} who="Strategy" />
       <Held signal={signal.data} />
       <Log signal={signal.data} title="What it asked for" />

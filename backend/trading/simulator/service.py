@@ -3,6 +3,9 @@
 The dashboard never waits for a broker. It asks for a moment; if its prices are saved, the
 answer comes at once, and otherwise one download is queued for this process. Moving the clock
 within a day that is loaded, forwards or back, never leads to a call.
+
+While the user looks at one day, the next ones are downloaded in the background, so that the
+clock can run on without a wait. That gives way at once to anything the user is waiting for.
 """
 
 import hashlib
@@ -70,11 +73,13 @@ def key_of(need: Need) -> str:
     return hashlib.sha256(json.dumps(need.as_json(), sort_keys=True).encode()).hexdigest()
 
 
-def request_load(session: Session, need: Need, *, again: bool) -> SimulatorLoad:
+def request_load(
+    session: Session, need: Need, *, again: bool = False, background: bool = False
+) -> SimulatorLoad:
     """Queue a download, or find the one that was queued already.
 
     One that failed stays so until the user asks `again`. Trying by itself would use up a
-    daily limit without anyone noticing.
+    daily limit without anyone noticing. With `background`, nobody waits for it yet.
     """
     key, now = key_of(need), datetime.now(UTC)
     values: dict[str, Any] = {
@@ -83,13 +88,28 @@ def request_load(session: Session, need: Need, *, again: bool) -> SimulatorLoad:
     }  # fmt: skip
     session.execute(
         insert(SimulatorLoad)
-        .values(key=key, need=need.as_json(), asked_at=now, **values)
+        .values(key=key, need=need.as_json(), asked_at=now, is_background=background, **values)
         .on_conflict_do_nothing(constraint="uq_simulator_loads_key")
     )
     load = session.scalars(
         select(SimulatorLoad).where(SimulatorLoad.key == key).with_for_update()
     ).one()
     load.asked_at = now
+    if not background:
+        if load.is_background and load.status == "failed":
+            again = True  # the user has not seen it fail
+        load.is_background = False
+        if load.status != "failed" or again:
+            # Make way. What it has downloaded so far is kept, and it goes on later.
+            session.execute(
+                update(SimulatorLoad)
+                .where(
+                    SimulatorLoad.status == "running",
+                    SimulatorLoad.is_background,
+                    SimulatorLoad.id != load.id,
+                )
+                .values(cancel_requested=True)
+            )
     finished = load.finished_at
     if load.status == "done" and finished is not None:
         if now - finished > timedelta(minutes=1):
@@ -122,7 +142,8 @@ class Loader:
             session.commit()
 
     def step(self, stop: threading.Event) -> bool:
-        """Do the newest request, because that is what the user is looking at now."""
+        """Do the newest request, because that is what the user is looking at now. What
+        is only prepared comes after all others."""
         now = datetime.now(UTC)
         with Session(self._engine) as session:
             session.execute(
@@ -138,7 +159,7 @@ class Loader:
             load = session.scalar(
                 select(SimulatorLoad)
                 .where(SimulatorLoad.status == "waiting")
-                .order_by(SimulatorLoad.asked_at.desc())
+                .order_by(SimulatorLoad.is_background, SimulatorLoad.asked_at.desc())
                 .limit(1)
                 .with_for_update(skip_locked=True)
             )
@@ -160,7 +181,11 @@ class Loader:
             values = {"status": "done", "progress": 100, "finished_at": func.now()}
             log.info("loaded %s %s in %d calls", need.underlying, need.day, history.downloads)
         except Stopped:
-            values = {"status": "waiting", "attempts": SimulatorLoad.attempts - 1}
+            values = {
+                "status": "waiting",
+                "attempts": SimulatorLoad.attempts - 1,
+                "cancel_requested": False,
+            }
         except HistoryError as exc:
             values = {"status": "failed", "error": str(exc), "finished_at": func.now()}
         except Exception:
@@ -181,9 +206,13 @@ class Loader:
 
 
 def make_source(engine: Engine, client: httpx.Client) -> MakeSource:
+    # One for all downloads, because it counts the calls. A whole chain is about 80 of them.
+    # In 5 minutes this makes at most 3,300 calls, which is half of what Delta allows.
+    delta = DeltaSource(client, burst=300, ahead=1)
+
     def make(underlying: Underlying, today: date) -> Source:
         if underlying.market == Market.CRYPTO:
-            return DeltaSource(client)
+            return delta
         return FyersSource(engine, client, today)
 
     return make

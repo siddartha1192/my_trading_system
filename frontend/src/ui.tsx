@@ -8,6 +8,7 @@ import {
   Database,
   FlaskConical,
   History,
+  Layers,
   LayoutDashboard,
   type LucideIcon,
   ScanSearch,
@@ -47,6 +48,7 @@ export const SECTIONS: { name: string; items: Section[] }[] = [
     name: "Trade",
     items: [
       { to: "/trading", name: "Trading", icon: CandlestickChart, hue: "sky" },
+      { to: "/builder", name: "Strategy builder", icon: Layers, hue: "teal" },
       { to: "/signals", name: "TradingView", icon: Bell, hue: "fuchsia" },
       { to: "/risk", name: "Risk", icon: ShieldCheck, hue: "amber" },
     ],
@@ -57,7 +59,7 @@ export const SECTIONS: { name: string; items: Section[] }[] = [
       { to: "/lab", name: "Strategy lab", icon: FlaskConical, hue: "violet" },
       { to: "/backtests", name: "Backtests", icon: History, hue: "pink" },
       { to: "/simulator", name: "Simulator", icon: Clock, hue: "orange" },
-      { to: "/scanner", name: "Scanner", icon: ScanSearch, hue: "teal" },
+      { to: "/scanner", name: "Scanner", icon: ScanSearch, hue: "blue" },
     ],
   },
   {

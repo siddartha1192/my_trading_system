@@ -1,32 +1,28 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 
 import {
   api,
   type Currency,
-  type OptionKind,
   type SavedSimulation,
   type SeenPosition,
   type SimulatorAsk,
-  type SimulatorChain,
   type SimulatorPosition,
   type SimulatorSetup,
   type SimulatorView,
 } from "../api";
 import {
   formatChange,
-  formatClock,
   formatDate,
   formatGain,
   formatMoney,
   formatPastTime,
-  formatShort,
   gainClass,
 } from "../format";
 import { Loading } from "../ui";
-import { LineChart } from "./charts";
-import { InterestChart, PayoffChart } from "./SimulatorCharts";
+import { click, type NewLeg, takeBack, type Undo, useUndo } from "./oneClick";
+import { asStrategy, Chain, ChainFacts, greek, percent, price, Results } from "./OptionDesk";
 
 const MINUTE = 60_000;
 const DAY = 1440 * MINUTE;
@@ -44,16 +40,55 @@ const inIndia = (iso: string | number) => {
 };
 const fromIndia = (day: string, time: string) => new Date(`${day}T${time}:00+05:30`).toISOString();
 const moved = (iso: string, by: number) => new Date(new Date(iso).getTime() + by).toISOString();
+const timeOf = (iso: string) => new Date(iso).getTime();
 
-const price = (value: number) =>
-  value.toLocaleString("en-IN", {
-    minimumFractionDigits: value < 1000 ? 2 : 1,
-    maximumFractionDigits: value < 1000 ? 2 : 1,
+/** Trading that never stops for the night has no gap between one day and the next. */
+const neverCloses = (view: SimulatorView) =>
+  timeOf(view.last) - timeOf(view.first) > 23 * 60 * MINUTE;
+
+/** The last moment of a day that belongs to it. Midnight is already the next one. */
+const endOf = (view: SimulatorView) => (neverCloses(view) ? moved(view.last, -MINUTE) : view.last);
+
+type Move = { at: string; step: 1 | -1 };
+
+/** Where the clock is after so much more trading time, forwards or back.
+ *
+ * At the end of a day it goes on at the open of the next, and before the open it goes back to
+ * the close of the day before. What is left of the time is carried over. The opening hours of
+ * the other day are not known yet, so they are taken to be those of this one. The server
+ * corrects them, and passes over days on which the exchange was closed.
+ */
+function shifted(view: SimulatorView, by: number): Move {
+  const [at, first, last] = [timeOf(view.at), timeOf(view.first), timeOf(view.last)];
+  const next = at + by;
+  const to = (time: number): Move => ({
+    at: new Date(time).toISOString(),
+    step: by > 0 ? 1 : -1,
   });
-const compact = (value: number) =>
-  value.toLocaleString("en-IN", { notation: "compact", maximumFractionDigits: 1 });
-const percent = (value: number | null | undefined, digits = 1) =>
-  value == null ? "–" : `${(value * 100).toFixed(digits)}%`;
+  if (neverCloses(view)) {
+    // The first price of a day is known one minute after midnight.
+    return to(by < 0 && next < first ? Math.min(next, first - 2 * MINUTE) : next);
+  }
+  // At the close, the first minute leads to the open, and the other way round.
+  if (next > last) {
+    const left = Math.min(at < last ? next - last : by - MINUTE, last - first);
+    return to(first + DAY + left);
+  }
+  if (next < first) {
+    const left = Math.min(at > first ? first - next : -by - MINUTE, last - first);
+    return to(last - DAY - left);
+  }
+  return to(next);
+}
+
+/** The next picture while it plays. The close is shown before the next day opens. */
+function playedOn(view: SimulatorView, minutes: number): Move {
+  const passesClose = timeOf(view.at) + minutes * MINUTE > timeOf(view.last);
+  if (!neverCloses(view) && timeOf(view.at) < timeOf(view.last) && passesClose)
+    return { at: view.last, step: 1 };
+  return shifted(view, minutes * MINUTE);
+}
+
 const newId = () => Math.random().toString(36).slice(2, 12);
 
 interface Clock {
@@ -79,11 +114,14 @@ export function Simulator() {
   });
   if (options.isPending) return <Loading />;
   if (options.isError) return <p className="notice bad">{options.error.message}</p>;
+  // Bitcoin needs no login, so there is something to see at once.
+  const usual = options.data.underlyings.find(
+    (item) => item.key === (options.data.fyers === "none" ? "BTC" : "NIFTY"),
+  );
   const fresh: Clock = {
-    // Bitcoin needs no login, so there is something to see at once.
     setup: {
-      underlying: options.data.fyers === "none" ? "BTC" : "NIFTY",
-      at: fromIndia(options.data.last_day, "10:00"),
+      underlying: usual?.key ?? "BTC",
+      at: fromIndia(usual?.last_day ?? options.data.last_day, "10:00"),
       expiry: null,
       positions: [],
     },
@@ -143,10 +181,17 @@ function Desk({
   const failed = answer.data?.state === "failed" ? answer.data : null;
 
   const at = settled && view ? view.at : setup.at;
+  const lastDay = chosen?.last_day ?? options.last_day;
+  // Nothing comes after this, because today is not over yet.
+  const atEnd =
+    settled && view !== null && view.day >= lastDay && timeOf(view.at) >= timeOf(endOf(view));
   const go = (iso: string, way: 1 | -1) => {
-    const latest = fromIndia(options.last_day, "23:59");
+    const latest = fromIndia(lastDay, "23:59");
     setTarget(null);
-    setClock((old) => ({ setup: { ...old.setup, at: iso > latest ? latest : iso }, step: way }));
+    setClock((old) => ({
+      setup: { ...old.setup, at: timeOf(iso) > timeOf(latest) ? latest : iso },
+      step: way,
+    }));
   };
   const change = (part: Partial<SimulatorSetup>) =>
     setClock((old) => ({ ...old, setup: { ...old.setup, ...part } }));
@@ -160,32 +205,69 @@ function Desk({
         ),
       },
     }));
-  const add = (legs: Pick<SimulatorPosition, "expiry" | "strike" | "kind" | "side" | "lots">[]) =>
-    setClock((old) => ({
-      ...old,
-      setup: {
-        ...old.setup,
-        positions: [
-          ...old.setup.positions,
-          ...legs.map((leg) => ({
-            ...leg,
-            id: newId(),
-            opened_at: at,
-            closed_at: null,
-            counts: true,
-          })),
-        ],
-      },
-    }));
+  const [undo, setUndo] = useUndo<SimulatorPosition>();
+  const opened = (leg: NewLeg): SimulatorPosition => ({
+    ...leg,
+    id: newId(),
+    opened_at: at,
+    closed_at: null,
+    counts: true,
+  });
+  // The clock is set to the time that is shown. Until now it may ask for a day that was closed,
+  // and the next click has to find the position at the time at which this one opened it.
+  const trade = (positions: SimulatorPosition[], back: Undo<SimulatorPosition> | null) => {
+    change({ at, positions });
+    setUndo(back);
+  };
+  const add = (legs: NewLeg[], name: string) => {
+    const added = legs.map(opened);
+    trade([...setup.positions, ...added], {
+      text: `Added ${name}.`,
+      before: [],
+      added: added.map((item) => item.id),
+    });
+  };
+  const isOpen = (item: SimulatorPosition) =>
+    timeOf(item.opened_at) <= timeOf(at) &&
+    (item.closed_at === null || timeOf(item.closed_at) > timeOf(at));
+  const clickLeg = (leg: NewLeg) => {
+    const { legs, undo: back } = click(setup.positions, leg, {
+      isHeld: isOpen,
+      // What was opened at this very minute was a slip. Anything older has made or lost money,
+      // which has to stay in the result.
+      leave: (item) =>
+        timeOf(item.opened_at) === timeOf(at) ? null : { ...item, closed_at: at },
+      enter: opened,
+    });
+    trade(legs, back);
+  };
+
+  const ahead = useAhead(setup, around, settled ? view : null);
+
+  // While it plays, the picture after this one is fetched before its turn comes.
+  useEffect(() => {
+    if (speed === null || !settled || !view || atEnd) return;
+    const next = playedOn(view, speed);
+    const coming: SimulatorAsk = {
+      ...ask,
+      setup: { ...setup, at: next.at },
+      step: next.step,
+      target_at: null,
+    };
+    void queryClient.prefetchQuery({
+      queryKey: ["simulator", coming],
+      queryFn: () => api.simulatorView(coming, false),
+      staleTime: Infinity,
+    });
+  });
 
   // While it plays, the next step waits for the last one to be shown.
   useEffect(() => {
     if (speed === null || !settled || !view) return;
     const timer = setTimeout(() => {
-      const next = moved(view.at, speed * MINUTE);
-      if (view.day >= options.last_day && view.at >= view.last) setSpeed(null);
-      else if (view.at >= view.last) go(fromIndia(inIndia(moved(view.at, DAY)).day, "00:00"), 1);
-      else go(next > view.last ? view.last : next, 1);
+      if (atEnd) return setSpeed(null);
+      const next = playedOn(view, speed);
+      go(next.at, next.step);
     }, 1000);
     return () => clearTimeout(timer);
   });
@@ -206,8 +288,18 @@ function Desk({
     </button>
   );
   const { day, time } = inIndia(at);
+  /** A whole day keeps the time of the day. Anything shorter runs on into the next day. */
   const jump = (name: string, by: number) => (
-    <button className="quiet" key={name} onClick={() => go(moved(at, by), by > 0 ? 1 : -1)}>
+    <button
+      className="quiet"
+      disabled={by > 0 && (atEnd || (by === DAY && day >= lastDay))}
+      onClick={() => {
+        if (view && day === view.day && Math.abs(by) < DAY) {
+          const next = shifted({ ...view, at }, by);
+          go(next.at, next.step);
+        } else go(moved(at, by), by > 0 ? 1 : -1);
+      }}
+    >
       {name}
     </button>
   );
@@ -216,6 +308,7 @@ function Desk({
     setLots(null);
     setTarget(null);
     change({ underlying: name, expiry: null, positions: [] });
+    setUndo(null);
     setView(null);
   };
   return (
@@ -232,7 +325,7 @@ function Desk({
           ))}
         </select>
         {jump("« Day", -DAY)}
-        <button className="quiet" disabled={!view} onClick={() => view && go(view.first, 1)}>
+        <button className="quiet" onClick={() => go(fromIndia(day, "00:00"), 1)}>
           Open
         </button>
         {jump("−1h", -60 * MINUTE)}
@@ -244,7 +337,7 @@ function Desk({
           aria-label="Day"
           value={day}
           min={chosen?.first_day}
-          max={options.last_day}
+          max={lastDay}
           onChange={(event) => event.target.value && go(fromIndia(event.target.value, time), -1)}
         />
         <input
@@ -257,11 +350,11 @@ function Desk({
         {jump("+5m", 5 * MINUTE)}
         {jump("+15m", 15 * MINUTE)}
         {jump("+1h", 60 * MINUTE)}
-        <button className="quiet" disabled={!view} onClick={() => view && go(view.last, 1)}>
+        <button className="quiet" onClick={() => go(fromIndia(day, "23:59"), -1)}>
           Close
         </button>
         {jump("Day »", DAY)}
-        <button onClick={() => setSpeed(speed === null ? 5 : null)}>
+        <button disabled={atEnd} onClick={() => setSpeed(speed === null ? 5 : null)}>
           {speed === null ? "▶ Play" : "❚❚ Pause"}
         </button>
         {speed !== null && (
@@ -286,7 +379,7 @@ function Desk({
         }} />
       </div>
 
-      {view && <Facts view={view} currency={currency} />}
+      {view && <Facts view={view} currency={currency} ahead={atEnd ? LAST : ahead} />}
       {answer.isError && (
         <div className="notice bad" role="alert">
           <p>{answer.error.message}</p>
@@ -309,6 +402,17 @@ function Desk({
             <button className="quiet" onClick={() => again.mutate()} disabled={again.isPending}>
               Try again
             </button>
+            {view && (
+              <button
+                className="quiet"
+                onClick={() => {
+                  setSpeed(null);
+                  go(view.at, -1);
+                }}
+              >
+                Go back to {formatPastTime(view.at)}
+              </button>
+            )}
             {startOver}
             {chosen?.market === "india" && options.fyers === "none" && (
               <Link to="/market-data">Connect Fyers</Link>
@@ -320,11 +424,15 @@ function Desk({
         <div className="desk" data-busy={waiting !== null || failed !== null}>
           <Chain
             view={view}
-            setup={setup}
+            underlying={setup.underlying}
+            held={setup.positions.filter(isOpen)}
             lots={lots}
             onLots={setLots}
             onExpiry={(expiry) => change({ expiry })}
             onAdd={add}
+            onClick={clickLeg}
+            undo={undo?.text ?? null}
+            onUndo={() => undo && trade(takeBack(setup.positions, undo), null)}
             busy={!settled && (waiting !== null || failed !== null)}
             onMore={() => setAround((old) => Math.min(old * 2, 60))}
           />
@@ -341,6 +449,7 @@ function Desk({
               positions={setup.positions}
               view={view}
               currency={currency}
+              underlying={setup.underlying}
               onChange={changePosition}
               onClear={(keep) => change({ positions: keep })}
               onCloseAll={() =>
@@ -361,11 +470,54 @@ function Desk({
   );
 }
 
-function Facts({ view, currency }: { view: SimulatorView; currency: Currency }) {
+const LAST = "This is the end of the latest day. Today can be shown from tomorrow.";
+
+/** Gets the next days ready in the background, and says how far that is. */
+function useAhead(setup: SimulatorSetup, around: number, view: SimulatorView | null) {
+  const wanted = view && {
+    setup: {
+      ...setup,
+      at: fromIndia(view.day, "00:00"),
+      // Which prices are needed depends on the contracts and on nothing else about a position.
+      positions: setup.positions.map((item) => ({
+        ...item,
+        side: "buy" as const,
+        lots: 1,
+        counts: true,
+        closed_at: null,
+      })),
+    },
+    around,
+  };
+  const days = useQuery({
+    queryKey: ["simulator-ahead", wanted],
+    queryFn: () => (wanted ? api.prepareSimulator(wanted) : Promise.reject(new Error("no day"))),
+    enabled: wanted !== null,
+    staleTime: 60_000,
+    refetchInterval: (query) =>
+      query.state.data?.days.some((item) => item.state === "loading") ? 1_500 : false,
+    placeholderData: keepPreviousData,
+  });
+  const next = days.data?.days.find((item) => item.day > (view?.day ?? ""));
+  const loading = days.data?.days.find((item) => item.state === "loading");
+  const name = (day: string) => formatDate(day).replace(/ \d{4}$/, "");
+  if (days.isPlaceholderData) return null;
+  if (next?.state === "ready") return `${name(next.day)} is ready to follow`;
+  return loading ? `Getting ${name(loading.day)} ready in the background…` : null;
+}
+
+function Facts({
+  view,
+  currency,
+  ahead,
+}: {
+  view: SimulatorView;
+  currency: Currency;
+  ahead: string | null;
+}) {
   const { chain } = view;
   const base = view.previous_close ?? view.day_open;
   const change = view.spot - base;
-  const ratio = chain?.call_oi && chain.put_oi ? chain.put_oi / chain.call_oi : null;
   const money = (value: number) => formatMoney(String(value), currency);
   return (
     <div className="facts card">
@@ -379,462 +531,11 @@ function Facts({ view, currency }: { view: SimulatorView; currency: Currency }) 
       <span>
         <span>Day open</span> {money(view.day_open)}
       </span>
-      {chain && (
-        <>
-          <span>
-            <span>Synthetic future</span> {money(chain.forward)}
-          </span>
-          <span>
-            <span>Volatility</span> {percent(chain.vol)}
-          </span>
-          {chain.straddle !== null && (
-            <span>
-              <span>Straddle</span> {money(chain.straddle)}
-            </span>
-          )}
-          {ratio !== null && (
-            <span>
-              <span>Put/call ratio</span> {ratio.toFixed(2)}
-            </span>
-          )}
-          {chain.max_pain !== null && (
-            <span>
-              <span>Max pain</span> {chain.max_pain}
-            </span>
-          )}
-        </>
-      )}
+      {chain && <ChainFacts chain={chain} currency={currency} />}
       <span className="muted">
         {view.recorded ? "Recorded by this system, every 3 minutes" : "Minute prices, saved here"}
+        {ahead && <> · {ahead}</>}
       </span>
-    </div>
-  );
-}
-
-type NewLeg = Pick<SimulatorPosition, "expiry" | "strike" | "kind" | "side" | "lots">;
-
-/** Well-known sets of options, by how many strikes from the money each leg is. */
-const READY: { name: string; legs: [SimulatorPosition["side"], OptionKind, number][] }[] = [
-  { name: "Short straddle", legs: [["sell", "CE", 0], ["sell", "PE", 0]] },
-  { name: "Short strangle", legs: [["sell", "CE", 4], ["sell", "PE", -4]] },
-  {
-    name: "Iron condor",
-    legs: [["buy", "CE", 7], ["buy", "PE", -7], ["sell", "CE", 4], ["sell", "PE", -4]],
-  },
-  {
-    name: "Iron butterfly",
-    legs: [["buy", "CE", 5], ["buy", "PE", -5], ["sell", "CE", 0], ["sell", "PE", 0]],
-  },
-  { name: "Bull put spread", legs: [["buy", "PE", -4], ["sell", "PE", 0]] },
-  { name: "Bear call spread", legs: [["buy", "CE", 4], ["sell", "CE", 0]] },
-  { name: "Bull call spread", legs: [["buy", "CE", 0], ["sell", "CE", 4]] },
-  { name: "Bear put spread", legs: [["buy", "PE", 0], ["sell", "PE", -4]] },
-  { name: "Long straddle", legs: [["buy", "CE", 0], ["buy", "PE", 0]] },
-  { name: "Long strangle", legs: [["buy", "CE", 4], ["buy", "PE", -4]] },
-];
-
-function ready(name: string, chain: SimulatorChain, lots: number): NewLeg[] | null {
-  const middle = chain.rows.findIndex((row) => row.strike === chain.at_the_money);
-  const legs = READY.find((item) => item.name === name)?.legs ?? [];
-  const found = legs.map(([side, kind, steps]) => {
-    const row = chain.rows[middle + steps];
-    return row && (kind === "CE" ? row.call : row.put)
-      ? { expiry: chain.expiry, strike: row.strike, kind, side, lots }
-      : null;
-  });
-  return found.every((leg) => leg !== null) ? found : null;
-}
-
-function Chain({
-  view,
-  setup,
-  lots,
-  onLots,
-  onExpiry,
-  onAdd,
-  onMore,
-  busy,
-}: {
-  view: SimulatorView;
-  setup: SimulatorSetup;
-  lots: number;
-  onLots: (lots: number) => void;
-  onExpiry: (expiry: string) => void;
-  onAdd: (legs: NewLeg[]) => void;
-  onMore: () => void;
-  busy: boolean; // these prices are of another time than the clock
-}) {
-  const { chain } = view;
-  const box = useRef<HTMLDivElement>(null);
-  const [problem, setProblem] = useState("");
-  // Start in the middle, and stay where the user scrolled to while the clock moves.
-  const place = `${setup.underlying} ${view.day} ${chain?.expiry} ${chain?.rows.length}`;
-  useLayoutEffect(() => {
-    const row = box.current?.querySelector<HTMLElement>("tr[data-money]");
-    if (box.current && row)
-      box.current.scrollTop = row.offsetTop - box.current.clientHeight / 2 + row.offsetHeight / 2;
-  }, [place]);
-  const interest = chain?.call_oi || chain?.put_oi;
-  const held = (strike: number, kind: OptionKind, side: SimulatorPosition["side"]) =>
-    setup.positions.some(
-      (item) =>
-        item.expiry === chain?.expiry &&
-        item.strike === strike &&
-        item.kind === kind &&
-        item.side === side &&
-        !item.closed_at,
-    );
-  const buttons = (strike: number, kind: OptionKind, known: boolean) => (
-    <td className="trade">
-      {known &&
-        chain &&
-        (["buy", "sell"] as const).map((side) => (
-          <button
-            key={side}
-            disabled={busy}
-            className={side === "buy" ? "buys" : "sells"}
-            data-held={held(strike, kind, side) || undefined}
-            aria-label={`${side === "buy" ? "Buy" : "Sell"} ${strike} ${kind}`}
-            onClick={() => onAdd([{ expiry: chain.expiry, strike, kind, side, lots }])}
-          >
-            {side === "buy" ? "B" : "S"}
-          </button>
-        ))}
-    </td>
-  );
-  return (
-    <section className="card">
-      <div className="tabs" role="group" aria-label="Expiry">
-        {view.expiries.map((expiry) => (
-          <button
-            key={expiry}
-            aria-pressed={expiry === chain?.expiry}
-            onClick={() => onExpiry(expiry)}
-          >
-            {formatDate(expiry).replace(/ \d{4}$/, "")}
-          </button>
-        ))}
-      </div>
-      <div className="what-if">
-        <label>
-          Lots
-          <input
-            type="number"
-            min={1}
-            max={1_000_000}
-            value={lots}
-            style={{ width: "6rem", padding: "0.25rem 0.5rem" }}
-            onChange={(event) => onLots(Math.max(1, Math.round(Number(event.target.value)) || 1))}
-          />
-        </label>
-        {chain && (
-          <select
-            aria-label="Add a ready-made strategy"
-            disabled={busy}
-            style={{ padding: "0.25rem 0.5rem" }}
-            value=""
-            onChange={(event) => {
-              const legs = ready(event.target.value, chain, lots);
-              setProblem(legs ? "" : "Not all of its strikes are shown. Show more strikes first.");
-              if (legs) onAdd(legs);
-            }}
-          >
-            <option value="">Add a ready-made strategy…</option>
-            {READY.map((item) => (
-              <option key={item.name}>{item.name}</option>
-            ))}
-          </select>
-        )}
-        {chain && <span className="muted small">1 lot is {chain.lot}</span>}
-      </div>
-      {problem && <p className="bad-text small">{problem}</p>}
-      {!chain || chain.rows.length === 0 ? (
-        <p className="muted">No options of this expiry were listed at this time.</p>
-      ) : (
-        <>
-          <div className="chain" data-interest={interest ? "" : undefined} ref={box} tabIndex={0} aria-label="Option chain">
-            <table>
-              <thead>
-                <tr>
-                  <th aria-label="Trade the call" />
-                  {interest && <th>OI (change)</th>}
-                  <th>Call (Δ)</th>
-                  <th className="iv">IV</th>
-                  <th className="strike">Strike</th>
-                  <th className="iv">IV</th>
-                  <th>Put (Δ)</th>
-                  {interest && <th>OI (change)</th>}
-                  <th aria-label="Trade the put" />
-                </tr>
-              </thead>
-              <tbody>
-                {chain.rows.map((row) => (
-                  <tr
-                    key={row.strike}
-                    data-money={row.strike === chain.at_the_money || undefined}
-                  >
-                    {buttons(row.strike, "CE", row.call !== null)}
-                    {interest && <Interest option={row.call} />}
-                    <Quote option={row.call} inside={row.strike < view.spot} />
-                    <td className="muted iv">{percent(row.call?.vol)}</td>
-                    <td className="strike">{row.strike}</td>
-                    <td className="muted iv">{percent(row.put?.vol)}</td>
-                    <Quote option={row.put} inside={row.strike > view.spot} />
-                    {interest && <Interest option={row.put} />}
-                    {buttons(row.strike, "PE", row.put !== null)}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {chain.more && (
-            <button className="link small" onClick={onMore}>
-              Show more strikes
-            </button>
-          )}
-        </>
-      )}
-    </section>
-  );
-}
-
-function Quote({
-  option,
-  inside,
-}: {
-  option: SimulatorChain["rows"][number]["call"];
-  inside: boolean;
-}) {
-  if (!option) return <td className="muted">–</td>;
-  return (
-    <td className={inside ? "inside" : ""}>
-      {price(option.price)}{" "}
-      <span className="muted small">
-        ({option.delta === null ? "–" : option.delta.toFixed(2)})
-        {option.old && (
-          <>
-            <br />
-            at {formatClock(option.old)}
-          </>
-        )}
-      </span>
-    </td>
-  );
-}
-
-function Interest({ option }: { option: SimulatorChain["rows"][number]["call"] }) {
-  if (option?.oi == null) return <td className="muted">–</td>;
-  const change = option.oi_change ?? 0;
-  return (
-    <td>
-      {compact(option.oi)}{" "}
-      <span className={`small ${change < 0 ? "down" : "up"}`}>
-        ({change > 0 ? "+" : ""}
-        {compact(change)})
-      </span>
-    </td>
-  );
-}
-
-const TABS = ["Payoff", "Profit over time", "Straddle", "Open interest"] as const;
-
-function Results({
-  view,
-  currency,
-  shift,
-  onShift,
-  target,
-  onTarget,
-}: {
-  view: SimulatorView;
-  currency: Currency;
-  shift: number;
-  onShift: (shift: number) => void;
-  target: string | null;
-  onTarget: (target: string | null) => void;
-}) {
-  const [tab, setTab] = useState<(typeof TABS)[number]>("Payoff");
-  const { totals, chain } = view;
-  const outlook = totals?.outlook;
-  const money = (value: number) => formatMoney(String(value), currency);
-  const now = new Date(view.at).getTime();
-  const end = outlook ? new Date(outlook.expires_at).getTime() : now;
-  const limit = (value: number | null) => (value === null ? "No limit" : money(value));
-  const net = totals ? totals.pnl - totals.fees : 0;
-  return (
-    <section className="card">
-      {totals && (
-        <dl className="tiles">
-          <Tile name="Profit now">
-            <span className={gainClass(String(totals.pnl))}>
-              {formatGain(String(totals.pnl), currency)}
-            </span>
-          </Tile>
-          <Tile name="After charges">
-            <span className={gainClass(String(net))}>{formatGain(String(net), currency)}</span>
-          </Tile>
-          {outlook && (
-            <>
-              <Tile name="Most profit">
-                <span className="up">{limit(outlook.best)}</span>
-              </Tile>
-              <Tile name="Most loss">
-                <span className="down">{limit(outlook.worst)}</span>
-              </Tile>
-              <Tile name="Reward : risk">
-                {outlook.best !== null && outlook.worst !== null && outlook.worst < 0
-                  ? `${Math.max(outlook.best / -outlook.worst, 0).toFixed(2)} : 1`
-                  : "–"}
-              </Tile>
-              <Tile name="Chance of profit">{percent(outlook.chance, 0)}</Tile>
-              <Tile name={totals.premium >= 0 ? "Net credit" : "Net debit"}>
-                {money(Math.abs(totals.premium))}
-              </Tile>
-              <Tile name="Margin, estimated">{money(outlook.margin)}</Tile>
-              <Tile name="Breakeven">
-                {outlook.breakevens.length
-                  ? outlook.breakevens
-                      .map((item) => item.toLocaleString("en-IN", { maximumFractionDigits: 0 }))
-                      .join(" · ")
-                  : "–"}
-              </Tile>
-            </>
-          )}
-        </dl>
-      )}
-      {totals && totals.missing > 0 && (
-        <p className="notice warn small">
-          {totals.missing} position{totals.missing > 1 ? "s have" : " has"} no price at this time
-          and {totals.missing > 1 ? "are" : "is"} left out.
-        </p>
-      )}
-      <div className="tabs" role="group" aria-label="Chart">
-        {TABS.map((name) => (
-          <button key={name} aria-pressed={name === tab} onClick={() => setTab(name)}>
-            {name}
-          </button>
-        ))}
-      </div>
-      {tab === "Payoff" &&
-        (outlook ? (
-          <>
-            <PayoffChart
-              outlook={outlook}
-              spot={view.spot}
-              currency={currency}
-              targetName={
-                target || shift
-                  ? `If it were ${formatPastTime(outlook.target_at)}${
-                      shift ? `, volatility ${shift > 0 ? "+" : "−"}${Math.abs(shift * 100).toFixed(0)}%` : ""
-                    }`
-                  : "Now"
-              }
-            />
-            <div className="what-if">
-              <label>
-                Date
-                <input
-                  type="range"
-                  min={now}
-                  max={end}
-                  step={Math.max(MINUTE, Math.round((end - now) / 60 / MINUTE) * MINUTE)}
-                  value={target ? new Date(target).getTime() : now}
-                  aria-valuetext={formatPastTime(outlook.target_at)}
-                  onChange={(event) => onTarget(new Date(Number(event.target.value)).toISOString())}
-                />
-                <span className="small">{formatPastTime(outlook.target_at)}</span>
-              </label>
-              <label>
-                Volatility
-                <input
-                  type="range"
-                  min={-50}
-                  max={100}
-                  step={5}
-                  value={Math.round(shift * 100)}
-                  onChange={(event) => onShift(Number(event.target.value) / 100)}
-                />
-                <span className="small">{formatChange(shift * 100).replace(".00", "")}</span>
-              </label>
-              {(target || shift !== 0) && (
-                <button
-                  className="quiet"
-                  onClick={() => {
-                    onShift(0);
-                    onTarget(null);
-                  }}
-                >
-                  Reset
-                </button>
-              )}
-            </div>
-          </>
-        ) : (
-          <p className="muted">
-            {totals
-              ? "Everything is closed. Profit over time shows how it went."
-              : "Press B or S in the option chain, or add a ready-made strategy."}
-          </p>
-        ))}
-      {tab === "Profit over time" &&
-        (totals && totals.course.length > 1 ? (
-          <LineChart
-            label="Profit since the first position was opened"
-            height={320}
-            fill
-            points={totals.course.map((item) => ({
-              at: new Date(item.at).getTime(),
-              value: item.pnl,
-            }))}
-            baseline={{ value: 0, text: "Before charges. Nothing after the time shown is used." }}
-            axis={(value) => formatShort(value, currency)}
-            describe={(index) => ({
-              title: formatPastTime(totals.course[index]?.at ?? view.at),
-              lines: [formatGain(String(totals.course[index]?.pnl ?? 0), currency)],
-            })}
-          />
-        ) : (
-          <p className="muted">Open a position, then move the clock forward.</p>
-        ))}
-      {tab === "Straddle" &&
-        (view.straddle.length > 1 ? (
-          <LineChart
-            label="Price of the call and put at the money"
-            height={320}
-            points={view.straddle.map((item) => ({
-              at: new Date(item.at).getTime(),
-              value: item.price,
-            }))}
-            caption={`The call and put at the money for ${formatDate(chain?.expiry ?? view.day)}, at the strike that was at the money at each moment.`}
-            axis={(value) => price(value)}
-            describe={(index) => ({
-              title: formatPastTime(view.straddle[index]?.at ?? view.at),
-              lines: [
-                price(view.straddle[index]?.price ?? 0),
-                `Strike ${view.straddle[index]?.strike ?? ""}`,
-              ],
-            })}
-          />
-        ) : (
-          <p className="muted">Not enough prices yet at this time.</p>
-        ))}
-      {tab === "Open interest" &&
-        (chain && (chain.call_oi || chain.put_oi) ? (
-          <InterestChart chain={chain} />
-        ) : (
-          <p className="muted">
-            Open interest is known only for Indian indices, on days that this system recorded.
-          </p>
-        ))}
-    </section>
-  );
-}
-
-function Tile({ name, children }: { name: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <dt>{name}</dt>
-      <dd>{children}</dd>
     </div>
   );
 }
@@ -851,6 +552,7 @@ function Positions({
   positions,
   view,
   currency,
+  underlying,
   at,
   onChange,
   onClear,
@@ -859,6 +561,7 @@ function Positions({
   positions: SimulatorPosition[];
   view: SimulatorView;
   currency: Currency;
+  underlying: string;
   at: string;
   onChange: (id: string, part: Partial<SimulatorPosition>) => void;
   onClear: (keep: SimulatorPosition[]) => void;
@@ -867,12 +570,11 @@ function Positions({
   const [greeks, setGreeks] = useState(false);
   if (positions.length === 0) return null;
   const found = new Map(view.positions.map((item) => [item.id, item]));
+  const open = positions.filter(
+    (item) => item.counts && item.opened_at <= at && !item.closed_at && item.expiry >= view.day,
+  );
+  const strategy = asStrategy(underlying, view, open);
   const sums = view.totals?.outlook?.greeks;
-  // Crypto positions are small, so what counts is the first few digits.
-  const number = (value: number | undefined) =>
-    value === undefined
-      ? "–"
-      : value.toLocaleString("en-IN", { maximumSignificantDigits: Math.abs(value) < 1000 ? 3 : 6 });
   return (
     <section className="card">
       <div className="heading">
@@ -885,6 +587,16 @@ function Positions({
           </button>
         </div>
         <div className="actions">
+          {strategy && (
+            <Link
+              className="button quiet"
+              to={`/backtests/new?on=${underlying}`}
+              state={strategy}
+              title="Test the open positions on many days, then trade them on paper or live"
+            >
+              Turn into a strategy
+            </Link>
+          )}
           <button className="quiet" onClick={onCloseAll}>
             Close all now
           </button>
@@ -971,10 +683,10 @@ function Positions({
                   {greeks ? (
                     <>
                       <td className="number">{percent(seen?.vol)}</td>
-                      <td className="number">{number(seen?.position_delta)}</td>
-                      <td className="number">{number(seen?.gamma)}</td>
-                      <td className="number">{number(seen?.theta)}</td>
-                      <td className="number">{number(seen?.vega)}</td>
+                      <td className="number">{greek(seen?.position_delta)}</td>
+                      <td className="number">{greek(seen?.gamma)}</td>
+                      <td className="number">{greek(seen?.theta)}</td>
+                      <td className="number">{greek(seen?.vega)}</td>
                     </>
                   ) : (
                     <>
@@ -983,7 +695,7 @@ function Positions({
                       </td>
                       <td className="number">{seen?.entry === undefined ? "–" : price(seen.entry)}</td>
                       <td className="number">{seen?.price === undefined ? "–" : price(seen.price)}</td>
-                      <td className="number">{number(seen?.delta)}</td>
+                      <td className="number">{greek(seen?.delta)}</td>
                       <td className={`number ${gainClass(String(seen?.pnl ?? 0))}`}>
                         {seen?.pnl === undefined ? "–" : formatGain(String(seen.pnl), currency)}
                       </td>
@@ -1026,10 +738,10 @@ function Positions({
                 {greeks ? (
                   <>
                     <td />
-                    <td className="number">{number(sums?.position_delta)}</td>
-                    <td className="number">{number(sums?.gamma)}</td>
-                    <td className="number">{number(sums?.theta)}</td>
-                    <td className="number">{number(sums?.vega)}</td>
+                    <td className="number">{greek(sums?.position_delta)}</td>
+                    <td className="number">{greek(sums?.gamma)}</td>
+                    <td className="number">{greek(sums?.theta)}</td>
+                    <td className="number">{greek(sums?.vega)}</td>
                   </>
                 ) : (
                   <>

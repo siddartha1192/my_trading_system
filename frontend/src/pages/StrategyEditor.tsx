@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
 import {
   api,
@@ -12,6 +12,7 @@ import {
   type StrategyLeg,
 } from "../api";
 import {
+  formatChange,
   formatDate,
   formatGain,
   formatMoney,
@@ -21,7 +22,9 @@ import {
   WEEKDAYS,
 } from "../format";
 import { Back, Loading, Title } from "../ui";
-import { PriceSource, RUN_STATUS, useBacktestOptions } from "./Backtests";
+import type { GivenStrategy } from "./OptionDesk";
+import { type Mode, Stages, TradeLinks, tradingStages } from "./Deploy";
+import { PriceSource, RUN_STATUS, useAutoRuns, useBacktestOptions } from "./Backtests";
 
 type Draft = StrategyDefinition;
 type EditedLeg = StrategyLeg & { id: number };
@@ -48,6 +51,8 @@ export function StrategyEditor() {
   const { id = "new" } = useParams();
   const [search] = useSearchParams();
   const options = useBacktestOptions();
+  // From the strategy builder or the simulator
+  const given = useLocation().state as GivenStrategy | null;
   const saved = useQuery({
     queryKey: ["strategy", id],
     queryFn: () => api.strategy(Number(id)),
@@ -72,13 +77,14 @@ export function StrategyEditor() {
   const start =
     saved.data?.definition ??
     template?.definition ??
-    ({ ...example, legs: [blankLeg(on.market === "india")] } satisfies Draft);
+    ({ ...example, legs: given?.legs ?? [blankLeg(on.market === "india")] } satisfies Draft);
   return (
     <Editor
       key={id}
       options={options.data}
       start={start}
-      name={saved.data?.name ?? (template ? `${on.key} ${template.name.toLowerCase()}` : "")}
+      name={saved.data?.name ?? (template ? `${on.key} ${template.name.toLowerCase()}` : (given?.name ?? ""))}
+      notes={id === "new" ? given?.notes : undefined}
       saved={saved.data}
       runs={saved.data?.runs ?? []}
     />
@@ -105,12 +111,14 @@ function Editor({
   options,
   start,
   name: startName,
+  notes,
   saved,
   runs,
 }: {
   options: BacktestOptions;
   start: Draft;
   name: string;
+  notes: string[] | undefined; // given with legs that another page made
   saved: SavedStrategy | undefined;
   runs: BacktestRun[];
 }) {
@@ -187,6 +195,14 @@ function Editor({
     <>
       <Back to="/backtests">All strategies</Back>
       <Title>{saved ? saved.name : "New strategy"}</Title>
+      {saved && <Progress saved={saved} />}
+      {notes && (
+        <p className="notice">
+          These are the legs you built, written as rules so that they can be opened on any day.
+          Check when it enters and leaves, then save it to test it, or to trade it on paper or live.
+          {notes.map((note) => ` ${note}`)}
+        </p>
+      )}
       <form onSubmit={submit}>
         <div className="fields">
           <label>
@@ -439,11 +455,6 @@ function Editor({
             Save only
           </button>
           {saved && (
-            <Link className="button quiet" to={`/backtests/${saved.id}/start`}>
-              Run it by itself
-            </Link>
-          )}
-          {saved && (
             <button
               type="button"
               className="quiet"
@@ -459,6 +470,46 @@ function Editor({
         </div>
       </form>
       {runs.length > 0 && <Runs runs={runs} currency={currency} />}
+    </>
+  );
+}
+
+/** How far the saved strategy has come, and the way on. */
+function Progress({ saved }: { saved: SavedStrategy }) {
+  const autoRuns = useAutoRuns();
+  const { last_run: run } = saved;
+  const start = (mode: Mode) => `/backtests/${saved.id}/start?mode=${mode}`;
+  return (
+    <>
+      <Stages
+        stages={[
+          { name: "Written", detail: `Saved ${formatTime(saved.updated_at)}`, done: true },
+          {
+            name: "Backtest",
+            detail: run?.summary
+              ? formatChange(run.summary.return_pct)
+              : run
+                ? RUN_STATUS[run.status]
+                : "Not tested yet",
+            to: run ? `/backtests/runs/${run.id}` : undefined,
+            done: run?.status === "done",
+          },
+          ...tradingStages(
+            (autoRuns.data ?? [])
+              .filter((item) => item.strategy_id === saved.id)
+              .map((item) => ({
+                is_live: item.is_live,
+                is_on: item.is_on,
+                to: `/trading/strategies/${item.id}`,
+              })),
+            start,
+          ),
+        ]}
+      />
+      <p className="row" style={{ alignItems: "center" }}>
+        <TradeLinks to={start} />
+        <span className="muted small">They use the rules as they were last saved.</span>
+      </p>
     </>
   );
 }
