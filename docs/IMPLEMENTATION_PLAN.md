@@ -370,7 +370,22 @@ One rule reads open interest, in `backend/trading/oi/signal.py`. The page, the a
 - **Missing figures mean no trade.** Old open interest stops the signal instead of being used again.
 - **Put-call ratio, max pain and gamma exposure are shown and not used,** because nothing we found shows that they help.
 
-**Tested on real data:** still running on BTC and ETH for 2026.
+#### Result on real data: none of the three made money
+
+Tested on 24 December 2026 with Delta's real prices and open interest, BTC and ETH, 1 January to 20 December 2026, with 1% slippage and charges. The settings were fixed before the test and not changed after it. Results are the average of a trade, in % of the premium paid. In brackets: the range that holds the true average with 90% certainty, as far as these trades can tell.
+
+| | Trades | Won | After costs | Before costs | The same trade the other way round, after costs |
+|---|---|---|---|---|---|
+| OI wall break | 28 | 21% | **−16.4%** (−21.1 to −11.4) | −7.2% | −5.2% |
+| OI wall break, spread | 28 | 18% | **−30.8%** (−42.7 to −18.0) | −4.6% | −35.3% |
+| OI flow | 270 | 29% | **−7.9%** (−10.5 to −5.2) | +1.6% (−1.0 to +4.2) | −10.2% |
+
+- **The direction was no better than a coin toss.** For "OI flow", following the signal was worth 1.2% of the premium compared with a random direction, and the range (−1.1 to +3.4) includes zero.
+- **It did not hold up later.** "OI flow" lost 5.9% a trade before 5 September and 12.7% after it. "OI wall break" also got worse, from −14.0% to −20.1%.
+- **Calls and puts both lost.** "OI flow": calls −12.3% (116 trades), puts −4.5% (154 trades).
+- **Short tests mislead.** In January and February alone, "OI flow" showed +1.9% a trade after costs.
+
+What this does and does not say: crypto options cost more to trade than Nifty options, and other people trade them. So it does not prove that the rules fail on Nifty. It gives no reason to expect that they work there either, because even before costs nothing clear was left.
 
 **Next steps, in this order:**
 

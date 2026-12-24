@@ -12,7 +12,7 @@ One system for trading and analysis across Fyers, Zerodha, Kotak Neo and Delta E
 - **Option simulator:** go back to any past minute, build a position from the option chain, and move the clock to see what happens. Tested on Delta's real past prices. **Indian options are tested only on simulated recordings.**
 - **Live strategy builder:** build a position from today's option chain with live bid and ask, see its payoff and Greeks move with the market, and trade it on paper or with real money. Tested on Delta's live prices. **Indian chains are tested only against a simulated Fyers.**
 - **TradingView alerts:** an alert opens, turns or closes a share, future, option or saved option strategy on one or more accounts. Tested through the web address on Delta's live prices, and against a simulated Fyers. **No alert from TradingView itself has been received yet.**
-- **Open interest:** charts for the five main indices, BTC and ETH, live and for past days, with a signal that can be tested, sent as an alert, and traded. Tested on Delta's real past figures. **Indian figures are tested only on invented chains.**
+- **Open interest:** charts for the five main indices, BTC and ETH, live and for past days, with a signal that can be tested, sent as an alert, and traded. Tested on Delta's real past figures. **Indian figures are tested only on invented chains, and the three strategies lost money on BTC and ETH.**
 - **Strategy lab with AI:** describe a strategy or paste one you have, test it, find its best inputs, and trade it on paper or live. Tests and paper trading ran on Delta's real prices, and on NSE shares, Nifty and Bank Nifty with a simulated Fyers. **The AI has only been tested against a simulated service**, because it needs your key.
 - **Risk reports:** what a market jump would cost now, Greeks, Value at Risk, how much of each limit is used, and a report for every day. Checked by calculating the same figures separately, on simulated NSE positions and on Delta's live prices. **No daily report has been compared with a real contract note yet.**
 - **AI co-pilot:** ask about your accounts, risk, orders, tests and shares on any page, get a morning brief, and let it prepare orders and scans. It can read and draft, never trade. Used on a simulated NSE day with **a simulated AI service**, because it needs your key.
@@ -178,7 +178,7 @@ Open **Open interest** and choose an index. BTC and ETH work without a login. In
 
 Test a strategy before you trade it. Past open interest of Indian options comes from days this system recorded, or from Fyers, in practice with Prime.
 
-**Does it earn money?** Not shown yet. The test on real BTC and ETH data is still running.
+**Does it earn money? Not so far.** On real BTC and ETH prices from January to December 2026, all three strategies lost after costs, between 8% and 31% of the premium for each trade, and the direction of the signal was about as good as a coin toss. They are not tested on real Nifty prices yet. The [figures are in the plan](docs/IMPLEMENTATION_PLAN.md#built-after-phase-4-open-interest). Use them on paper, and as a start for ideas of your own.
 
 ## Practise in the option simulator
 

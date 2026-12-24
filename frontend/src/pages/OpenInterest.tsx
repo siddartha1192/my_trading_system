@@ -554,6 +554,11 @@ function TradePlan({ index, setup, view }: { index: OiIndex; setup: OiSetup; vie
   return (
     <section className="card">
       <h2>{isSetup ? "The trade" : "The trade, if the signal came now"}</h2>
+      <p className="notice warn">
+        <strong>Not shown to earn money.</strong> On real BTC and ETH prices from January to December
+        2026, all three strategies lost after costs. They have not been tested on real Indian prices.
+        Use paper until your own test says otherwise.
+      </p>
       {!option && (
         <p className="muted">
           There are no live prices for this expiry now, so no contract can be shown. The market may

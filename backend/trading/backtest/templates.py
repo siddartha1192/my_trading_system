@@ -99,7 +99,7 @@ def _all(underlying: Underlying) -> list[tuple[str, str, Strategy]]:
             "OI wall break",
             "Buys the option at the money when the price goes through the strike with the most"
             " open interest and its writers start to leave. A call on the way up, a put on the"
-            " way down. Many days have no trade.",
+            " way down. Many days have no trade. It lost money on BTC and ETH in 2026.",
             _strategy(
                 underlying,
                 **_on_open_interest(
@@ -112,7 +112,8 @@ def _all(underlying: Underlying) -> list[tuple[str, str, Strategy]]:
         (
             "OI wall break, spread",
             "The same signal, but it also sells an option two strikes further out. That costs"
-            " less and loses less to time, and limits the gain.",
+            " less and loses less to time, and limits the gain. It lost money on BTC and ETH in"
+            " 2026.",
             _strategy(
                 underlying,
                 **_on_open_interest(
@@ -132,7 +133,7 @@ def _all(underlying: Underlying) -> list[tuple[str, str, Strategy]]:
             "OI flow",
             "Buys the option at the money when new positions, today's positions and the price"
             " all point the same way strongly, whether or not a wall broke. It trades more"
-            " often.",
+            " often. It lost money on BTC and ETH in 2026.",
             _strategy(
                 underlying,
                 **_on_open_interest(
