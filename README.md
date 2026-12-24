@@ -53,6 +53,12 @@ If it says `service "migrate" didn't complete successfully`, the reason and the 
 docker compose logs migrate
 ```
 
+The first start can take a few minutes, because everything starts at once. If it says that a container is unhealthy, run `docker compose up -d` again. If that does not help, see what the container says, here `api`:
+
+```bash
+docker compose logs --tail 50 api
+```
+
 Keep a copy of `.env` somewhere safe. Without `TRADING_MASTER_KEY`, stored secrets cannot be recovered.
 
 ## Connect Fyers
