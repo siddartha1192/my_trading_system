@@ -65,7 +65,7 @@ If you log in late or lose the connection, the missed candles are downloaded aft
 
 | | Standard plan | Prime plan |
 |---|---|---|
-| Live prices | Main indices and your watchlist, up to 100 | Every NSE share as well, up to 5,000 |
+| Live prices | Main indices, open Indian trades and your watchlist, up to 100 | Every NSE share as well, up to 5,000 |
 | Past 1-minute candles | About 1 year | 9 years or more |
 | Option chains | Nifty, Bank Nifty, Fin Nifty, Midcap Nifty and Sensex, nearest 2 expiries | The same |
 
@@ -338,7 +338,7 @@ deploy/check-sandbox.sh
 - In the strategy lab, futures are tested on the price of their share or index, funding payments of crypto perpetuals are left out, and Zerodha's and Kotak's depository charge on selling shares is not counted.
 - Stop losses are watched by this system, not placed at the broker.
 - The simulator fills every trade at the last price, without slippage. It shows past days only, not today, and follows a position for up to 60 days. Open interest is known only for Indian days that this system recorded, which are those of the nearest two expiries.
-- Running strategies share their calls for Indian prices, but Fyers' Standard plan may still be too small for a whole day with open trades. The system stops itself at 4,500 calls a day, and stops cannot be watched after that. Use Prime for live Indian options.
+- Stops on Indian trades are watched with the live feed, which costs no Fyers calls. If the feed stops, prices are asked for instead, and that uses up to 4,500 calls a day on the Standard plan. A long failure of the feed can use them all, and then stops cannot be watched. **Market data** shows how many were used. This is tested against a simulated Fyers feed only.
 - Backtests are not yet compared with AlgoTest.
 - Backtests cover options on indices, BTC and ETH only. There are no share options or futures legs. For entries based on indicators, use the strategy lab.
 - BTC and ETH backtests use Delta's calculated mark price, not trades. Its exact fee at expiry could not be confirmed, so the usual fee is charged.

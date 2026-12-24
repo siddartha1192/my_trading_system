@@ -950,7 +950,9 @@ export interface MarketDataStatus {
     last_data_at: string | null;
     subscribed: number;
     left_out: number;
+    for_trades: number;
   };
+  calls: { today: number; limit: number } | null;
   last_option_snapshot: string | null;
   downloads_waiting: number;
   downloads_failed: { name: string; from_day: string; to_day: string; error: string | null }[];

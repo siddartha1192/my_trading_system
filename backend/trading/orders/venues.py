@@ -14,6 +14,7 @@ from trading.core.config import IST
 from trading.fyers import connection
 from trading.fyers.rest import FyersError, FyersRest
 from trading.instruments.models import Broker, BrokerSymbol, Instrument, Kind
+from trading.market_data import live_quotes
 from trading.market_data.calendar import CLOSE
 from trading.orders.broker import Book, BrokerDown, Level, Mark, NoPrice, Terms
 from trading.orders.contracts import Contract
@@ -220,11 +221,27 @@ class FyersVenue:
         )
 
     def marks(self, contracts: Sequence[Contract]) -> dict[int, Mark]:
-        """Mid prices, 50 to a call. The underlyings are asked for in the same calls."""
+        """Mid prices, from the live feed if it has them. The others are asked for, 50 to a
+        call, with their underlyings in the same calls."""
         marks: dict[int, Mark] = {}
         names = {contract.id: self._spot_symbol(contract) for contract in contracts}
+        symbols = [contract.symbol for contract in contracts]
+        streamed = live_quotes.read(
+            self._engine, symbols + [name for name in names.values() if name], self._clock()
+        )
+        left = []
+        for contract in contracts:
+            name = names[contract.id]
+            is_complete = name is None or name in streamed.quotes
+            mark = _mark(streamed.quotes, contract.symbol, name, streamed.at)
+            if mark is not None and is_complete:
+                marks[contract.id] = mark
+            else:
+                left.append(contract)
+        if not left:
+            return marks
         # Contracts on the same underlying are kept together, next to its own price.
-        ordered = sorted(contracts, key=lambda contract: names[contract.id] or "")
+        ordered = sorted(left, key=lambda contract: names[contract.id] or "")
         try:
             login = self._login()
             for start in range(0, len(ordered), 25):
@@ -233,17 +250,11 @@ class FyersVenue:
                 symbols += [name for contract in part if (name := names[contract.id])]
                 quotes = self._rest.quotes(login, list(dict.fromkeys(symbols)))
                 at = self._clock()
+                live_quotes.confirm(self._engine, quotes, at)
                 for contract in part:
-                    quote = quotes.get(contract.symbol) or {}
-                    spot = (quotes.get(names[contract.id] or "") or {}).get("lp")
-                    bid, ask = quote.get("bid") or 0, quote.get("ask") or 0
-                    price = (
-                        (Decimal(str(bid)) + Decimal(str(ask))) / 2
-                        if bid > 0 and ask > 0
-                        else Decimal(str(quote.get("lp") or 0))
-                    )
-                    if price > 0:
-                        marks[contract.id] = Mark(price, at, Decimal(str(spot)) if spot else None)
+                    mark = _mark(quotes, contract.symbol, names[contract.id], at)
+                    if mark is not None:
+                        marks[contract.id] = mark
         except (FyersError, NoPrice):
             pass  # those left out grow old, which the risk monitor reports
         return marks
@@ -305,6 +316,22 @@ class FyersVenue:
             return Decimal(0)
         value = float(held * contract.multiplier * price)
         return Decimal(str(india_exercise_tax(value, contract.expiry))).quantize(_PAISE)
+
+
+def _mark(
+    quotes: dict[str, dict[str, Any]], symbol: str, spot_symbol: str | None, at: datetime | None
+) -> Mark | None:
+    quote = quotes.get(symbol) or {}
+    spot = (quotes.get(spot_symbol or "") or {}).get("lp")
+    bid, ask = quote.get("bid") or 0, quote.get("ask") or 0
+    price = (
+        (Decimal(str(bid)) + Decimal(str(ask))) / 2
+        if bid > 0 and ask > 0
+        else Decimal(str(quote.get("lp") or 0))
+    )
+    if at is None or price <= 0:
+        return None
+    return Mark(price, at, Decimal(str(spot)) if spot else None)
 
 
 def intrinsic_value(contract: Contract, underlying: Decimal) -> Decimal:

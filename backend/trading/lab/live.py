@@ -36,6 +36,7 @@ from trading.lab.models import LabLive, LabVersion
 from trading.lab.prices import BarStore
 from trading.lab.settings import Market as MarketSettings
 from trading.lab.settings import fit_values
+from trading.market_data import live_quotes
 from trading.market_data.calendar import is_trading_day, last_trading_day
 from trading.orders.venues import DELTA_LIVE
 from trading.sandbox.client import Prices, Sandbox, SandboxDown, StrategyFailed
@@ -413,11 +414,15 @@ def last_prices(engine: Engine, client: httpx.Client) -> LastPrices:
                 raise HistoryError(f"Delta did not give a price of {item.symbol}") from exc
             found[item.symbol] = price
         symbols = [item.symbol for item in items if item.source == "fyers"]
+        streamed = live_quotes.read(engine, symbols, datetime.now(UTC)).quotes
+        found |= {symbol: float(quote["lp"]) for symbol, quote in streamed.items()}
+        symbols = [symbol for symbol in symbols if symbol not in found]
         if symbols:
             fyers = FyersSource(engine, client, datetime.now(IST).date())
             for start in range(0, len(symbols), 50):
                 part = symbols[start : start + 50]
                 quotes = fyers._ask(lambda login, part=part: fyers._rest.quotes(login, part))  # type: ignore[misc]
+                live_quotes.confirm(engine, quotes, datetime.now(UTC))
                 for symbol, quote in quotes.items():
                     if (price := float(quote.get("lp") or 0)) > 0:
                         found[symbol] = price

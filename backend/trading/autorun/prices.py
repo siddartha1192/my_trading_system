@@ -20,9 +20,11 @@ from trading.core.config import IST
 from trading.fyers import connection
 from trading.fyers.rest import FyersError, FyersRest
 from trading.instruments.models import Broker, BrokerSymbol, Instrument, Kind, LinkStatus, Market
+from trading.market_data import live_quotes
 from trading.orders.venues import DELTA_LIVE
 
 _FYERS_BATCH = 50
+_MOST_WATCHED = 50  # whoever asks for more at once is choosing an option, not watching one
 _FYERS_REMEMBER = 3.0  # seconds
 _FYERS_IN_USE = 10.0  # seconds. What was wanted this recently is asked for along with the rest.
 
@@ -137,7 +139,8 @@ class FyersPrices:
         self._wanted: dict[str, float] = {}  # when each symbol was last needed
 
     def _quotes(self, symbols: Sequence[str]) -> dict[str, float]:
-        """One call for everything that is being watched, however many strategies watch it.
+        """From the live feed if it has them, which costs no calls. Otherwise one call for
+        everything that is being watched, however many strategies watch it.
 
         Fyers limits calls by the minute and by the day, and one can ask for 50 symbols. So
         answers are used for a while, and what other strategies need is asked for with them.
@@ -149,13 +152,18 @@ class FyersPrices:
         self._wanted = {
             name: at for name, at in self._wanted.items() if now - at < _FYERS_IN_USE
         } | dict.fromkeys(symbols, now)
-        if missing := sorted(set(symbols) - self._saved.keys()):
+        streamed = live_quotes.read(
+            self._engine, symbols, self._clock(), watch=len(symbols) <= _MOST_WATCHED
+        ).quotes
+        prices = {name: _fyers_price(quote) for name, quote in streamed.items()}
+        left = set(symbols) - prices.keys()
+        if missing := sorted(left - self._saved.keys()):
             spare = -len(missing) % _FYERS_BATCH  # places left in the last call
-            others = sorted(self._wanted.keys() - set(symbols))
+            others = sorted(self._wanted.keys() - set(missing))
             asked = missing + others[:spare]
             found, at = self._ask(asked), time.monotonic()
             self._saved |= {name: (at, found.get(name)) for name in asked}
-        prices = {name: self._saved[name][1] for name in symbols}
+        prices |= {name: self._saved[name][1] for name in left}
         return {name: price for name, price in prices.items() if price is not None}
 
     def _ask(self, symbols: Sequence[str]) -> dict[str, float]:
@@ -167,7 +175,9 @@ class FyersPrices:
         try:
             for start in range(0, len(symbols), _FYERS_BATCH):
                 part = symbols[start : start + _FYERS_BATCH]
-                for symbol, quote in self._rest.quotes(login, part).items():
+                quotes = self._rest.quotes(login, part)
+                live_quotes.confirm(self._engine, quotes, self._clock())
+                for symbol, quote in quotes.items():
                     if (price := _fyers_price(quote)) is not None:
                         found[symbol] = price
         except FyersError as exc:

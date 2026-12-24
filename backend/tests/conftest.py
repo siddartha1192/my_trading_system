@@ -59,7 +59,8 @@ def engine(migrated: Engine) -> Engine:
                 " signals, signal_accounts, webhook_events, signal_trades, signal_results,"
                 " ai_settings, lab_strategies, lab_versions, lab_messages, lab_runs, lab_candles,"
                 " lab_live, exposure_snapshots, underlying_closes, copilot_settings,"
-                " copilot_chats, copilot_questions, copilot_drafts, simulator_loads, simulations"
+                " copilot_chats, copilot_questions, copilot_drafts, simulator_loads, simulations,"
+                " live_quotes"
                 " RESTART IDENTITY"
             )
         )
