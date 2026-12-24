@@ -10,6 +10,7 @@ One system for trading and analysis across Fyers, Zerodha, Kotak Neo and Delta E
 - **Order engine:** paper trading at live prices and Delta's testnet, with multi-leg orders, a queue that survives crashes, risk limits and a kill switch. Paper trading is tested on Delta's live prices. **Real testnet orders and Indian prices are not tested yet**, because both need your logins.
 - **Option backtesting:** a strategy builder, minute-by-minute replay with charges and slippage, and reports. BTC and ETH use Delta's real past prices. **Indian options are tested only against a simulated Fyers**, and need your login.
 - **Option simulator:** go back to any past minute, build a position from the option chain, and move the clock to see what happens. Tested on Delta's real past prices. **Indian options are tested only on simulated recordings.**
+- **Live strategy builder:** build a position from today's option chain with live bid and ask, see its payoff and Greeks move with the market, and trade it on paper or with real money. Tested on Delta's live prices. **Indian chains are tested only against a simulated Fyers.**
 - **TradingView alerts:** an alert opens, turns or closes a share, future, option or saved option strategy on one or more accounts. Tested through the web address on Delta's live prices, and against a simulated Fyers. **No alert from TradingView itself has been received yet.**
 - **Strategy lab with AI:** describe a strategy or paste one you have, test it, find its best inputs, and trade it on paper or live. Tests and paper trading ran on Delta's real prices, and on NSE shares, Nifty and Bank Nifty with a simulated Fyers. **The AI has only been tested against a simulated service**, because it needs your key.
 - **Risk reports:** what a market jump would cost now, Greeks, Value at Risk, how much of each limit is used, and a report for every day. Checked by calculating the same figures separately, on simulated NSE positions and on Delta's live prices. **No daily report has been compared with a real contract note yet.**
@@ -118,7 +119,8 @@ Then choose **New order**, add up to 8 contracts and press **Check order**. It s
 3. Read **What it does**. It lists the rules, what was assumed, and what could not be kept. Ask for changes in words, or edit the Python code. Each change is a new version.
 4. Choose a symbol, bars and a period, and press **Run the test**. Read **Can you trust it?** before the profit.
 5. Change the inputs and test again, or tick **Find the best inputs**. It tries many values, and then checks its choice on the last 30% of the period, which it had not used.
-6. On a test you like, press **Trade this on paper or live**, and choose accounts and sizes.
+6. Press **Paper trade**, on the strategy or on a test you like. This is the forward test: the same rules at live prices, with invented money. It needs no backtest.
+7. When you are convinced, press **Go live** and choose the broker account and size. The page first lists what the backtest, its checks and the paper trades say.
 
 You can skip steps 1 to 3 with an example or your own Python code.
 
@@ -144,18 +146,30 @@ You can skip steps 1 to 3 with an example or your own Python code.
 - **Moving to the next month.** On the last day of a future, from 14:45, a strategy or alert that holds it closes it and opens the next month's on the same side. If the new trade is not allowed at that moment, the old one is left to end.
 - **Delivery.** Futures and options on shares end in shares, not in money. From 15:00 on their last day the system closes them and opens no new ones, and tells you.
 
+## Build a strategy in the live market
+
+Open **Strategy builder**. It looks like the simulator, but shows the market as it is now. BTC and ETH work without a login. Indian chains need today's Fyers login.
+
+1. Press **B** or **S** beside an option, or add a ready-made strategy. A leg enters at the current ask or bid.
+2. Change lots, sides and entry prices, or switch legs off. Payoff, margin, Greeks and profit follow the market.
+3. Press **Trade on paper** or **Trade with real money**. The order opens with your legs filled in, and nothing is sent until you have checked it and press **Place order**.
+
+- **Turn into a strategy** writes the legs as rules, such as "two strikes out of the money", so that you can backtest them or let them trade every day. The simulator has the same button.
+- **Your legs are kept** in this browser when you leave the page.
+- **How often it updates:** about every 2 seconds for crypto. Indian chains update every 3 seconds with Fyers Prime and every 10 with Standard, to stay inside its limits.
+
 ## Practise in the option simulator
 
 Open **Simulator** and pick a day and time. BTC and ETH work without a login.
 
 1. Press **B** or **S** beside an option, or add a ready-made strategy such as an iron condor.
-2. Move the clock with the buttons, or press **Play**.
+2. Move the clock with the buttons, or press **Play**. At the end of a day it goes on with the next one.
 3. Close single positions, switch them on and off, change their lots, or add others at a later time.
 
 - **Payoff:** profit at expiry and now, breakevens, chance of profit, estimated margin and the usual range (σ). Move the date and volatility to see what they would do.
 - **Also shown:** Greeks, profit over time, the straddle price, and open interest with max pain on recorded days.
 - **No peeking.** Nothing from after the time shown is used.
-- **Prices are downloaded once.** The first look at a BTC day takes about 5 to 10 seconds. After that, moving the clock and changing positions downloads nothing.
+- **Prices are downloaded once.** The first look at a BTC day takes about 5 seconds. Meanwhile the next two days are fetched in the background, so that they open at once. Moving the clock and changing positions downloads nothing.
 - **Indian days** that this system recorded need no login and no download. Other days come from Fyers, with the same limits as [backtests](#backtest-an-option-strategy).
 - **Save** keeps a setup under a name.
 
@@ -180,12 +194,12 @@ Every order pays 1% slippage unless you change it. Indian tests use the lot size
 
 ## Let a strategy run by itself
 
-1. Add a paper account under **Trading → Accounts and limits**. If the strategy sells options without buying others as cover, allow that in the account's limits.
-2. Open the saved strategy under **Backtests** and press **Run it by itself**.
+1. Under **Backtests**, press **Paper trade** beside a strategy, or **Go live** for real money. The same buttons are on the strategy and on its tests.
+2. If you have no paper account yet, press **Create a paper account**. If the strategy sells options without buying others as cover, the account must allow that first.
 3. Choose the account and the most one trade may lose. **Check what it would do now** shows the options it would pick and every risk check.
-4. Press **Start**.
+4. Press **Start paper trading**, or tick the confirmation and press **Start with real money**.
 
-It then trades every day at its entry time. Follow it under **Trading → Running strategies**.
+It then trades every day at its entry time. Follow it under **Trading → Running strategies**, which lists these and the ones from the Strategy lab, split into real money and paper. **Go live** there takes a paper strategy on to a broker account.
 
 - **Same rules as the backtest.** One piece of code decides strikes, stops, trailing, re-entries and exits for both. The live version looks about once a second, the backtest once a minute.
 - **Late is not on time.** If the system is down, or prices are missing, for the 5 minutes after the entry time, that day is skipped and you are told why. A trade is never entered late.

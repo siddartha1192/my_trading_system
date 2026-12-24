@@ -1,12 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot } from "lucide-react";
+import type { ReactNode } from "react";
 import { Link, useParams } from "react-router";
 
-import { api, type AutoDay, type AutoLeg, type AutoRun, type Currency } from "../api";
+import {
+  api,
+  type AutoDay,
+  type AutoLeg,
+  type AutoRun,
+  type Currency,
+  type LabLive,
+} from "../api";
 import { formatDate, formatGain, formatMoney, formatTime, gainClass } from "../format";
 import { Back, Empty, Loading, Title, TradingNav } from "../ui";
 import { reasonName } from "./BacktestReport";
-import { LiveTag } from "./Signals";
+import { useAutoRuns } from "./Backtests";
+import { sideName, useLives } from "./Lab";
+import { LiveTag, PaperTag } from "./Signals";
 
 const DAY_STATE: Record<AutoDay["state"], string> = {
   entering: "Entering",
@@ -43,21 +53,108 @@ const clock = (iso: string | null) =>
       })
     : "–";
 
+/** Its container takes a few seconds to notice a strategy that was just started. */
+const isStarting = (run: AutoRun) => Date.now() - Date.parse(run.started_at) < 20_000;
+
 /** What a strategy is doing, in a few words. */
 function Status({ run }: { run: AutoRun }) {
   const open = run.today && UNFINISHED.includes(run.today.state);
   if (!run.is_on && !open) return <span className="muted">Stopped</span>;
+  if (!run.is_running && isStarting(run)) return <>Starting…</>;
   if (!run.is_running) return <span className="bad-text">Not being watched</span>;
   if (open) return <>{run.is_on ? "Trade open" : "Stopping after this trade"}</>;
   return <>Waiting for {run.enter_at}</>;
 }
 
+/** One strategy on one account, whichever way it was written. */
+interface Row {
+  key: string;
+  to: string;
+  name: string;
+  what: string;
+  account: string;
+  isLive: boolean;
+  isActive: boolean; // still takes trades, or holds one
+  status: ReactNode;
+  problem: string | null;
+  since: string;
+  open: string | null;
+  trades: number;
+  won: number;
+  net: string;
+  currency: Currency;
+  promote: string | null; // where paper goes on to real money
+}
+
+const optionRow = (run: AutoRun): Row => {
+  const open = run.today !== null && UNFINISHED.includes(run.today.state);
+  return {
+    key: `options-${run.id}`,
+    to: `/trading/strategies/${run.id}`,
+    name: run.name,
+    what: `Options on ${run.underlying}`,
+    account: run.account,
+    isLive: run.is_live,
+    isActive: run.is_on || open,
+    status: <Status run={run} />,
+    problem: run.problem,
+    since: run.started_at,
+    open: open && run.today ? run.today.net : null,
+    trades: run.trades,
+    won: run.won,
+    net: run.net,
+    currency: run.currency,
+    promote: run.is_live ? null : `/backtests/${run.strategy_id}/start?mode=live`,
+  };
+};
+
+const labRows = (live: LabLive): Row[] =>
+  live.signal.accounts.map((account) => {
+    const result = live.results.find((item) => item.account_id === account.account_id);
+    const holds = live.signal.held.length > 0;
+    return {
+      key: `lab-${live.signal.id}-${account.account_id}`,
+      to: `/lab/live/${live.signal.id}`,
+      name: live.signal.name,
+      what: `${live.symbol}, ${live.settings.timeframe} bars`,
+      account: account.account,
+      isLive: account.is_live,
+      isActive: live.signal.is_on || holds,
+      status: !live.signal.is_on ? (
+        <span className="muted">{holds ? "Stopping after this trade" : "Stopped"}</span>
+      ) : holds ? (
+        sideName(live.held?.side ?? null)
+      ) : (
+        "Waiting for a signal"
+      ),
+      problem: live.problem,
+      since: live.started_at,
+      open: result && Number(result.open_net) ? result.open_net : null,
+      trades: result?.trades ?? 0,
+      won: result?.won ?? 0,
+      net: result?.net ?? "0",
+      currency: account.currency,
+      promote: account.is_live
+        ? null
+        : live.test
+          ? `/lab/${live.strategy_id}/trade?mode=live&run=${live.test.run_id}`
+          : `/lab/live/${live.signal.id}`,
+    };
+  });
+
 export function AutoRuns() {
-  const runs = useQuery({ queryKey: ["autoruns"], queryFn: api.autoRuns, refetchInterval: 3_000 });
-  if (runs.isError && !runs.data) {
-    return <p className="notice bad">Running strategies are unavailable. {runs.error.message}</p>;
+  const runs = useAutoRuns();
+  const lives = useLives();
+  const problem = runs.error ?? lives.error;
+  if (problem && !(runs.data && lives.data)) {
+    return <p className="notice bad">Running strategies are unavailable. {problem.message}</p>;
   }
-  if (!runs.data) return <Loading />;
+  if (!runs.data || !lives.data) return <Loading />;
+  const rows = [...runs.data.map(optionRow), ...lives.data.flatMap(labRows)].sort((a, b) =>
+    a.since < b.since ? 1 : -1,
+  );
+  const active = rows.filter((row) => row.isActive);
+  const stopped = rows.filter((row) => !row.isActive);
   return (
     <>
       <div className="heading">
@@ -66,67 +163,114 @@ export function AutoRuns() {
       </div>
       <p className="muted">
         These trade by themselves. Their orders pass the same risk checks and kill switch as yours.
-        Strategies that a TradingView alert started are shown with{" "}
-        <Link to="/signals">their signal</Link>.
+        Strategies that follow a TradingView alert are under <Link to="/signals">TradingView</Link>.
       </p>
-      {runs.data.length === 0 ? (
+      {rows.length === 0 ? (
         <Empty
           icon={Bot}
           title="No strategy is running"
           actions={
-            <Link to="/backtests" className="button">
-              Choose a strategy
-            </Link>
+            <>
+              <Link to="/lab" className="button">
+                Strategy lab
+              </Link>
+              <Link to="/backtests" className="button quiet">
+                Option strategies
+              </Link>
+            </>
           }
         >
-          Open a saved strategy under Backtests and choose “Run it by itself”.
+          Choose a strategy, then “Paper trade” to test it at live prices, or “Go live” for real
+          money.
         </Empty>
       ) : (
-        <div className="scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Strategy</th>
-                <th>Account</th>
-                <th>Now</th>
-                <th className="number">Latest trade</th>
-                <th className="number">Closed trades</th>
-                <th className="number">Result after charges</th>
-              </tr>
-            </thead>
-            <tbody>
-              {runs.data.map((run) => (
-                <tr key={run.id}>
-                  <td>
-                    <Link to={`/trading/strategies/${run.id}`}>{run.name}</Link>
-                  </td>
-                  <td>
-                    {run.account} {run.is_live && <LiveTag />}
-                  </td>
-                  <td>
-                    <Status run={run} />
-                    {run.problem && <div className="bad-text small">{run.problem}</div>}
-                  </td>
-                  <td className="number">
-                    {run.today && run.today.state !== "skipped" ? (
-                      <Gain value={run.today.net} currency={run.currency} />
-                    ) : run.today ? (
-                      <span className="muted">No trade</span>
-                    ) : (
-                      "–"
-                    )}
-                  </td>
-                  <td className="number">{run.trades}</td>
-                  <td className="number">
-                    {run.trades ? <Gain value={run.net} currency={run.currency} /> : "–"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <>
+          <section>
+            <h2>Real money</h2>
+            <Rows
+              rows={active.filter((row) => row.isLive)}
+              none="No strategy trades real money now."
+            />
+          </section>
+          <section>
+            <h2>Paper trading (forward tests)</h2>
+            <Rows
+              rows={active.filter((row) => !row.isLive)}
+              none="No strategy is on paper now."
+            />
+          </section>
+          {stopped.length > 0 && (
+            <details>
+              <summary>Stopped ({stopped.length})</summary>
+              <div style={{ marginTop: "0.75rem" }}>
+                <Rows rows={stopped} none="" />
+              </div>
+            </details>
+          )}
+        </>
       )}
     </>
+  );
+}
+
+function Rows({ rows, none }: { rows: Row[]; none: string }) {
+  if (rows.length === 0) return <p className="muted">{none}</p>;
+  const promotes = rows.some((row) => row.promote);
+  return (
+    <div className="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Strategy</th>
+            <th>Account</th>
+            <th>Now</th>
+            <th className="number">Open trade</th>
+            <th className="number">Closed trades</th>
+            <th className="number">Gained</th>
+            <th className="number">Result after charges</th>
+            {promotes && <th aria-label="Next step" />}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.key}>
+              <td>
+                <Link to={row.to}>{row.name}</Link>
+                <div className="muted small">
+                  {row.what}, since {formatTime(row.since)}
+                </div>
+              </td>
+              <td>
+                {row.account} {row.isLive ? <LiveTag /> : <PaperTag />}
+              </td>
+              <td>
+                {row.status}
+                {row.problem && <div className="bad-text small">{row.problem}</div>}
+              </td>
+              <td className="number">
+                {row.open === null ? "–" : <Gain value={row.open} currency={row.currency} />}
+              </td>
+              <td className="number">{row.trades}</td>
+              <td className="number">
+                {row.trades ? `${((row.won / row.trades) * 100).toFixed(0)}%` : "–"}
+              </td>
+              <td className="number">
+                {row.trades ? <Gain value={row.net} currency={row.currency} /> : "–"}
+              </td>
+              {promotes && (
+                <td className="actions">
+                  {row.promote && (
+                    <Link className="button quiet" to={row.promote}>
+                      Go live
+                    </Link>
+                  )}
+                </td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -163,11 +307,11 @@ export function AutoRunPage() {
       )}
       <Title>{run.data.name}</Title>
       <p className="muted">
-        {run.data.is_live && <LiveTag />} On {run.data.account} since {formatTime(run.data.started_at)}. Each trade may lose at most{" "}
+        {run.data.is_live ? <LiveTag /> : <PaperTag />} On {run.data.account} since {formatTime(run.data.started_at)}. Each trade may lose at most{" "}
         {formatMoney(run.data.max_loss, currency)}.{" "}
         <Link to={`/backtests/${run.data.strategy_id}`}>See its rules and tests</Link>
       </p>
-      {(run.data.is_on || open.length > 0) && !run.data.is_running && (
+      {(run.data.is_on || open.length > 0) && !run.data.is_running && !isStarting(run.data) && (
         <p className="notice bad">
           Nothing is watching this strategy, so its stops and exits are not followed. Check that the
           strategy-runner container is running.
@@ -202,6 +346,14 @@ export function AutoRunPage() {
           >
             Stop and close the open trade
           </button>
+        )}
+        {!run.data.is_live && !run.data.signal_id && (
+          <Link
+            className="button quiet"
+            to={`/backtests/${run.data.strategy_id}/start?mode=live`}
+          >
+            Go live with real money
+          </Link>
         )}
       </div>
       {run.data.is_on && open.length > 0 && (

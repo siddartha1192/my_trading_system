@@ -144,7 +144,7 @@ def test_stopping_can_also_close_the_trade(market: Market, client: TestClient, d
     market.go(steps=3)
     shown = client.get(f"/api/autoruns/{run.id}").json()
     assert (shown["today"]["state"], shown["today"]["reason"]) == ("done", "Closed by hand")
-    assert (shown["trades"], Decimal(shown["net"])) == (1, Decimal("-0.4"))
+    assert (shown["trades"], shown["won"], Decimal(shown["net"])) == (1, 0, Decimal("-0.4"))
 
 
 # Prices

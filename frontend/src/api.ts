@@ -83,7 +83,13 @@ export interface StrategyDefinition {
 export type Currency = "INR" | "USD";
 
 export interface SimulatorOptions {
-  underlyings: { key: string; market: Market; currency: Currency; first_day: string }[];
+  underlyings: {
+    key: string;
+    market: Market;
+    currency: Currency;
+    first_day: string;
+    last_day: string; // the latest day that is over
+  }[];
   last_day: string;
   fyers: "none" | "standard" | "prime";
 }
@@ -124,6 +130,10 @@ export interface ChainOption {
   delta: number | null;
   oi: number | null;
   oi_change: number | null;
+  // Only on live chains
+  instrument_id?: number;
+  bid?: number | null;
+  ask?: number | null;
 }
 
 export interface SimulatorChain {
@@ -203,6 +213,45 @@ export interface SimulatorView {
 export type SimulatorAnswer =
   | { state: "ready"; view: SimulatorView }
   | { state: "loading" | "failed"; progress: number; doing: string | null; error: string | null };
+
+export interface PreparedDays {
+  days: { day: string; state: "ready" | "loading" | "failed" | "skipped"; progress: number }[];
+  last: boolean; // there is no day after these
+}
+
+/** The strategy builder: the same screen, at this moment */
+export interface PlannedLeg {
+  id: string;
+  expiry: string;
+  strike: number;
+  kind: OptionKind;
+  side: "buy" | "sell";
+  lots: number;
+  entry: number | null; // null: what an order would pay or get now
+  counts: boolean;
+}
+
+export interface BuilderAsk {
+  underlying: string;
+  expiry: string | null;
+  legs: PlannedLeg[];
+  around: number;
+  vol_shift: number;
+  target_at: string | null;
+}
+
+export interface LiveView extends SimulatorView {
+  positions: (SeenPosition & {
+    instrument_id?: number;
+    bid?: number | null;
+    ask?: number | null;
+  })[];
+  change_pct: number | null;
+  is_open: boolean;
+  refresh_seconds: number;
+}
+
+export type BuilderAnswer = { state: "ready"; view: LiveView } | { state: "failed"; error: string };
 
 export interface SavedSimulation {
   id: number;
@@ -492,6 +541,7 @@ export interface AutoRun {
   started_at: string;
   stopped_at: string | null;
   trades: number;
+  won: number;
   net: string;
   today: AutoDay | null;
 }
@@ -1325,6 +1375,24 @@ export interface LabLive {
   held: { side: number; price: number; since: string } | null;
   waiting: { long_at?: number; short_at?: number } | null;
   problem: string | null;
+  version_id: number;
+  started_at: string;
+  /** What it made on each account since it was started, after charges */
+  results: {
+    account_id: number;
+    trades: number;
+    won: number;
+    net: string;
+    open_net: string;
+    fees: string;
+  }[];
+  /** The backtest of exactly this version and these settings */
+  test: {
+    run_id: number;
+    trades: number;
+    win_rate: number | null;
+    return_pct: number | null;
+  } | null;
 }
 
 /** The AI co-pilot */
@@ -1487,6 +1555,11 @@ export const api = {
   simulatorOptions: () => request<SimulatorOptions>("/simulator/options"),
   simulatorView: (ask: SimulatorAsk, again: boolean) =>
     send<SimulatorAnswer>("POST", "/simulator/view", { ...ask, again }),
+  prepareSimulator: (ask: { setup: SimulatorSetup; around: number }) =>
+    send<PreparedDays>("POST", "/simulator/prepare", ask),
+  builderOptions: () =>
+    request<{ key: string; market: Market; currency: Currency }[]>("/builder/options"),
+  builderView: (ask: BuilderAsk) => send<BuilderAnswer>("POST", "/builder/view", ask),
   simulations: () => request<SavedSimulation[]>("/simulator/saved"),
   createSimulation: (name: string, setup: SimulatorSetup) =>
     send<{ id: number }>("POST", "/simulator/saved", { name, setup }),

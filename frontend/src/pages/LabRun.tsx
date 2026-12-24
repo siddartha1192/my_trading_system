@@ -28,6 +28,7 @@ import { Back, Loading, Title } from "../ui";
 import { Ask } from "./Copilot";
 import { Gain, Groups, money, Months, percent, ratio, Tile } from "./BacktestReport";
 import { GainBar, LineChart } from "./charts";
+import { TradeLinks } from "./Deploy";
 import { LabForm } from "./LabForm";
 
 const REASONS: Record<string, string> = {
@@ -190,9 +191,10 @@ function Report({ run, report }: { run: Run; report: LabReport }) {
         </Tile>
       </section>
       <div className="row" style={{ marginBottom: "2rem", alignItems: "center" }}>
-        <Link className="button" to={`/lab/runs/${run.id}/live`}>
-          Trade this on paper or live
-        </Link>
+        <TradeLinks to={(mode) => `/lab/${run.strategy_id}/trade?mode=${mode}&run=${run.id}`} />
+        <span className="muted small">
+          Paper trading is the forward test: the same rules at live prices, with invented money.
+        </span>
       </div>
       <Checks checks={report.checks} />
       {report.notes.length > 0 && (

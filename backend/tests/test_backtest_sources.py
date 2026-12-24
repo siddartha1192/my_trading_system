@@ -14,7 +14,7 @@ from tests.conftest import fixture_for
 from trading.backtest import sources
 from trading.backtest.definition import Leg, Period, Strategy, Strike, Underlying
 from trading.backtest.engine import Backtest
-from trading.backtest.history import History, HistoryError, NotSaved, midnight
+from trading.backtest.history import History, HistoryError, NotSaved, day_of, midnight
 from trading.backtest.sources import DeltaSource, FyersSource
 from trading.core.crypto import encrypt
 from trading.fyers import connection
@@ -44,6 +44,60 @@ def product(kind: str, strike: int, **more: Any) -> dict[str, Any]:
 
 def delta(reply: Any) -> DeltaSource:
     return DeltaSource(httpx.Client(transport=httpx.MockTransport(reply)), pause=0)
+
+
+def test_delta_calls_may_go_out_together_but_not_too_many(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = {"now": 100.0}
+    sent: list[float] = []
+    limited = {"left": 0}
+
+    def reply(_: httpx.Request) -> httpx.Response:
+        sent.append(clock["now"])
+        if limited["left"]:
+            limited["left"] -= 1
+            return httpx.Response(429, json={}, headers={"x-rate-limit-reset": "60000"})
+        return httpx.Response(200, json={"success": True, "result": []})
+
+    def sleep(seconds: float) -> None:
+        clock["now"] += seconds
+
+    monkeypatch.setattr("trading.backtest.sources.time.monotonic", lambda: clock["now"])
+    monkeypatch.setattr("trading.backtest.sources.time.sleep", sleep)
+    client = httpx.Client(transport=httpx.MockTransport(reply))
+    source = DeltaSource(client, pause=0.1, burst=5)
+
+    def ask(times: int) -> list[float]:
+        sent.clear()
+        for _ in range(times):
+            source.fetch("X", date(2026, 12, 1), date(2026, 12, 1), None)
+        return [round(at - 100, 3) for at in sent]
+
+    assert ask(7) == [0, 0, 0, 0, 0, 0.1, 0.2]
+    clock["now"] += 0.2  # two more may go out early by now
+    assert ask(3) == [0.4, 0.4, 0.5]
+    # After Delta says no, nothing is sent until it allows it, and then one by one.
+    clock["now"] = 200.0
+    limited["left"] = 1
+    assert ask(3) == [100, 160, 160.1, 160.2]
+
+
+def test_delta_reads_the_next_day_along() -> None:
+    asked = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        start, end = (int(request.url.params[name]) // 60 for name in ("start", "end"))
+        asked.append((day_of(start), day_of(end)))
+        return httpx.Response(200, json={"success": True, "result": []})
+
+    client = httpx.Client(transport=httpx.MockTransport(reply))
+    source = DeltaSource(client, pause=0, ahead=1)
+    first, second = date(2026, 12, 1), date(2026, 12, 2)
+    assert list(source.fetch("X", first, first, date(2026, 12, 9))) == [first, second]
+    assert list(source.fetch("X", first, first, first)) == [first]  # it expires that day
+    assert list(DeltaSource(client, pause=0).fetch("X", first, first, None)) == [first]
+    assert asked == [(first, second), (first, first), (first, first)]
 
 
 def test_delta_contracts() -> None:

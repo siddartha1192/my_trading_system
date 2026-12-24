@@ -57,8 +57,15 @@ class DeltaSource:
     name = "delta"
     threads = 16  # contract lists take seconds each. The pause limits the total.
 
-    def __init__(self, client: httpx.Client, pause: float = 0.1) -> None:
+    def __init__(
+        self, client: httpx.Client, pause: float = 0.1, *, burst: int = 1, ahead: int = 0
+    ) -> None:
+        """`burst` is how many calls may go out at once after a quiet time, so that a screen
+        does not wait for each of them. `ahead` is how many days more than asked for to read,
+        up to the one that the same call can hold: it costs nothing extra.
+        """
         self._client = client
+        self._burst, self._ahead = burst, ahead
         # Delta allows 20,000 points in 5 minutes from one address, and each of these calls
         # costs 3. This uses at most half, because live orders need the same allowance.
         self._pause = pause
@@ -74,8 +81,9 @@ class DeltaSource:
     def _wait_for_turn(self) -> None:
         with self._lock:
             now = time.monotonic()
-            at = max(now, self._next_at)
-            self._next_at = at + self._pause
+            # When a call may go out if none went out early. The burst is how early it may be.
+            self._next_at = max(now, self._next_at) + self._pause
+            at = self._next_at - self._pause * self._burst
         time.sleep(max(at - now, 0))
 
     def _get(self, path: str, query: dict[str, Any]) -> Any:
@@ -92,7 +100,9 @@ class DeltaSource:
             if response.status_code == 429:
                 wait = float(response.headers.get("x-rate-limit-reset", 10_000)) / 1000
                 with self._lock:
-                    self._next_at = max(self._next_at, time.monotonic() + min(wait, 300))
+                    # No burst after this either.
+                    until = time.monotonic() + min(wait, 300) + self._pause * (self._burst - 1)
+                    self._next_at = max(self._next_at, until)
                 problem = "too many requests"
                 continue
             if response.status_code == 200 and isinstance(body, dict) and body.get("success"):
@@ -151,7 +161,9 @@ class DeltaSource:
     def fetch(
         self, symbol: str, first: date, last: date, expiry: date | None
     ) -> dict[date, DayPrices]:
+        last = max(last, first + timedelta(days=self._ahead))
         last = min(last, first + timedelta(days=1))  # a reply holds 4,000 minutes at most
+        last = max(first, min(last, expiry or last))
         start = midnight(first)
         end = midnight(last) + 24 * 60 - 1
         body = self._get(

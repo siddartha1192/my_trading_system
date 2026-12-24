@@ -9,14 +9,16 @@ from typing import Any
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, insert, select, update
+from sqlalchemy import Engine, delete, insert, select, update
 from sqlalchemy.orm import Session
 
 from tests.test_api import sign_in
 from tests.test_backtest import FakeSource, flat
 from trading.backtest.definition import Underlying
-from trading.backtest.history import DayPrices, HistoryError, from_minute, midnight
+from trading.backtest.history import DayPrices, HistoryError, Stopped, from_minute, midnight
+from trading.core.config import IST
 from trading.instruments.models import ContractSpec, Instrument
+from trading.market_data.calendar import is_trading_day
 from trading.market_data.models import OptionSnapshot
 from trading.risk.options import value
 from trading.simulator import maths
@@ -156,6 +158,123 @@ def test_a_download_that_was_cut_off_is_done_again(ask: Ask, db: Session, engine
         db.commit()
         loader.recover()
         assert db.scalar(select(SimulatorLoad.status)) == status
+
+
+# Days that are prepared
+
+
+def prepare(client: TestClient, day: date = MONDAY, underlying: str = "BTC", **more: Any) -> Any:
+    setup = {"underlying": underlying, "at": at("10:00", day), "expiry": None, "positions": []}
+    reply = client.post("/api/simulator/prepare", json={"setup": setup, **more})
+    assert reply.status_code == 200, reply.text
+    return reply.json()
+
+
+def test_the_next_days_are_there_before_the_clock_is(
+    ask: Ask, client: TestClient, engine: Engine, source: FakeSource
+) -> None:
+    ask(at("10:00"))
+    loader = Loader(engine, lambda *_: source)
+    seen = []
+    while True:
+        states = [(day["day"][-2:], day["state"]) for day in prepare(client)["days"]]
+        seen.append(states)
+        if not loader.step(threading.Event()):
+            break
+    # First the evening of this day, whose contracts are others. Then the days after it, one by
+    # one, because only prices tell on which day the exchange was open next.
+    assert seen[0] == [("14", "loading")]
+    assert seen[1] == [("15", "loading")]
+    assert [("15", "ready"), ("16", "loading")] in seen
+    assert seen[-1] == [("15", "ready"), ("16", "ready")]
+    calls = len(source.asked)
+    assert ask(at("18:00"), load=False)["state"] == "ready"
+    for day in (15, 16):
+        for clock in ("00:01", "09:15", "18:00"):
+            view = ask(at(clock, date(2026, 12, day)), load=False, step=1)
+            assert (view["state"], view["view"]["day"]) == ("ready", f"2026-12-{day}")
+    assert len(source.asked) == calls
+
+
+def test_nothing_is_prepared_after_the_last_day(client: TestClient, ask: Ask) -> None:
+    yesterday = datetime.now(IST).date() - timedelta(days=1)
+    found = prepare(client, yesterday)
+    assert ([day["day"] for day in found["days"]], found["last"]) == ([str(yesterday)], True)
+
+
+def test_what_the_user_waits_for_comes_first(
+    ask: Ask, client: TestClient, db: Session, engine: Engine, source: FakeSource
+) -> None:
+    ask(at("10:00"))
+    prepare(client)
+    friday = date(2026, 12, 18)
+
+    def first_need() -> str | None:
+        return db.scalar(select(SimulatorLoad.need["day"].as_string()).limit(1).where(
+            SimulatorLoad.status == "done"
+        ).order_by(SimulatorLoad.finished_at.desc()))  # fmt: skip
+
+    ask(at("10:00", friday), load=False)
+    db.execute(  # even if it was asked for before
+        update(SimulatorLoad)
+        .where(SimulatorLoad.is_background.is_(False))
+        .values(asked_at=SimulatorLoad.asked_at - timedelta(seconds=5))
+    )
+    db.commit()
+    assert Loader(engine, lambda *_: source).step(threading.Event())
+    assert first_need() == str(friday)
+
+
+def test_preparing_makes_way(
+    ask: Ask, client: TestClient, db: Session, engine: Engine, source: FakeSource
+) -> None:
+    ask(at("10:00"))
+    prepare(client)
+    background = SimulatorLoad.is_background
+    db.execute(update(SimulatorLoad).where(background).values(status="running"))
+    db.commit()
+    ask(at("10:00", date(2026, 12, 18)), load=False)
+    assert db.scalar(select(SimulatorLoad.cancel_requested).where(background))
+    # It starts again later, and is not stopped at once by the old request.
+    db.execute(update(SimulatorLoad).where(background).values(status="waiting"))
+    db.execute(delete(SimulatorLoad).where(~background))
+    db.commit()
+
+    fetch = source.fetch
+
+    def stopped(*given: Any) -> Any:
+        raise Stopped
+
+    source.fetch = stopped  # type: ignore[method-assign]
+    loader = Loader(engine, lambda *_: source)
+    assert loader.step(threading.Event())
+    row = db.execute(select(SimulatorLoad.status, SimulatorLoad.cancel_requested)).one()
+    assert tuple(row) == ("waiting", False)
+    source.fetch = fetch  # type: ignore[method-assign]
+    assert loader.step(threading.Event())
+    assert ask(at("18:00"), load=False)["state"] == "ready"
+
+
+def test_a_failure_nobody_saw_is_tried_again(
+    ask: Ask, client: TestClient, engine: Engine, source: FakeSource
+) -> None:
+    ask(at("10:00"))
+
+    def refuse(*_: Any) -> Any:
+        raise HistoryError("Not today")
+
+    fetch, source.fetch = source.fetch, refuse  # type: ignore[method-assign]
+    prepare(client)
+    assert Loader(engine, lambda *_: source).step(threading.Event())
+    assert prepare(client)["days"][0]["state"] == "failed"
+    source.fetch = fetch  # type: ignore[method-assign]
+    assert ask(at("18:00"))["day"] == str(MONDAY)
+
+
+def test_a_small_daily_limit_is_left_to_the_user(ask: Ask, client: TestClient, db: Session) -> None:
+    """Nifty needs Fyers, and only its Prime plan has calls to spare."""
+    assert prepare(client, underlying="NIFTY")["days"][0]["state"] == "skipped"
+    assert db.scalars(select(SimulatorLoad)).all() == []
 
 
 # What is shown
@@ -387,6 +506,12 @@ def test_options(ask: Ask, client: TestClient) -> None:
     found = client.get("/api/simulator/options").json()
     assert found["fyers"] == "none"
     assert {item["key"] for item in found["underlyings"]} == {str(item) for item in Underlying}
+    # The last day that can be shown: Delta never closes, and the exchanges do on a Sunday.
+    today = datetime.now(IST).date()
+    last = {item["market"]: date.fromisoformat(item["last_day"]) for item in found["underlyings"]}
+    assert last["crypto"] == today - timedelta(days=1)
+    assert last["india"] < today
+    assert is_trading_day(last["india"])
 
 
 # Sums

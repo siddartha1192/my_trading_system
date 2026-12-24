@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, DateTime, Identity, SmallInteger, String, func
+from sqlalchemy import BigInteger, DateTime, Identity, SmallInteger, String, false, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -25,6 +25,8 @@ class SimulatorLoad(Base):
     doing: Mapped[str | None] = mapped_column(String(200))
     attempts: Mapped[int] = mapped_column(SmallInteger, default=0)
     cancel_requested: Mapped[bool] = mapped_column(default=False)
+    # Nobody waits for it yet: it is the day after the one on the screen.
+    is_background: Mapped[bool] = mapped_column(default=False, server_default=false())
     error: Mapped[str | None]
     asked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

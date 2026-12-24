@@ -12,13 +12,21 @@ from sqlalchemy.exc import IntegrityError
 
 from trading.api.deps import CurrentUser, Db
 from trading.backtest.definition import MINUTES_A_DAY, Underlying
-from trading.backtest.history import HistoryError, NotSaved, day_of, midnight, to_minute
+from trading.backtest.history import (
+    HistoryError,
+    NotSaved,
+    day_of,
+    from_minute,
+    midnight,
+    to_minute,
+)
 from trading.backtest.rules import CRYPTO_EXPIRES, INDIA_EXPIRES
 from trading.core.audit import record
 from trading.core.config import IST
 from trading.core.db import get_engine
 from trading.fyers import connection
 from trading.instruments.models import Market
+from trading.market_data.calendar import last_trading_day
 from trading.simulator import view
 from trading.simulator.models import Simulation
 from trading.simulator.service import Desk, make_source, request_load
@@ -41,6 +49,7 @@ class UnderlyingOut(BaseModel):
     market: Market
     currency: str
     first_day: date
+    last_day: date  # the latest day that is over
 
 
 class OptionsOut(BaseModel):
@@ -104,6 +113,25 @@ class ViewIn(_Strict):
     again: bool = False  # try a failed download once more
 
 
+class PrepareIn(_Strict):
+    """The screen the user is looking at."""
+
+    setup: Setup
+    around: int = Field(default=8, ge=1, le=60)
+    days: int = Field(default=2, ge=1, le=3)
+
+
+class NextDay(BaseModel):
+    day: date
+    state: Literal["ready", "loading", "failed", "skipped"]
+    progress: int = 0
+
+
+class PrepareOut(BaseModel):
+    days: list[NextDay]
+    last: bool  # there is no day after these
+
+
 class Loading(BaseModel):
     state: Literal["loading", "failed"]
     progress: int = 0
@@ -135,6 +163,8 @@ def options(db: Db) -> OptionsOut:
     login, saved = connection.current_login(db, datetime.now(UTC)), connection.get(db)
     plan: Any = saved.plan if login and saved else "none"
 
+    today = datetime.now(IST).date()
+
     def first_day(underlying: Underlying) -> date:
         india = _FIRST_SENSEX if underlying == Underlying.SENSEX else _FIRST_INDIA
         return _FIRST.get(underlying, india)
@@ -142,13 +172,24 @@ def options(db: Db) -> OptionsOut:
     return OptionsOut(
         underlyings=[
             UnderlyingOut(
-                key=item, market=item.market, currency=item.currency, first_day=first_day(item)
+                key=item,
+                market=item.market,
+                currency=item.currency,
+                first_day=first_day(item),
+                last_day=_last_day(item, today),
             )
             for item in Underlying
         ],
-        last_day=datetime.now(IST).date() - timedelta(days=1),
+        last_day=today - timedelta(days=1),
         fyers=plan,
     )
+
+
+def _last_day(underlying: Underlying, today: date) -> date:
+    """The latest day that is over and had trading."""
+    if underlying.market == Market.CRYPTO:
+        return today - timedelta(days=1)
+    return last_trading_day(today)
 
 
 def _need(body: ViewIn) -> tuple[Need, list[view.Position]]:
@@ -215,6 +256,63 @@ def show(db: Db, body: ViewIn) -> Ready | Loading:
     except HistoryError as exc:
         return Loading(state="failed", error=str(exc))
     return Ready(view=_draw(scene, body, positions))
+
+
+@router.post("/prepare")
+def prepare(db: Db, body: PrepareIn) -> PrepareOut:
+    """Get the days after the one on the screen, before the clock reaches them.
+
+    The dashboard asks again until they are ready. They are found one after the other, because
+    only the prices tell on which day the exchange was open next.
+    """
+    end = _last_day(body.setup.underlying, datetime.now(IST).date())
+    day, days = day_of(to_minute(body.setup.at)), list[NextDay]()
+    if (rest := _prepare_day(db, body, day)) is not None and rest.state != "ready":
+        return PrepareOut(days=[rest], last=day >= end)  # the evening of this day
+    while len(days) < body.days and day < end:
+        found = _prepare_day(db, body, day + timedelta(days=1))
+        if found is None:
+            break
+        day = found.day
+        days.append(found)
+        if found.state != "ready":
+            break
+    return PrepareOut(days=days, last=day >= end)
+
+
+def _prepare_day(db: Db, body: PrepareIn, day: date) -> NextDay | None:
+    """None if the positions cannot be followed that far."""
+    moments = [midnight(day)]
+    if body.setup.underlying.market == Market.CRYPTO:
+        # Trading goes on after the contracts of the day have expired, with other contracts.
+        moments.append(midnight(day) + CRYPTO_EXPIRES)
+    for minute in moments:
+        setup = body.setup.model_copy(update={"at": from_minute(minute)})
+        try:
+            need, _ = _need(ViewIn(setup=setup, step=1, around=body.around))
+        except HTTPException:
+            return None
+        try:
+            day = desk().scene(need).day
+        except NotSaved:
+            return _queue(db, need)
+        except HistoryError:
+            return NextDay(day=day, state="failed")
+    return NextDay(day=day, state="ready")
+
+
+def _queue(db: Db, need: Need) -> NextDay:
+    if need.underlying.market == Market.INDIA:
+        # Without Prime, Fyers gives past options only a few times a day. The user decides
+        # what those are used for.
+        saved = connection.get(db)
+        prime = saved is not None and saved.plan == "prime"
+        if not prime or connection.current_login(db, datetime.now(UTC)) is None:
+            return NextDay(day=need.day, state="skipped")
+    load = request_load(db, need, background=True)
+    if load.status == "failed":
+        return NextDay(day=need.day, state="failed")
+    return NextDay(day=need.day, state="loading", progress=load.progress)
 
 
 def _draw(scene: Scene, body: ViewIn, positions: list[view.Position]) -> dict[str, Any]:
