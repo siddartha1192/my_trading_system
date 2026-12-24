@@ -96,6 +96,7 @@ class RunOut(BaseModel):
     name: str
     underlying: str
     enter_at: str
+    enter_until: str | None  # it waits for a signal between the two
     is_on: bool
     is_running: bool  # the process that trades it is alive
     is_outdated: bool  # the strategy was edited after this was started
@@ -239,6 +240,7 @@ def _describe(db: Session, runs: list[AutoRun]) -> list[RunOut]:
             name=run.name,
             underlying=run.definition["underlying"],
             enter_at=run.definition["enter_at"][:5],
+            enter_until=(run.definition.get("signal") or {}).get("until", "")[:5] or None,
             is_on=run.is_on,
             is_running=run.seen_at is not None
             and (now - run.seen_at).total_seconds() < _SILENT_AFTER,

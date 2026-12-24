@@ -7,6 +7,7 @@ import {
   type BacktestOptions,
   type BacktestPeriod,
   type BacktestRun,
+  type OiSignal,
   type SavedStrategy,
   type StrategyDefinition,
   type StrategyLeg,
@@ -83,7 +84,7 @@ export function StrategyEditor() {
       key={id}
       options={options.data}
       start={start}
-      name={saved.data?.name ?? (template ? `${on.key} ${template.name.toLowerCase()}` : (given?.name ?? ""))}
+      name={saved.data?.name ?? (template ? `${on.key} ${template.name.replace(/^[A-Z](?=[a-z])/, (letter) => letter.toLowerCase())}` : (given?.name ?? ""))}
       notes={id === "new" ? given?.notes : undefined}
       saved={saved.data}
       runs={saved.data?.runs ?? []}
@@ -271,7 +272,31 @@ function Editor({
           <h2>When to trade</h2>
           <div className="fields">
             <label>
-              Enter at (India time)
+              Enter
+              <select
+                value={draft.signal?.setup ?? "time"}
+                onChange={(event) => {
+                  const setup = event.target.value;
+                  change({
+                    signal:
+                      setup === "time"
+                        ? undefined
+                        : {
+                            ...(draft.signal ?? {
+                              until: "14:00", lookback: 15, strikes: 6, min_score: 60,
+                            }),
+                            setup: setup as OiSignal["setup"],
+                          },
+                  });
+                }}
+              >
+                <option value="time">At a fixed time</option>
+                <option value="wall">When a wall of open interest breaks</option>
+                <option value="flow">When open interest and price agree</option>
+              </select>
+            </label>
+            <label>
+              {draft.signal ? "Look from" : "Enter at"} (India time)
               <input
                 type="time"
                 required
@@ -279,6 +304,14 @@ function Editor({
                 onChange={(event) => change({ enter_at: event.target.value })}
               />
             </label>
+            {draft.signal && (
+              <SignalFields
+                signal={draft.signal}
+                onChange={(part) =>
+                  change({ signal: { ...(draft.signal as OiSignal), ...part } })
+                }
+              />
+            )}
             <label>
               Close
               <select
@@ -320,6 +353,13 @@ function Editor({
               />
             </label>
           </div>
+          {draft.signal && (
+            <p className="muted small">
+              Write the legs for a rising market. When the signal points down, calls and puts change
+              places. It enters at most once a day, at the first signal, and on many days not at all.{" "}
+              <Link to="/open-interest">See the signal on the Open interest page.</Link>
+            </p>
+          )}
           <fieldset className="days">
             <legend className="muted small">On these days</legend>
             {WEEKDAYS.map((day, index) => (
@@ -510,6 +550,65 @@ function Progress({ saved }: { saved: SavedStrategy }) {
         <TradeLinks to={start} />
         <span className="muted small">They use the rules as they were last saved.</span>
       </p>
+    </>
+  );
+}
+
+function SignalFields({
+  signal,
+  onChange,
+}: {
+  signal: OiSignal;
+  onChange: (part: Partial<OiSignal>) => void;
+}) {
+  return (
+    <>
+      <label>
+        Last entry (India time)
+        <input
+          type="time"
+          required
+          value={signal.until.slice(0, 5)}
+          onChange={(event) => onChange({ until: event.target.value })}
+        />
+      </label>
+      <label>
+        Score needed, 30 to 95
+        <NumberField
+          value={signal.min_score}
+          least={30}
+          most={95}
+          whole
+          required
+          onChange={(value) => onChange({ min_score: value ?? 60 })}
+        />
+      </label>
+      <label>
+        Compare with this long ago
+        <select
+          value={signal.lookback}
+          onChange={(event) => onChange({ lookback: Number(event.target.value) })}
+        >
+          {[...new Set([9, 15, 30, 45, 60, signal.lookback])]
+            .sort((a, b) => a - b)
+            .map((minutes) => (
+              <option key={minutes} value={minutes}>
+                {minutes} minutes
+              </option>
+            ))}
+        </select>
+      </label>
+      <label>
+        Strikes on each side of the money
+        <NumberField
+          value={signal.strikes}
+          least={3}
+          most={15}
+          whole
+          required
+          onChange={(value) => onChange({ strikes: value ?? 6 })}
+        />
+      </label>
     </>
   );
 }

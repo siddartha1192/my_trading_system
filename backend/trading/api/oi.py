@@ -16,7 +16,7 @@ from trading.api.deps import CurrentUser, Db
 from trading.api.simulator import UnderlyingOut, desk
 from trading.api.simulator import options as simulator_options
 from trading.autorun.prices import NoPrices
-from trading.backtest.definition import OiSignal, Underlying
+from trading.backtest.definition import OiSignal, Strategy, Underlying
 from trading.backtest.history import HistoryError, NotSaved
 from trading.backtest.models import BacktestRun, BacktestTrade, SavedStrategy
 from trading.backtest.templates import templates
@@ -86,8 +86,15 @@ class WatchOut(BaseModel):
     is_running: bool
 
 
+class SetupOut(BaseModel):
+    template: int  # its place among the strategies to start from
+    name: str
+    about: str
+    definition: Strategy
+
+
 class IndexOut(UnderlyingOut):
-    rule: RuleIn  # of the strategies in the list
+    setups: list[SetupOut]  # the strategies that wait for open interest
 
 
 class OptionsOut(BaseModel):
@@ -118,10 +125,12 @@ def options(db: Db) -> OptionsOut:
     known = simulator_options(db)
     found = []
     for item in known.underlyings:
-        waiting = next(each for _, _, each in templates(item.key) if each.signal)
-        assert waiting.signal is not None
-        rule = RuleIn(start=waiting.enter_at, signal=waiting.signal)
-        found.append(IndexOut(**item.model_dump(), rule=rule))
+        setups = [
+            SetupOut(template=number, name=name, about=about, definition=strategy)
+            for number, (name, about, strategy) in enumerate(templates(item.key))
+            if strategy.signal is not None
+        ]
+        found.append(IndexOut(**item.model_dump(), setups=setups))
     return OptionsOut(
         underlyings=found,
         today=datetime.now(IST).date(),

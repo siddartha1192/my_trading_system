@@ -117,13 +117,15 @@ def read(flow: Flow, row: int, rule: OiSignal) -> Reading | None:
     left_range = 15.0 if spot > high else -15.0 if spot < low else 7 * place
     leaning = 10 * float(np.clip((spot / usual - 1) / _CALM, -1, 1))
     where = "above" if spot > high else "below" if spot < low else "inside"
+    beside = "above" if spot > usual else "below"
     parts.append(
         Part(
             "price",
             "The price itself",
             left_range + leaning,
             PRICE,
-            f"{where.capitalize()} its range before, {low:,.0f} to {high:,.0f}",
+            f"{where.capitalize()} its range before, {low:,.0f} to {high:,.0f},"
+            f" and {beside} the average of the day",
         )
     )
 
@@ -230,8 +232,14 @@ def _broken_wall(
         )
         points = sign * (WALL if leaving else _CROSSED_ONLY)
         return Part("wall", "The wall", points, WALL, text)
-    ends = [f"{flow.strikes[item]:,.0f}" for item in (put_wall, call_wall) if item is not None]
-    return Part("wall", "The wall", 0, WALL, f"Between the walls, {' and '.join(ends)}")
+    if call_wall is not None and spot >= flow.strikes[call_wall]:
+        text = f"Already above the call wall at {flow.strikes[call_wall]:,.0f}"
+    elif put_wall is not None and spot <= flow.strikes[put_wall]:
+        text = f"Already below the put wall at {flow.strikes[put_wall]:,.0f}"
+    else:
+        ends = [f"{flow.strikes[item]:,.0f}" for item in (put_wall, call_wall) if item is not None]
+        text = f"Between the walls, {' and '.join(ends)}"
+    return Part("wall", "The wall", 0, WALL, text)
 
 
 def _premium_holds(straddle: float | None, earlier: float | None) -> Gate:

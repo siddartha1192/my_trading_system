@@ -45,8 +45,10 @@ export function AutoRunStart() {
       </Title>
       <ModeSwitch mode={mode} onChange={(next) => setParams({ mode: next }, { replace: true })} />
       <p className="muted">
-        It enters at {saved.data.definition.enter_at.slice(0, 5)} India time by itself and follows
-        the same rules as the backtest, at live prices. The next day, its result is shown beside a
+        {saved.data.definition.signal
+          ? `It waits for its open interest signal from ${saved.data.definition.enter_at.slice(0, 5)} to ${saved.data.definition.signal.until.slice(0, 5)} India time, enters by itself when it comes,`
+          : `It enters at ${saved.data.definition.enter_at.slice(0, 5)} India time by itself`}{" "}
+        and follows the same rules as the backtest, at live prices. The next day, its result is shown beside a
         backtest of the same day.
       </p>
       {mode === "live" && <Ready strategy={saved.data} />}

@@ -24,7 +24,7 @@ def upgrade() -> None:
         sa.Column("created_at", _MOMENT, server_default=sa.func.now(), nullable=False),
         sa.Column("decided_on", sa.Date(), nullable=True),
         sa.Column("outcome", _JSON, nullable=True),
-        sa.Column("problem", sa.Text(), nullable=True),
+        sa.Column("problem", sa.String(), nullable=True),
         sa.Column("seen_at", _MOMENT, nullable=True),
     )
 

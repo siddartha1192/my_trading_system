@@ -157,7 +157,8 @@ function TestReport({ run, report }: { run: FullBacktestRun; report: Report }) {
     return (
       <>
         <p className="notice">
-          No trades. {report.skipped_count > 0 && "Every day that fits the rules was left out:"}
+          No trades. {quietDays(report)}
+          {report.skipped_count > 0 && "Every day that fits the rules was left out:"}
         </p>
         <Skipped report={report} />
       </>
@@ -280,6 +281,7 @@ function TestReport({ run, report }: { run: FullBacktestRun; report: Report }) {
         />
       )}
       <Trades runId={run.id} currency={currency} />
+      {report.quiet ? <p className="muted">{quietDays(report)}</p> : null}
       <Skipped report={report} />
       <Assumptions india={currency === "INR"} />
     </>
@@ -607,6 +609,12 @@ function Trades({ runId, currency }: { runId: number; currency: Currency }) {
     </section>
   );
 }
+
+/** Days on which a strategy that waits for a signal had nothing to do */
+const quietDays = ({ quiet = 0 }: Report) =>
+  quiet === 0
+    ? ""
+    : `The signal did not come on ${formatCount(quiet)} ${quiet === 1 ? "day" : "days"}. `;
 
 function Skipped({ report }: { report: Report }) {
   if (report.skipped_count === 0) return null;

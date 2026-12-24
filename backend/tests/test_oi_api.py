@@ -84,7 +84,7 @@ def test_days_without_a_market(signed_in: TestClient, source: FakeSource) -> Non
 def test_options_and_watches(signed_in: TestClient, db: Session) -> None:
     found = signed_in.get("/api/oi/options").json()
     assert {item["key"] for item in found["underlyings"]} == {str(item) for item in Underlying}
-    assert found["underlyings"][0]["rule"]["signal"]["setup"] == "wall"
+    assert found["underlyings"][0]["setups"][0]["definition"]["signal"]["setup"] == "wall"
     assert found["watches"] == []
     saved = signed_in.put("/api/oi/watches/NIFTY", json=RULES).json()
     assert (saved["start"], saved["is_running"]) == ("09:30:00", False)
