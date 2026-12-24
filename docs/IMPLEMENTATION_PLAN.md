@@ -18,7 +18,7 @@ External facts were checked on 22 December 2026. Items marked **[verify]** could
 | 4b Strategy lab with AI | Yes | Delta's real past and live prices; live decisions equal to a test, bar by bar; simulated Fyers; **a simulated AI service** | A real AI key; Fyers' real prices |
 | 5 First live broker | Code only | Simulated Fyers and Delta | Everything real: start with 1 lot |
 | 6 TradingView and other brokers | Yes | TradingView: Delta's live prices on paper, with processes killed. Zerodha and Kotak: simulated brokers | An alert from TradingView itself; a login and a 1-lot order at Zerodha and Kotak |
-| 7 Risk and analysis | Mostly | Limits, kill switch and scanner. Risk reports: every figure recalculated separately on simulated NSE positions and Delta's live prices | A daily report compared with a real contract note; open interest and volatility analysis |
+| 7 Risk and analysis | Mostly | Limits, kill switch and scanner. Risk reports: every figure recalculated separately on simulated NSE positions and Delta's live prices. Open interest: Delta's real past figures, and invented NSE chains | A daily report compared with a real contract note; open interest signals tested on real Nifty data; volatility analysis |
 | 8 AI co-pilot | Yes | Questions, drafts and the morning brief on a simulated NSE day, with **a simulated AI service**; it cannot place an order in any test | The quality of answers with a real AI key; a news source |
 | 9 Hardening | Partly | Daily backup, restored every week as a test | Backup to another machine, monitoring, full recovery on a new server |
 
@@ -90,7 +90,7 @@ flowchart LR
 
 ### Containers
 
-Built so far: `postgres`, `api`, `scheduler`, `scanner`, `backtester`, `simulator`, `strategy-runner`, `webhook`, `signal-worker`, `order-worker-paper`, `order-worker-delta`, `order-worker-fyers-live`, `order-worker-delta-live`, `risk-monitor`, `web`, `backup`, and a one-time `migrate` step. Fyers market data is split into `feed` for live prices and `collector` for option chains and past candles, so a slow download can never delay live prices. The dashboard and HTTPS server share one container, `web`. The others are added in the phase that needs them.
+Built so far: `postgres`, `api`, `scheduler`, `scanner`, `backtester`, `simulator`, `strategy-runner`, `webhook`, `signal-worker`, `order-worker-paper`, `order-worker-delta`, `order-worker-fyers-live`, `order-worker-delta-live`, `risk-monitor`, `oi-watcher`, `web`, `backup`, and a one-time `migrate` step. Fyers market data is split into `feed` for live prices and `collector` for option chains and past candles, so a slow download can never delay live prices. The dashboard and HTTPS server share one container, `web`. The others are added in the phase that needs them.
 
 | Container | Job |
 |---|---|
@@ -104,6 +104,7 @@ Built so far: `postgres`, `api`, `scheduler`, `scanner`, `backtester`, `simulato
 | `risk-monitor` | Live P&L, Greeks, limits, kill switch |
 | `backtest-worker` | Backtests, with CPU and memory caps |
 | `simulator` | Downloads past prices that the option simulator needs, once |
+| `oi-watcher` | Tells you when an open interest signal comes. Never orders |
 | `scheduler` | Instrument download, reports, backups |
 | `copilot` | Answers questions and writes drafts. Looks things up through a read-only database connection |
 | `postgres`, `redis` | Storage, live cache |
@@ -220,6 +221,7 @@ I recommend keeping 1-minute candles as well as 3-minute. You can build 3, 5 or 
 | Risk | `risk_limits`, `risk_snapshots`, `halts` (kill switch); check results are saved with each order |
 | Backtests | `backtest_runs`, `backtest_trades`, `backtest_metrics` |
 | Simulator | `simulator_loads`, `simulations` |
+| Open interest | `oi_watches`; the signal behind a trade is saved with its day |
 | Other | `webhook_events`, `charge_rates`, `copilot_chats`, `copilot_questions`, `copilot_drafts`, `audit_log` |
 
 Two details prevent expensive bugs:
@@ -350,6 +352,35 @@ In every other case Fyers is asked, as before. Open trades take up to half of th
 - **Orders go through the normal queue** and its risk checks. One leg can be closed or opened again without touching the others.
 - **The next day** the backtest is run for the same day and stored beside the paper result.
 - **Real accounts** need a clear yes when a strategy is started. Follow "Path to real money".
+
+### Built after Phase 4: open interest
+
+One rule reads open interest, in `backend/trading/oi/signal.py`. The page, the alert, the backtest, paper and live trading, and the co-pilot all call it, so they cannot disagree.
+
+| Step | How it works |
+|---|---|
+| Data | Every 3 minutes: Nifty, Bank Nifty, Fin Nifty, Midcap Nifty and Sensex from the chains that `collector` records, or from Fyers for other days. BTC and ETH from Delta, for any day since December 2024 |
+| Score, −100 to 100 | New open interest of the last 15 minutes (35), of the day (20), a broken wall (20), and the price (25). Puts written faster than calls count up |
+| Conditions | Score reached, writers agree, price agrees, the premium is not melting, and room before the next wall. "OI wall break" also needs the wall to break now, with its writers leaving |
+| Trade | At most one a day, between 09:45 and 14:00, closed by 15:15 |
+| Risk | Stop at 25% of the premium, trailing, and target at 60%. The size comes from your limit for one trade |
+| Strategies | "OI wall break", "OI wall break, spread" and "OI flow", under **Backtests** |
+
+- **No looking ahead.** Each moment is worked out from what was known then. A test changes later figures and checks that no earlier signal moves.
+- **Missing figures mean no trade.** Old open interest stops the signal instead of being used again.
+- **Put-call ratio, max pain and gamma exposure are shown and not used,** because nothing we found shows that they help.
+
+**Tested on real data:** still running on BTC and ETH for 2026.
+
+**Next steps, in this order:**
+
+1. Log in to Fyers every trading day before 09:15. The chains are then recorded, which cannot be done afterwards.
+2. With Fyers Prime, backtest the three strategies on Nifty over at least two years. Look at the last 30% first, and at the result after costs.
+3. If one is still positive there, run it on paper for two months or 30 trades, whichever is later.
+4. If paper agrees with the test, trade 1 lot. Raise the size only as far as **Your monthly goal** allows for the falls it shows.
+5. If none is positive, do not trade them. Change one idea at a time in the strategy editor and test it on days it has not seen.
+
+Not built: shares, volume beside open interest, and open interest of futures.
 
 ### Path to real money
 
@@ -521,7 +552,7 @@ Each phase ends with something usable and a test it must pass. The dashboard gro
 | 4 | **Backtesting and automatic runs (built, comparisons pending)** | Expired option history, option builder, engine, charges, reports | 10 strategies agree with AlgoTest, with every difference explained; paper and backtest agree for the same day |
 | 5 | **First live broker (code built, nothing real tested)** | Fyers live at 1 lot, reconciliation, live risk screen | 20 trading days with zero unexplained differences |
 | 6 | **TradingView and multi-broker (built, nothing real tested)** | Webhooks, Zerodha, Kotak, Delta live, order fan-out | One alert places correctly in all accounts |
-| 7 | **Risk and analysis (risk reports built)** | Stress grid, daily reports, OI and volatility analysis | Daily report matches broker statements |
+| 7 | **Risk and analysis (risk reports and open interest built)** | Stress grid, daily reports, OI and volatility analysis | Daily report matches broker statements |
 | 8 | **AI co-pilot (built)** | Section 8 | Cannot place an order in any test |
 | 9 | **Hardening** | Disaster recovery, monitoring, scaling size up | Full restore on a new server succeeds |
 
@@ -534,7 +565,7 @@ compose.yaml      every container
 backend/
   trading/        built: core, auth, instruments, api, scheduler, cli
                   market_data, fyers, indicators, scanner, orders, backtest,
-                  simulator, autorun, signals, brokers, lab, sandbox, copilot
+                  simulator, autorun, signals, brokers, lab, sandbox, copilot, oi
                   next:  monitoring, volatility analysis
   migrations/     database changes
   tests/

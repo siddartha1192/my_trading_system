@@ -318,7 +318,9 @@ function Facts({ view }: { view: OiMoment }) {
     ["Call wall", reading?.call_wall ? level(reading.call_wall) : "–"],
     ["Put wall", reading?.put_wall ? level(reading.put_wall) : "–"],
     ["Usual move until the close", reading?.move ? `±${level(reading.move)}` : "–"],
-    ["Expires in", view.days_to_expiry === 0 ? "today" : `${view.days_to_expiry} days`],
+    ["Expires in", view.days_to_expiry === 0
+        ? "less than a day"
+        : `${view.days_to_expiry} ${view.days_to_expiry === 1 ? "day" : "days"}`],
   ];
   return (
     <div className="facts card">
