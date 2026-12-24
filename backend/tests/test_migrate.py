@@ -97,6 +97,14 @@ def another(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]
     server.dispose()
 
 
+def test_migrations_know_every_table() -> None:
+    """One that is left out would be dropped by the next migration that alembic writes."""
+    backend = INI.parent
+    loaded = (backend / "migrations" / "env.py").read_text()
+    for file in (backend / "trading").glob("*/models.py"):
+        assert f"import trading.{file.parent.name}.models" in loaded
+
+
 @pytest.mark.parametrize("had", ["neither", "simulator", "waiting entries"])
 def test_a_database_from_when_two_updates_were_number_0012(
     engine: Engine, another: Engine, had: str
