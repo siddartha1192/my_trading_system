@@ -443,6 +443,8 @@ The dashboard can stop one account or all of them, and Telegram stops all of the
 
 Stops held only in our memory die with the server. So Indian positions also get stop-loss orders at the broker where supported, and Delta uses its heartbeat feature, which can cancel open orders if we go silent. An outside monitor alerts you, and you keep the brokers' mobile apps ready.
 
+**Built:** a stop-loss order at the broker for trades placed by hand in which every leg is bought (`orders/stops.py`). Delta's heartbeat is switched off while one waits, because it would cancel that order too when the server dies. Spreads, strategies and alerts still rely on the stop that this system watches.
+
 ---
 
 ## 8. AI co-pilot

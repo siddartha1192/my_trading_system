@@ -19,6 +19,12 @@ const STATES: Record<OrderGroup["state"], [label: string, tone: string]> = {
   failed: ["Not filled", "bad"],
 };
 
+const PURPOSES: Record<OrderGroup["purpose"], string> = {
+  entry: "Open",
+  exit: "Close",
+  stop: "Stop order for",
+};
+
 export function OrderHistory() {
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<number | null>(null);
@@ -70,7 +76,7 @@ export function OrderHistory() {
                     <tr>
                       <td className="time">{formatTime(group.created_at)}</td>
                       <td>
-                        {group.purpose === "entry" ? "Open" : "Close"} {group.trade}
+                        {PURPOSES[group.purpose]} {group.trade}
                         <div className="muted small">{group.note ?? group.strategy}</div>
                       </td>
                       <td>

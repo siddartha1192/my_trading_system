@@ -131,11 +131,11 @@ class FyersLive:
         body = {
             "symbol": contract.symbol,
             "qty": int(ticket.quantity),
-            "type": 1,  # limit
+            "type": 1 if ticket.trigger_price is None else 4,  # limit, or stop with a limit
             "side": 1 if ticket.side == "buy" else -1,
             "productType": _product(contract),
             "limitPrice": float(ticket.limit_price),
-            "stopPrice": 0,
+            "stopPrice": float(ticket.trigger_price or 0),
             "validity": "DAY" if ticket.rests else "IOC",
             "disclosedQty": 0,
             "offlineOrder": False,
@@ -246,12 +246,11 @@ class FyersLive:
         return held
 
     def fills(self, since: datetime) -> list[OutsideFill]:
-        """Today's trades in futures and options. Shares are left out, because the user's own
-        investments are in the same account."""
+        """Today's trades."""
         fills = []
         for row in self.ask("GET", "/tradebook").get("tradeBook") or []:
             at = _moment(row.get("orderDateTime"), self._clock())
-            if row.get("segment") == _SHARES or at < since:
+            if at < since:
                 continue
             fills.append(
                 OutsideFill(
@@ -264,6 +263,7 @@ class FyersLive:
                     fee=Decimal(0),  # not stated
                     at=at,
                     kind="normal",
+                    is_share=row.get("segment") == _SHARES,
                 )
             )
         return fills
@@ -274,7 +274,7 @@ class FyersLive:
                 return Decimal(str(row["equityAmount"]))
         return None
 
-    def keep_alive(self, now: datetime) -> bool:
+    def keep_alive(self, now: datetime, *, has_stops: bool = False) -> bool:
         return False  # Fyers cancels nothing by itself when we vanish
 
 

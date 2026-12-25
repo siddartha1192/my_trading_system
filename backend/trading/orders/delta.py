@@ -53,6 +53,7 @@ class DeltaBroker:
         self._secret = secret.encode()
         self._heartbeat_id = f"trading-{account_id}"
         self._heartbeat_made = False
+        self._heartbeat_off = False
         self._heartbeat_at: datetime | None = None
         self._leverage_set: set[int] = set()
 
@@ -111,6 +112,13 @@ class DeltaBroker:
             "reduce_only": ticket.reduce_only,
             "client_order_id": ticket.reference,
         }
+        if ticket.trigger_price is not None:
+            body |= {
+                "stop_order_type": "stop_loss_order",
+                "stop_price": f"{ticket.trigger_price.normalize():f}",
+                # One odd trade in a quiet option must not set it off.
+                "stop_trigger_method": "mark_price",
+            }
         try:
             response = self._call("POST", "/v2/orders", body=body)
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
@@ -208,11 +216,15 @@ class DeltaBroker:
                 return Decimal(row["available_balance"])
         return None
 
-    def keep_alive(self, now: datetime) -> bool:
+    def keep_alive(self, now: datetime, *, has_stops: bool = False) -> bool:
         """Keep Delta's own safety switch from firing.
 
-        If this machine dies, Delta cancels our waiting orders a minute later.
+        If this machine dies, Delta cancels our waiting orders a minute later. It cannot tell
+        a stop order from the others, so the switch is off while there is one.
         """
+        if has_stops:
+            return self._switch_off_heartbeat()
+        self._heartbeat_off = False
         if self._heartbeat_at is not None and now - self._heartbeat_at < _HEARTBEAT_EVERY:
             return False
         self._heartbeat_at = now
@@ -234,6 +246,24 @@ class DeltaBroker:
             "/v2/heartbeat",
             body={"heartbeat_id": self._heartbeat_id, "ttl": _HEARTBEAT_LASTS_MS},
         )
+        return True
+
+    def _switch_off_heartbeat(self) -> bool:
+        if self._heartbeat_off:
+            return False
+        body = {"heartbeat_id": self._heartbeat_id, "ttl": 0}
+        try:
+            response = self._call("POST", "/v2/heartbeat", body=body)
+            reply = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise BrokerDown(f"Delta did not answer ({type(exc).__name__})") from exc
+        if not isinstance(reply, dict) or "success" not in reply or response.status_code >= 500:
+            raise BrokerDown(f"Delta answered with an error ({response.status_code})")
+        is_absent = response.status_code in (400, 404) and not self._heartbeat_made
+        # If this run has not made one, and Delta knows of none, there is nothing to switch off.
+        if reply["success"] is not True and not is_absent:
+            raise BrokerDown(f"Delta: {_reason(reply)[1]}")
+        self._heartbeat_off, self._heartbeat_made, self._heartbeat_at = True, False, None
         return True
 
 

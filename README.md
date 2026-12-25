@@ -128,11 +128,30 @@ Open **Trading**, then **Accounts and limits**, and add an account:
 Then choose **New order**, add up to 8 contracts and press **Check order**. It shows every risk check and the most the trade can lose. Nothing is sent until you press **Place order**.
 
 - **Limits:** by default 1% of capital at risk per trade, new trades stop after a 3% loss in a day, and options cannot be sold without cover. Change them per account.
+- **Order of the legs:** what is bought is filled completely before anything is sold. When a trade is closed, sold legs are bought back first.
 - **Stop loss:** it covers the whole trade, in money. It works only while this system is running, and the price can jump past it.
+- **Stop-loss order at the broker:** see the next section.
 - **Kill switch:** blocks new trades, also cancels entries in progress, or closes everything. In Telegram, send `/status`, `/stop`, `/cancel` or `/closeall yes`. Resume from the dashboard.
 - **If the broker and this system disagree**, new trades on that account pause until they match, or until you accept the broker's record.
 
 **Orders** shows each step of every order with its time.
+
+### Stop-loss orders at the broker
+
+Tick **Also place a stop-loss order at the broker** in **New order**, and give a percentage below the buying price or an exact price. To have it ticked for every order, set a percentage for the account under **Accounts and limits**.
+
+- It is a separate order, sent once the buying is done. It waits at the broker, so it works while this system is off.
+- **Closing the trade here** withdraws it first. Nothing is sold until the broker confirms that it is gone.
+- **Closing the position in the broker's own app** is noticed within about 20 seconds, and the stop order is withdrawn. Closing here is safer, because the price could reach the stop order in that time.
+- **Delivery:** Indian brokers end such orders at the close, so it is placed again each trading morning. For that, this system must be running and you must have logged in to the broker that day.
+- **Selling delivery shares from the next day on** needs DDPI at your broker, or an authorisation with your TPIN on that day. Without it the broker refuses the order, and you get an alert.
+- **If the broker refuses it,** or you cancel it there, this system watches the same price and sells by itself. **Place it again** under **Trading** tries once more.
+- **If the price jumps past its limit,** this system withdraws it after 10 seconds and sells at the market price.
+- **If it sells while this system is off** and you start the system on a later day, the broker no longer lists that sale. New trades then pause, and nothing is sent, until you press **Change our record to match the broker**.
+- You can move it closer, switch it off, or add one to an open trade under **Trading**.
+- It is only possible when every leg is bought. In a spread, selling the bought leg alone would leave the sold one without cover, so use the stop loss for the whole trade there.
+- Strategies and TradingView alerts keep their own stops and do not use it.
+- If you also hold your own shares of the same company and sell some in the broker's app, this system cannot tell whose were sold. Close its trade here instead.
 
 ## Create a strategy with AI
 
@@ -304,7 +323,7 @@ Do this only after the same thing has worked on paper for some weeks.
 5. Then add the account to a signal or a strategy. You are asked to confirm that it trades real money.
 
 - **One lot at first.** Raise **Most lots per order** in the account's limits when you trust it.
-- **Keep the server running.** Stop losses are watched by this system and are not placed at the broker.
+- **Keep the server running.** The stop loss of a whole trade is watched by this system. Only a stop-loss order that you ticked in **New order** waits at the broker.
 - **Fyers, Zerodha and Kotak need a login every trading day.** Without it, nothing can be opened or closed there. Zerodha and Kotak are under **Trading → Accounts and limits → Broker logins**.
 - **Shares you already own** at a broker are left alone. Selling delivery shares may need your CDSL authorisation (DDPI or TPIN).
 - **Positions you open in the broker's app** in futures or options pause the account until you accept them.
@@ -373,7 +392,7 @@ deploy/check-sandbox.sh
 - Zerodha and Kotak are used for orders only. Charts, backtests and signals use prices from Fyers or Delta.
 - Entries of a lab strategy that wait at a price (`long_at`, `short_at`) are watched by this system every few seconds and then sent as an order. They do not wait at the exchange, so live fills can be worse than in a test, which fills them at their price, and a touch of a second or two can be missed. You get an alert when that happens.
 - In the strategy lab, futures are tested on the price of their share or index, funding payments of crypto perpetuals are left out, and Zerodha's and Kotak's depository charge on selling shares is not counted.
-- Stop losses are watched by this system, not placed at the broker.
+- Stop losses of a whole trade, and those of strategies and alerts, are watched by this system. Stop-loss orders at the broker have been tested against stand-ins that follow the brokers' documentation, not yet with real orders.
 - The simulator fills every trade at the last price, without slippage. It shows past days only, not today, and follows a position for up to 60 days. Open interest is known only for Indian days that this system recorded, which are those of the nearest two expiries.
 - Stops on Indian trades are watched with the live feed, which costs no Fyers calls. If the feed stops, prices are asked for instead, and that uses up to 4,500 calls a day on the Standard plan. A long failure of the feed can use them all, and then stops cannot be watched. **Market data** shows how many were used. This is tested against a simulated Fyers feed only.
 - Backtests are not yet compared with AlgoTest.

@@ -152,7 +152,7 @@ function AddAccount() {
   );
 }
 
-const FIELDS: [key: Exclude<keyof Limits, "allow_naked_options" | "max_lots">, label: string][] = [
+const FIELDS: [key: Exclude<keyof Limits, "allow_naked_options" | "max_lots" | "stop_order_pct">, label: string][] = [
   ["risk_per_trade_pct", "Most to risk on one trade (%)"],
   ["day_loss_pct", "Daily loss that stops new trades (%)"],
   ["strategy_day_loss_pct", "The same for one strategy (%)"],
@@ -178,6 +178,7 @@ function AccountSettings({ account }: { account: Account }) {
       max_entries_per_minute: Number(values.get("max_entries_per_minute")),
       allow_naked_options: values.has("allow_naked_options"),
       max_lots: values.get("max_lots") ? Number(values.get("max_lots")) : null,
+      stop_order_pct: values.get("stop_order_pct") ? String(values.get("stop_order_pct")) : null,
     } as Limits;
     const key = String(values.get("api_key") ?? "");
     const secret = String(values.get("api_secret") ?? "");
@@ -266,6 +267,18 @@ function AccountSettings({ account }: { account: Account }) {
                   step="1"
                   placeholder="No limit"
                   defaultValue={account.limits.max_lots ?? ""}
+                />
+              </label>
+              <label>
+                Tick a stop-loss order for what you buy (% below the price)
+                <input
+                  name="stop_order_pct"
+                  type="number"
+                  min="0.1"
+                  max="99"
+                  step="0.1"
+                  placeholder="Not ticked"
+                  defaultValue={trimNumber(account.limits.stop_order_pct ?? "")}
                 />
               </label>
               {(account.kind === "delta_testnet" || account.kind === "delta_live") && (

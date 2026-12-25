@@ -132,10 +132,10 @@ class KotakLive:
                 "pc": _product(ticket.contract),
                 "pf": "N",
                 "pr": f"{ticket.limit_price.normalize():f}",
-                "pt": "L",
+                "pt": "L" if ticket.trigger_price is None else "SL",
                 "qt": str(int(ticket.quantity)),
                 "rt": "DAY" if ticket.rests else "IOC",
-                "tp": "0",
+                "tp": f"{(ticket.trigger_price or Decimal(0)).normalize():f}",
                 "ts": name.symbol,
                 "tt": "B" if ticket.side == "buy" else "S",
                 "ig": ticket.reference,
@@ -300,13 +300,12 @@ class KotakLive:
         return gather(self._names, rows, _SHARES)
 
     def fills(self, since: datetime) -> list[OutsideFill]:
-        """Today's trades in futures and options. Shares are left out, because the user's own
-        investments are in the same account."""
+        """Today's trades."""
         rows = []
         for row in self._trades():
             exchange = _EXCHANGES.get(row.get("exSeg", ""), "")
             at = _moment(row.get("exTm"), self._clock())
-            if exchange and exchange not in _SHARES and at >= since:
+            if exchange and at >= since:
                 rows.append(((exchange, row["trdSym"]), row, at))
         ours = self._names.ours({name for name, _, _ in rows})
         return [
@@ -320,6 +319,7 @@ class KotakLive:
                 fee=Decimal(0),  # not stated
                 at=at,
                 kind="normal",
+                is_share=name[0] in _SHARES,
             )
             for number, (name, row, at) in enumerate(rows)
         ]
@@ -329,7 +329,7 @@ class KotakLive:
         net = self.ask("POST", "/quick/user/limits", everything).get("Net")
         return None if net is None else Decimal(str(net))
 
-    def keep_alive(self, now: datetime) -> bool:
+    def keep_alive(self, now: datetime, *, has_stops: bool = False) -> bool:
         return False  # Kotak cancels nothing by itself when we vanish
 
     # Prices and margin

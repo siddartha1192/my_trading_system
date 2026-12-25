@@ -1,6 +1,7 @@
 """Sends one account's orders and keeps our records equal to the broker's.
 
-Four rules make this safe to interrupt at any point:
+Stop orders that wait at the broker have their own rules, in stops.py. For all orders, four
+rules make this safe to interrupt at any point:
 
 1. An order is saved before it is sent, with a reference the broker also stores.
 2. If the answer is lost, the order is looked up by that reference. It is only tried again
@@ -14,17 +15,18 @@ import logging
 import secrets
 import threading
 from collections.abc import Callable, Sequence
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 
-from sqlalchemy import Engine, case, func, or_, select, text, update
+from sqlalchemy import Engine, case, exists, func, or_, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from trading.alerts.service import raise_alert
+from trading.core.config import IST
 from trading.instruments.models import Broker as BrokerName
 from trading.instruments.models import BrokerSymbol, Instrument, Kind, Market
-from trading.orders import contracts, ledger, risk
+from trading.orders import contracts, ledger, risk, stops
 from trading.orders.broker import (
     Broker,
     BrokerDown,
@@ -50,6 +52,7 @@ from trading.orders.models import (
     OrderState,
     Position,
     Purpose,
+    RiskLimits,
     Trade,
 )
 from trading.orders.requests import (
@@ -72,11 +75,21 @@ ABSENT_AFTER = timedelta(seconds=30)
 _UNCLEAR_ALERT_AFTER = timedelta(minutes=2)
 _MISSING_IS_GONE_AFTER = timedelta(minutes=2)
 _RECONCILE_EVERY = timedelta(seconds=30)
+# With a stop order waiting, a position that was closed at the broker by hand must be noticed
+# before the stop order can sell it a second time.
+_RECONCILE_WITH_STOPS = timedelta(seconds=10)
+# How often a stop order is looked at, depending on how close the price is to it.
+_LOOK_FAR, _LOOK_NEAR = timedelta(seconds=10), timedelta(seconds=1)
+_NEAR = Decimal("1.03")
+_ASK_AGAIN = timedelta(seconds=2)
+_GROWS_AFTER = timedelta(seconds=10)
+_LONGEST_WAIT = 60
 _ENTRY_MAY_TAKE = timedelta(seconds=60)
 _EXIT_WARNING_AFTER = timedelta(seconds=60)
 _MAX_TRIES = 5
 _MIN_SLIPPAGE_TICKS = 5
 _MAX_EXIT_SLIPPAGE_PCT = Decimal(20)
+_LOST = "The broker no longer shows it"
 ZERO = Decimal(0)
 
 
@@ -97,6 +110,10 @@ class AccountWorker:
         self._clock = clock
         self._reconciled_at: datetime | None = None
         self._differences: dict[str, Decimal] = {}
+        # Of what the broker holds less than we do, seen twice in a row.
+        self._short: set[str] = set()
+        self._looked_at: dict[int, datetime] = {}  # stop orders
+        self._withdrawn: dict[int, datetime] = {}  # when we last asked, by order
         self._safety_switch_failed = False
         self._connection = engine.connect()
         # Closing it then really disconnects, which releases the lock.
@@ -132,7 +149,11 @@ class AccountWorker:
         self._enforce_halts(account)
         groups = session.scalars(
             select(OrderGroup)
-            .where(OrderGroup.account_id == account.id, OrderGroup.state.in_(ACTIVE_GROUPS))
+            .where(
+                OrderGroup.account_id == account.id,
+                OrderGroup.state.in_(ACTIVE_GROUPS),
+                OrderGroup.purpose != Purpose.STOP,
+            )
             # Closing comes first, because it lowers risk.
             .order_by(case((OrderGroup.purpose == Purpose.EXIT, 0), else_=1), OrderGroup.id)
             .execution_options(populate_existing=True)
@@ -142,6 +163,8 @@ class AccountWorker:
             session.commit()
             if not clear:
                 return
+        if not self._keep_stop_orders(account):
+            return
         self._reconcile(account)
         account.worker_seen_at = self._clock()
         session.commit()
@@ -204,6 +227,14 @@ class AccountWorker:
         for order in orders:
             leg, group = self._parents(order)
             contract = self._contract(order.instrument_id)
+            if group.purpose == Purpose.STOP:
+                answered = self._follow_stop_order(order, leg, group, contract)
+                session.commit()
+                if answered is None:
+                    unanswered = True
+                elif not answered:
+                    missing.append(contract.key)
+                continue
             too_long = (
                 group.expires_at is not None and now >= group.expires_at
                 if order.rests
@@ -223,7 +254,7 @@ class AccountWorker:
                 # Anything it did fill shows up when positions are compared.
                 if now - order.updated_at >= _MISSING_IS_GONE_AFTER:
                     order.state, order.updated_at = OrderState.CANCELLED, now
-                    order.reason = "The broker no longer shows it"
+                    order.reason = _LOST
                     add_event(session, group, "cancelled", order.reason, order.id)
                     if leg.filled < leg.quantity and group.purpose == Purpose.ENTRY:
                         leg.failure = f"{contract.key}: {order.reason}"
@@ -347,6 +378,8 @@ class AccountWorker:
             )
         )
         if group.purpose == Purpose.EXIT:
+            if self._stops_in_the_way(group, trade, legs):
+                return True
             if group.closes_all:
                 legs = self._cover_position(group, trade, legs)
             self._trim_to_position(trade, legs, live)
@@ -397,6 +430,8 @@ class AccountWorker:
             ],
             strategy=trade.strategy,
             stop_loss=trade.stop_loss,
+            stop_order_pct=trade.stop_order_pct,
+            stop_order_price=trade.stop_order_price,
         )
         traded = session.scalar(select(func.count()).where(Position.trade_id == trade.id))
         adds_to = trade if traded else None
@@ -604,29 +639,15 @@ class AccountWorker:
             f"{leg.side} {quantity.normalize():f} {contract.key}, limit {price.normalize():f}",
             order.id,
         )
-        # Once this succeeds, the order is on record and we still hold the lock.
-        session.commit()
-        ticket = Ticket(
-            order.reference, contract, leg.side, quantity, price, order.rests, order.reduce_only
-        )
         try:
-            news = self._broker.place(ticket)
+            news = self._send(order, group, contract)
         except Refused as exc:
-            order.state, order.reason, order.updated_at = (
-                OrderState.REJECTED,
-                str(exc),
-                self._clock(),
-            )
-            add_event(session, group, "refused", str(exc), order.id)
             if exiting or exc.can_retry:
                 self._try_later(group, trade, leg, contract, str(exc))
             else:
                 leg.failure = f"{contract.key}: {exc}"
             return True
-        except Unclear as exc:
-            order.state, order.updated_at = OrderState.UNKNOWN, self._clock()
-            add_event(session, group, "unclear", str(exc), order.id)
-            session.commit()
+        except Unclear:
             return False
         self._apply(order, leg, group, contract, news)
         if order.state not in LIVE_ORDERS and leg.filled < leg.quantity:
@@ -635,6 +656,34 @@ class AccountWorker:
             else:
                 self._try_later(group, trade, leg, contract, news.reason or "Nothing was filled")
         return True
+
+    def _send(self, order: Order, group: OrderGroup, contract: Contract) -> Update:
+        """Send an order that was just added. Raises Refused or Unclear once that is saved."""
+        session = self._session
+        # Once this succeeds, the order is on record and we still hold the lock.
+        session.commit()
+        ticket = Ticket(
+            order.reference,
+            contract,
+            order.side,
+            order.quantity,
+            order.limit_price,
+            order.rests,
+            order.reduce_only,
+            order.trigger_price,
+        )
+        try:
+            return self._broker.place(ticket)
+        except Refused as exc:
+            order.state, order.reason = OrderState.REJECTED, str(exc)
+            order.updated_at = self._clock()
+            add_event(session, group, "refused", str(exc), order.id)
+            raise
+        except Unclear as exc:
+            order.state, order.updated_at = OrderState.UNKNOWN, self._clock()
+            add_event(session, group, "unclear", str(exc), order.id)
+            session.commit()
+            raise
 
     def _try_later(
         self, group: OrderGroup, trade: Trade, leg: OrderLeg, contract: Contract, reason: str
@@ -648,6 +697,12 @@ class AccountWorker:
             return
         # A trade that must be closed is never given up on, only reported.
         leg.next_try_at = now + timedelta(seconds=min(1 + leg.tries // _MAX_TRIES, 10))
+        self._warn_if_late(group, trade, contract, reason)
+
+    def _warn_if_late(
+        self, group: OrderGroup, trade: Trade, contract: Contract, reason: str
+    ) -> None:
+        now = self._clock()
         assert group.started_at is not None
         if group.warned_at is None and now - group.started_at >= _EXIT_WARNING_AFTER:
             group.warned_at = now
@@ -669,12 +724,388 @@ class AccountWorker:
         )
         return (held if leg.side == "sell" else -held) >= quantity
 
+    # Stop orders that wait at the broker
+
+    def _follow_stop_order(
+        self, order: Order, leg: OrderLeg, group: OrderGroup, contract: Contract
+    ) -> bool | None:
+        """Withdraw a stop order that no longer fits, and learn what became of it.
+
+        Returns False if the broker does not show it, and None if there was no answer.
+        """
+        session, now = self._session, self._clock()
+        if contract.market == Market.INDIA and _day(order.submitted_at) < _day(now):
+            # The broker no longer lists it. Before the next one is placed, our positions are
+            # compared, in case it was filled while this system was off.
+            order.state, order.updated_at = OrderState.CANCELLED, now
+            order.reason = "It ended when the market closed"
+            self._looked_at.pop(order.id, None)
+            add_event(session, group, "cancelled", order.reason, order.id)
+            return True
+        fits = self._fits(order, leg, group, contract, now)
+        if fits and not self._is_due(order, group, now):
+            return True
+        self._looked_at[order.id] = now
+        try:
+            asked = self._withdrawn.get(order.id)
+            if (
+                not fits
+                and order.broker_order_id is not None
+                and (asked is None or now - asked >= _ASK_AGAIN)
+            ):
+                self._withdrawn[order.id] = now
+                self._broker.cancel(order.reference, order.broker_order_id, contract)
+            found = self._broker.find(order.reference, contract, order.submitted_at)
+        except BrokerDown as exc:
+            log.warning("could not follow stop order %s: %s", order.reference, exc)
+            return None
+        if found is None:
+            if now - order.updated_at < _MISSING_IS_GONE_AFTER:
+                return False
+            order.state, order.updated_at = OrderState.CANCELLED, now
+            order.reason = _LOST
+            self._looked_at.pop(order.id, None)
+            add_event(session, group, "cancelled", order.reason, order.id)
+            return True
+        order.updated_at = now
+        self._apply(order, leg, group, contract, found)
+        if order.state in LIVE_ORDERS:
+            return True
+        self._looked_at.pop(order.id, None)
+        was_asked = self._withdrawn.pop(order.id, None) is not None
+        trade = session.get_one(Trade, group.trade_id)
+        if order.filled:
+            detail = (
+                f"Sold {order.filled.normalize():f} {contract.key} at {order.average_price:.8g}"
+            )
+            raise_alert(session, f"{trade.name}: stop order filled", detail)
+        if order.state == OrderState.FILLED or contract.closed_reason(now):
+            return True
+        if contract.symbol in self._short:
+            # Placed again today, it might only be withdrawn again in the same way.
+            reason = "The broker shows fewer than this trade holds, so it was withdrawn"
+            self._stop_failed(trade, leg, contract, reason)
+        elif not was_asked:
+            self._stop_failed(trade, leg, contract, order.reason or "The broker cancelled it")
+        return True
+
+    def _is_due(self, order: Order, group: OrderGroup, now: datetime) -> bool:
+        """Look often while the price is close, and before positions are compared."""
+        looked = self._looked_at.get(order.id)
+        if looked is None or order.filled:
+            return True
+        if self._reconciled_at is None or now - self._reconciled_at >= _RECONCILE_WITH_STOPS:
+            return True
+        position = self._session.get(Position, (group.trade_id, order.instrument_id))
+        mark = position.mark if position is not None else None
+        assert order.trigger_price is not None
+        near = mark is None or mark <= order.trigger_price * _NEAR
+        return now - looked >= (_LOOK_NEAR if near else _LOOK_FAR)
+
+    def _fits(
+        self, order: Order, leg: OrderLeg, group: OrderGroup, contract: Contract, now: datetime
+    ) -> bool:
+        """Is this stop order still what the trade needs?"""
+        session = self._session
+        trade = session.get_one(Trade, group.trade_id, populate_existing=True)
+        position = session.get(Position, (trade.id, order.instrument_id), populate_existing=True)
+        if (
+            not trade.stop_order_on
+            or position is None
+            or position.quantity <= 0
+            or contract.symbol in self._short
+            or stops.is_closing(session, trade.id, order.instrument_id)
+        ):
+            return False
+        left = order.quantity - order.filled
+        if left > position.quantity:
+            return False
+        if order.filled:
+            return True  # it is selling right now
+        if stops.level(trade, position, contract.tick) != leg.arrival_price:
+            return False
+        if left == position.quantity:
+            return True
+        # While a limit order is still buying, do not start again with every part it buys.
+        if self._is_entering(trade) and now - order.submitted_at < _GROWS_AFTER:
+            return True
+        try:
+            largest = self._broker.venue.terms(contract).max_order
+        except (NoPrice, BrokerDown):
+            return True
+        return largest is not None and left >= largest
+
+    def _stop_failed(self, trade: Trade, leg: OrderLeg, contract: Contract, reason: str) -> None:
+        """Leave it for today, and tell the user. Asking again would get the same answer, and
+        if the user has cancelled it at the broker, it must not come back by itself."""
+        now = self._clock()
+        leg.failure = reason
+        leg.next_try_at = ledger.day_start(now) + timedelta(days=1)
+        raise_alert(
+            self._session,
+            f"{trade.name}: no stop order at the broker",
+            f"{contract.key}: {reason}. While this system runs, it watches the price and sells"
+            " by itself. You can place the stop order again under Trading.",
+        )
+
+    def _stops_in_the_way(self, group: OrderGroup, trade: Trade, legs: Sequence[OrderLeg]) -> bool:
+        """Nothing may be sold while a stop order could sell it too. Orders are followed
+        before groups are, so by now each has been told to go."""
+        closing = {leg.instrument_id for leg in legs}
+        for order in self._session.scalars(stops.waiting(trade.id)):
+            if group.closes_all or order.instrument_id in closing:
+                contract = self._contract(order.instrument_id)
+                reason = "Its stop order has not been withdrawn yet"
+                self._warn_if_late(group, trade, contract, reason)
+                return True
+        return False
+
+    def _keep_stop_orders(self, account: Account) -> bool:
+        """Give every trade the stop orders it needs. Returns False if one became unclear."""
+        session = self._session
+        has_group = exists().where(
+            OrderGroup.trade_id == Trade.id,
+            OrderGroup.purpose == Purpose.STOP,
+            OrderGroup.state.in_(ACTIVE_GROUPS),
+        )
+        trades = session.scalars(
+            select(Trade)
+            .where(
+                Trade.account_id == account.id,
+                Trade.closed_at.is_(None),
+                Trade.stop_order_on | has_group,
+            )
+            .order_by(Trade.id)
+            .execution_options(populate_existing=True)
+        ).all()
+        for trade in trades:
+            clear = self._keep_stop_order(account, trade)
+            session.commit()
+            if not clear:
+                return False
+        return True
+
+    def _keep_stop_order(self, account: Account, trade: Trade) -> bool:
+        session, now = self._session, self._clock()
+        group = session.scalar(
+            select(OrderGroup).where(
+                OrderGroup.trade_id == trade.id,
+                OrderGroup.purpose == Purpose.STOP,
+                OrderGroup.state.in_(ACTIVE_GROUPS),
+            )
+        )
+        bought = [position for position in self._held(trade) if position.quantity > 0]
+        live = {order.instrument_id for order in session.scalars(stops.waiting(trade.id))}
+        if group is not None and not live and not (trade.stop_order_on and bought):
+            self._finish_stops(group, trade)
+            return True
+        if not trade.stop_order_on or self._is_buying(trade):
+            return True
+        for position in bought:
+            contract = self._contract(position.instrument_id)
+            if (
+                position.instrument_id in live
+                or contract.closed_reason(now)
+                or stops.is_closing(session, trade.id, position.instrument_id)
+                or not self._is_surely_held(account, trade, contract, now)
+            ):
+                continue
+            if group is None:
+                group = self._start_stops(account, trade)
+            if not self._place_stop_order(account, group, trade, position, contract):
+                return False
+        return True
+
+    def _start_stops(self, account: Account, trade: Trade) -> OrderGroup:
+        now = self._clock()
+        group = OrderGroup(
+            account_id=account.id,
+            trade_id=trade.id,
+            dedupe_key=f"stop:{trade.id}:{secrets.token_hex(8)}",
+            request_hash=b"",
+            source="stop_order",
+            created_by="system",
+            purpose=Purpose.STOP,
+            state=GroupState.WORKING,
+            closes_all=False,
+            price_type="limit",
+            on_incomplete="keep",
+            max_slippage_pct=self._session.get_one(RiskLimits, account.id).max_slippage_pct,
+            cancel_requested=False,
+            created_at=now,
+            started_at=now,
+        )
+        self._session.add(group)
+        self._session.flush()
+        return group
+
+    def _finish_stops(self, group: OrderGroup, trade: Trade) -> None:
+        sold = self._session.scalar(
+            select(func.sum(OrderLeg.filled)).where(OrderLeg.group_id == group.id)
+        )
+        if sold:
+            self._finish(group, trade, GroupState.FILLED, "The price fell to the stop order")
+        elif self._held(trade):
+            self._finish(group, trade, GroupState.CANCELLED, "Withdrawn, as you asked")
+        else:
+            outcome = "Withdrawn, because the trade was closed"
+            self._finish(group, trade, GroupState.CANCELLED, outcome)
+
+    def _is_buying(self, trade: Trade) -> bool:
+        """Is an order at the market price still filling? It takes seconds, so wait for it."""
+        return bool(
+            self._session.scalar(
+                select(
+                    exists().where(
+                        OrderGroup.trade_id == trade.id,
+                        OrderGroup.purpose == Purpose.ENTRY,
+                        OrderGroup.state.in_(ACTIVE_GROUPS),
+                        OrderGroup.price_type == "market",
+                    )
+                )
+            )
+        )
+
+    def _is_surely_held(
+        self, account: Account, trade: Trade, contract: Contract, now: datetime
+    ) -> bool:
+        """A stop order for something that is gone would sell the user's own shares, or open
+        a sold position. So what we hold must be known, not remembered."""
+        if contract.symbol in self._differences:
+            return False
+        since = ledger.day_start(now) if trade.opened_at < ledger.day_start(now) else None
+        lost = self._session.scalar(
+            select(func.max(Order.updated_at))
+            .join(OrderLeg, OrderLeg.id == Order.leg_id)
+            .join(OrderGroup, OrderGroup.id == OrderLeg.group_id)
+            .where(
+                OrderGroup.trade_id == trade.id,
+                OrderGroup.purpose == Purpose.STOP,
+                Order.instrument_id == contract.id,
+                Order.reason == _LOST,
+            )
+        )
+        needed = max((moment for moment in (since, lost) if moment is not None), default=None)
+        return needed is None or (account.matched_at is not None and account.matched_at >= needed)
+
+    def _place_stop_order(
+        self,
+        account: Account,
+        group: OrderGroup,
+        trade: Trade,
+        position: Position,
+        contract: Contract,
+    ) -> bool:
+        """Returns False if its fate is unclear."""
+        session, now = self._session, self._clock()
+        level = stops.level(trade, position, contract.tick)
+        if level is None:
+            return True
+        leg = session.scalar(
+            select(OrderLeg)
+            .where(OrderLeg.group_id == group.id, OrderLeg.instrument_id == contract.id)
+            .execution_options(populate_existing=True)
+        )
+        if leg is None:
+            leg = OrderLeg(
+                group_id=group.id,
+                instrument_id=contract.id,
+                side="sell",
+                quantity=ZERO,
+                filled=ZERO,
+                tries=0,
+            )
+            session.add(leg)
+            session.flush()
+        if leg.next_try_at is not None and leg.next_try_at > now:
+            return True
+        leg.arrival_price = level
+        try:
+            terms = self._broker.venue.terms(contract)
+            touch = self._broker.venue.book(contract).touch("sell")
+        except (NoPrice, BrokerDown) as exc:
+            self._stop_later(trade, leg, contract, str(exc))
+            return True
+        if touch is not None and touch <= level:
+            # Brokers refuse a stop order whose price has already passed.
+            note = f"The price of {touch.normalize():f} is at or below {level.normalize():f}"
+            if stops.sell(session, trade, position, contract, note, now):
+                raise_alert(session, f"{trade.name}: stop loss reached", f"{note}. Selling it.")
+            return True
+        trigger = level
+        limit = stops.lowest_sale(trigger, group.max_slippage_pct, terms.tick)
+        if terms.lowest_price is not None:
+            limit = max(limit, terms.lowest_price)
+        if limit >= trigger:
+            reason = f"{trigger.normalize():f} is not above the lowest price allowed today"
+            self._stop_failed(trade, leg, contract, reason)
+            return True
+        quantity = min(position.quantity, terms.max_order or position.quantity)
+        leg.quantity, leg.failure = leg.filled + quantity, None
+        order = Order(
+            account_id=account.id,
+            leg_id=leg.id,
+            instrument_id=contract.id,
+            reference="t" + secrets.token_hex(9),
+            side="sell",
+            quantity=quantity,
+            limit_price=limit,
+            trigger_price=trigger,
+            rests=True,
+            reduce_only=self._shrinks_account(leg, quantity),
+            state=OrderState.SUBMITTING,
+            filled=ZERO,
+            fee=ZERO,
+            submitted_at=now,
+            updated_at=now,
+        )
+        self._keep_alive(account, now, has_stops=True)
+        session.add(order)
+        session.flush()
+        detail = (
+            f"sell {quantity.normalize():f} {contract.key} if it falls to"
+            f" {trigger.normalize():f}, limit {limit.normalize():f}"
+        )
+        add_event(session, group, "sent", detail, order.id)
+        try:
+            news = self._send(order, group, contract)
+        except Refused as exc:
+            if exc.can_retry:
+                self._stop_later(trade, leg, contract, str(exc))
+            else:
+                self._stop_failed(trade, leg, contract, str(exc))
+            return True
+        except Unclear:
+            return False
+        self._apply(order, leg, group, contract, news)
+        if order.state in LIVE_ORDERS:
+            leg.tries, leg.next_try_at = 0, None
+            if news.state == OrderState.OPEN:
+                add_event(session, group, "open", f"{contract.key}: waiting", order.id)
+        elif order.state != OrderState.FILLED:
+            self._stop_failed(trade, leg, contract, order.reason or "The broker cancelled it")
+        return True
+
+    def _stop_later(self, trade: Trade, leg: OrderLeg, contract: Contract, reason: str) -> None:
+        now = self._clock()
+        leg.tries += 1
+        leg.failure = reason
+        leg.next_try_at = now + timedelta(seconds=min(2**leg.tries, _LONGEST_WAIT))
+        if leg.tries == _MAX_TRIES:
+            raise_alert(
+                self._session,
+                f"{trade.name}: no stop order at the broker yet",
+                f"{contract.key}: {reason}. Still trying.",
+            )
+
     # Comparing with the broker
 
     def _reconcile(self, account: Account) -> None:
         session, now = self._session, self._clock()
-        self._keep_alive(account, now)
-        if self._reconciled_at is not None and now - self._reconciled_at < _RECONCILE_EVERY:
+        has_stops = self._has_stops(account)
+        self._keep_alive(account, now, has_stops=has_stops)
+        every = _RECONCILE_WITH_STOPS if self._looked_at else _RECONCILE_EVERY
+        if self._reconciled_at is not None and now - self._reconciled_at < every:
             return
         self._reconciled_at = now
         self._settle_expired(account)
@@ -690,9 +1121,14 @@ class AccountWorker:
         self._clear_problem(account, "broker")
         account.broker_funds = funds
         for fill in traded:
-            self._book_outside(account, fill)
+            if not fill.is_share:
+                self._book_outside(account, fill)
         session.commit()
-        self._compare(account, {symbol: holding.quantity for symbol, holding in held.items()})
+        self._compare(
+            account,
+            {symbol: holding.quantity for symbol, holding in held.items()},
+            [fill for fill in traded if fill.is_share],
+        )
         problem = session.get(AccountProblem, (account.id, "difference"), populate_existing=True)
         if problem is not None and problem.accept_broker:
             for symbol, change in self._differences.items():
@@ -702,9 +1138,22 @@ class AccountWorker:
             self._differences = {}
         session.commit()
 
-    def _keep_alive(self, account: Account, now: datetime) -> None:
+    def _has_stops(self, account: Account) -> bool:
+        return bool(
+            self._session.scalar(
+                select(
+                    exists().where(
+                        OrderGroup.account_id == account.id,
+                        OrderGroup.purpose == Purpose.STOP,
+                        OrderGroup.state.in_(ACTIVE_GROUPS),
+                    )
+                )
+            )
+        )
+
+    def _keep_alive(self, account: Account, now: datetime, *, has_stops: bool) -> None:
         try:
-            if self._broker.keep_alive(now):
+            if self._broker.keep_alive(now, has_stops=has_stops):
                 self._safety_switch_failed = False
         except BrokerDown as exc:
             log.warning("safety switch: %s", exc)
@@ -716,15 +1165,24 @@ class AccountWorker:
                     f"{exc}. If this system stops, waiting orders may stay at the broker.",
                 )
 
-    def _compare(self, account: Account, held: dict[str, Decimal]) -> None:
+    def _compare(
+        self, account: Account, held: dict[str, Decimal], sold: Sequence[OutsideFill]
+    ) -> None:
         """Report a difference once two checks in a row have found the same one.
 
         Brokers can take some seconds to show a new position, so one check proves nothing.
         """
         session, now = self._session, self._clock()
         busy = session.scalar(
-            select(func.count()).where(
-                Order.account_id == account.id, Order.state.in_((*LIVE_ORDERS, *UNCLEAR_ORDERS))
+            select(func.count())
+            .select_from(Order)
+            .join(OrderLeg, OrderLeg.id == Order.leg_id)
+            .join(OrderGroup, OrderGroup.id == OrderLeg.group_id)
+            .where(
+                Order.account_id == account.id,
+                Order.state.in_((*LIVE_ORDERS, *UNCLEAR_ORDERS)),
+                # Stop orders wait for days. Nothing is traded while they do.
+                or_(OrderGroup.purpose != Purpose.STOP, Order.filled > 0),
             )
         )
         if busy:
@@ -761,7 +1219,18 @@ class AccountWorker:
                 expired = expires_at is not None and expires_at <= now
                 if expired or (kind == Kind.EQUITY and differences[symbol] > 0):
                     del differences[symbol]
+        if differences and differences == self._differences:
+            for symbol, change in list(differences.items()):
+                if change < 0 and self._book_sold_shares(account, symbol, -change, sold):
+                    del differences[symbol]
+            self._short = {
+                symbol
+                for symbol, change in differences.items()
+                if change < 0 < ours.get(symbol, ZERO)
+            }
+            self._differences = dict(differences)
         if not differences:
+            self._short = set()
             account.matched_at = now
             self._clear_problem(account, "difference")
         elif differences == self._differences:
@@ -806,6 +1275,47 @@ class AccountWorker:
             f"{fill.side} {fill.quantity.normalize():f} {fill.symbol} at {fill.price} was not"
             " placed by this system. It has been added to your positions.",
         )
+
+    def _book_sold_shares(
+        self, account: Account, symbol: str, missing: Decimal, traded: Sequence[OutsideFill]
+    ) -> bool:
+        """Shares of ours are missing. If the user sold them at the broker, close the trade."""
+        session = self._session
+        theirs = []
+        for fill in traded:
+            if fill.symbol != symbol or fill.side != "sell":
+                continue
+            known = session.scalar(
+                select(
+                    exists().where(
+                        Order.account_id == account.id,
+                        Order.broker_order_id == fill.broker_order_id,
+                    )
+                    | exists().where(
+                        Fill.account_id == account.id, Fill.fill_key == f"broker:{fill.key}"
+                    )
+                )
+            )
+            if not known:
+                theirs.append(fill)
+        if sum((fill.quantity for fill in theirs), ZERO) < missing:
+            return False
+        left = missing
+        for fill in sorted(theirs, key=lambda fill: fill.at, reverse=True):
+            # They may have sold more: some of their own investments as well.
+            quantity = min(left, fill.quantity)
+            if quantity <= 0:
+                break
+            left -= quantity
+            key = f"broker:{fill.key}"
+            self._spread(account, symbol, -quantity, fill.price, fill.fee, key, "outside", fill.at)
+        raise_alert(
+            session,
+            f"{account.name}: shares sold at the broker",
+            f"{missing.normalize():f} {symbol} were sold outside this system. The trade has been"
+            " updated, and any stop order for them is withdrawn.",
+        )
+        return True
 
     def _accept(
         self, account: Account, symbol: str, change: Decimal, price: Decimal | None
@@ -950,6 +1460,10 @@ class AccountWorker:
 
     def _clear_problem(self, account: Account, code: str) -> None:
         clear_problem(self._session, account, code)
+
+
+def _day(moment: datetime) -> date:
+    return moment.astimezone(IST).date()
 
 
 def set_problem(session: Session, account: Account, code: str, message: str) -> None:

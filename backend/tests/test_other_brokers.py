@@ -54,11 +54,27 @@ class OtherBroker:
         self.calls.append(f"{request.method} {path}")
         if self.is_down:
             raise httpx.ReadTimeout("nothing came back")
+        for order in self.orders:
+            price = self.fyers.prices[self.names[order["name"]]]
+            if order["state"] == "trigger pending" and order["limit"] <= price <= order["stop"]:
+                order |= {"state": "complete", "filled": order["quantity"], "price": price}
         return self._kotak(request, path) if self.is_kotak else self._zerodha(request, path)
 
-    def fill(self, name: str, side: int, quantity: int, limit: float, tag: str, rests: bool) -> str:
+    def fill(
+        self,
+        name: str,
+        side: int,
+        quantity: int,
+        limit: float,
+        tag: str,
+        rests: bool,
+        stop: float = 0,
+    ) -> str:
         price = self.fyers.prices[self.names[name]]
         crosses = limit >= price if side > 0 else limit <= price
+        if stop:
+            assert side < 0 and limit < stop <= price and rests
+            crosses = False
         self.orders.append(
             {
                 "number": str(261222000000 + len(self.orders)),
@@ -66,7 +82,14 @@ class OtherBroker:
                 "side": side,
                 "quantity": quantity,
                 "filled": quantity if crosses else 0,
-                "state": "complete" if crosses else "open" if rests else "cancelled",
+                "state": "trigger pending"
+                if stop
+                else "complete"
+                if crosses
+                else "open"
+                if rests
+                else "cancelled",
+                "stop": stop,
                 "price": price if crosses else 0,
                 "limit": limit,
                 "tag": tag,
@@ -112,8 +135,9 @@ class OtherBroker:
             if event == "no permission":
                 return error(403, "PermissionException", "IP is not allowed")
             body = {key: values[0] for key, values in parse_qs(request.content.decode()).items()}
+            stop = float(body.get("trigger_price", 0))
             assert (body["order_type"], body["product"], body["exchange"]) == (
-                "LIMIT",
+                "SL" if stop else "LIMIT",
                 "NRML",
                 "NFO",
             )
@@ -125,6 +149,7 @@ class OtherBroker:
                 float(body["price"]),
                 body["tag"],
                 body["validity"] == "DAY",
+                stop,
             )
             if event == "answer lost":
                 return error(503, "NetworkException", "Gateway timed out")
@@ -202,7 +227,7 @@ class OtherBroker:
 
     def _cancel(self, number: str) -> None:
         for order in self.orders:
-            if order["number"] == number and order["state"] == "open":
+            if order["number"] == number and order["state"] in ("open", "trigger pending"):
                 order["state"] = "cancelled"
 
     # Kotak
@@ -240,8 +265,9 @@ class OtherBroker:
                 words = "Insufficient funds" if event == "refused" else "IP is not allowed"
                 reply = {"stat": "Not_Ok", "stCode": 1009, "emsg": words}
                 return httpx.Response(200, json=reply)
+            stop = float(body["tp"])
             assert (body["pt"], body["pc"], body["es"], body["am"]) == (
-                "L",
+                "SL" if stop else "L",
                 "NRML",
                 "nse_fo",
                 "NO",
@@ -253,6 +279,7 @@ class OtherBroker:
                 float(body["pr"]),
                 body["ig"],
                 body["rt"] == "DAY",
+                stop,
             )
             if event == "answer lost":
                 reply = {"stat": "Not_Ok", "stCode": 1005, "emsg": "Internal Error"}
@@ -510,6 +537,33 @@ def test_own_shares_are_left_alone_and_a_trade_made_by_hand_is_noticed(desk: Fye
     desk.go(4, seconds=31)
     assert desk.held(desk.live) == {desk.options[26_100, "PE"]: -65}
     assert "outside" in desk.db.scalars(select(Trade.name)).one()
+
+
+@pytest.mark.parametrize("how", ["closed by hand", "price falls"])
+def test_a_stop_order(desk: FyersDesk, how: str) -> None:
+    broker = desk.broker  # type: ignore[attr-defined]
+    desk.go(3, seconds=31)  # the account's positions are compared first
+    request = EntryRequest(
+        account_id=desk.live.id,
+        legs=[LegRequest(desk.options[26_000, "CE"], "buy", Decimal(65))],
+        stop_order_pct=Decimal(10),
+    )
+    request_entry(desk.db, request, key="1", source="test", by="me", now=desk.clock())
+    desk.db.commit()
+    desk.go(6)
+    [_, stop] = broker.orders
+    assert (stop["state"], stop["stop"], stop["limit"]) == ("trigger pending", 90, 88.2)
+    if how == "price falls":
+        desk.exchange.prices[CALL] = 89.0
+    else:
+        trade = desk.db.scalars(select(Trade)).one()
+        request_exit(desk.db, trade, source="test", by="me", note="done", now=desk.clock())
+        desk.db.commit()
+    desk.go(6)
+    assert broker.filled == [(CALL, 65), (CALL, -65)]
+    assert desk.held(desk.live) == {}
+    assert not [order for order in broker.orders if order["state"] == "trigger pending"]
+    assert desk.db.scalars(select(Trade)).one().closed_at is not None
 
 
 def test_nothing_is_sent_without_todays_login(desk: FyersDesk) -> None:

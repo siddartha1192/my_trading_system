@@ -167,6 +167,10 @@ function Ticket({ account, start }: { account: Account; start: Start | undefined
   const [name, setName] = useState(start?.name ?? "");
   const [strategy, setStrategy] = useState("manual");
   const [stop, setStop] = useState(start?.stop ?? "");
+  const suggestedStop = account.limits.stop_order_pct;
+  const [protect, setProtect] = useState(suggestedStop !== null);
+  const [stopKind, setStopKind] = useState<"percent" | "price">("percent");
+  const [stopAt, setStopAt] = useState(trimNumber(suggestedStop ?? "10"));
   const [keep, setKeep] = useState(false);
   const [minutes, setMinutes] = useState("60");
   const money = account.currency;
@@ -175,8 +179,14 @@ function Ticket({ account, start }: { account: Account; start: Start | undefined
   const suggested = first
     ? `${first.instrument.underlying} ${legs.length === 1 ? (first.side === "buy" ? "bought" : "sold") : `${legs.length} legs`}`
     : "";
+  // Selling the bought cover alone would leave a sold option without any.
+  const allBought = legs.every((leg) => leg.side === "buy");
+  const byPrice = stopKind === "price" && legs.length === 1;
+  const hasStopOrder = protect && allBought;
   const ready =
-    legs.length > 0 && legs.every((leg) => Number(leg.lots) > 0 && Number.isInteger(+leg.lots));
+    legs.length > 0 &&
+    legs.every((leg) => Number(leg.lots) > 0 && Number.isInteger(+leg.lots)) &&
+    (!hasStopOrder || (Number(stopAt) > 0 && (byPrice || Number(stopAt) < 100)));
   const order: OrderDraft = {
     account_id: account.id,
     name: name.trim() || suggested,
@@ -188,6 +198,7 @@ function Ticket({ account, start }: { account: Account; start: Start | undefined
       limit_price: legs.length === 1 && leg.limit ? leg.limit : null,
     })),
     stop_loss: stop || null,
+    stop_order: !hasStopOrder ? null : byPrice ? { price: stopAt } : { percent: stopAt },
     on_incomplete: keep ? "keep" : "unwind",
     valid_minutes: Number(minutes) || 60,
   };
@@ -328,6 +339,66 @@ function Ticket({ account, start }: { account: Account; start: Start | undefined
               </label>
             )}
           </div>
+          <div>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={hasStopOrder}
+                disabled={!allBought}
+                onChange={(event) => setProtect(event.target.checked)}
+              />
+              Also place a stop-loss order at the broker once this is bought
+            </label>
+            {!allBought && (
+              <p className="muted small">
+                Only possible when every leg is bought. For this trade, use the stop loss for the
+                whole trade, which closes all legs together.
+              </p>
+            )}
+            {hasStopOrder && (
+              <>
+                <div className="row" style={{ alignItems: "center", marginTop: "0.5rem" }}>
+                  <label className="row" style={{ alignItems: "center" }}>
+                    Sell if the price falls {byPrice ? "to" : "by"}
+                    <input
+                      type="number"
+                      min="0"
+                      max={byPrice ? undefined : 99}
+                      step="any"
+                      required
+                      value={stopAt}
+                      onChange={(event) => setStopAt(event.target.value)}
+                      style={{ width: "7rem" }}
+                    />
+                  </label>
+                  {legs.length === 1 ? (
+                    <select
+                      aria-label="How the stop order is given"
+                      value={stopKind}
+                      onChange={(event) => {
+                        setStopKind(event.target.value as typeof stopKind);
+                        setStopAt("");
+                      }}
+                    >
+                      <option value="percent">% below the buying price</option>
+                      <option value="price">exact price</option>
+                    </select>
+                  ) : (
+                    <span>% below the buying price, for each leg</span>
+                  )}
+                </div>
+                <p className="muted small">
+                  It is cancelled by itself when you close the trade, and placed again each morning
+                  while you hold it.
+                </p>
+              </>
+            )}
+          </div>
+          {legs.length > 1 && !allBought && legs.some((leg) => leg.side === "buy") && (
+            <p className="muted small">
+              The bought legs are filled first. Nothing is sold until they are complete.
+            </p>
+          )}
           {legs.length > 1 && (
             <label className="check">
               <input

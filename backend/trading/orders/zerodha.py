@@ -118,13 +118,15 @@ class ZerodhaLive:
                 "tradingsymbol": name.symbol,
                 "exchange": name.exchange,
                 "transaction_type": ticket.side.upper(),
-                "order_type": "LIMIT",
+                "order_type": "LIMIT" if ticket.trigger_price is None else "SL",
                 "quantity": str(int(ticket.quantity)),
                 "product": _product(ticket.contract),
                 "price": f"{ticket.limit_price.normalize():f}",
                 "validity": "DAY" if ticket.rests else "IOC",
                 "tag": ticket.reference,
             }
+            if ticket.trigger_price is not None:
+                body["trigger_price"] = f"{ticket.trigger_price.normalize():f}"
             response = self._call("POST", "/orders/regular", data=body)
         except (httpx.ConnectError, httpx.ConnectTimeout, Down) as exc:
             reason = str(exc) if isinstance(exc, Down) else "Could not connect to Zerodha"
@@ -218,13 +220,11 @@ class ZerodhaLive:
         return gather(self._names, rows, _SHARES)
 
     def fills(self, since: datetime) -> list[OutsideFill]:
-        """Today's trades in futures and options. Shares are left out, because the user's own
-        investments are in the same account."""
+        """Today's trades."""
         rows = [
             (row, at)
             for row in self.ask("GET", "/trades") or []
-            if row["exchange"] not in _SHARES
-            and (at := _moment(row.get("fill_timestamp"), self._clock())) >= since
+            if (at := _moment(row.get("fill_timestamp"), self._clock())) >= since
         ]
         ours = self._names.ours({(row["exchange"], row["tradingsymbol"]) for row, _ in rows})
         return [
@@ -241,6 +241,7 @@ class ZerodhaLive:
                 fee=Decimal(0),  # not stated
                 at=at,
                 kind="normal",
+                is_share=row["exchange"] in _SHARES,
             )
             for row, at in rows
         ]
@@ -249,7 +250,7 @@ class ZerodhaLive:
         net = (self.ask("GET", "/user/margins/equity") or {}).get("net")
         return None if net is None else Decimal(str(net))
 
-    def keep_alive(self, now: datetime) -> bool:
+    def keep_alive(self, now: datetime, *, has_stops: bool = False) -> bool:
         return False  # Zerodha cancels nothing by itself when we vanish
 
     # Prices and margin

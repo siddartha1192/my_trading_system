@@ -28,6 +28,7 @@ from trading.orders.models import (
 )
 from trading.orders.payoff import Leg, has_naked_option, worst_loss
 from trading.orders.requests import EntryRequest, active_halts, halt_for
+from trading.orders.stops import rounded_down
 
 MAX_BOOK_AGE = timedelta(seconds=30)
 _WIDE_SPREAD_PCT = Decimal(10)
@@ -235,6 +236,44 @@ def estimate_margin(legs: Sequence[Leg], worst: Decimal | None) -> Decimal:
     return margin if worst is None else min(margin, worst)
 
 
+def _check_stop_order(
+    request: EntryRequest, legs: Sequence[Leg], account: Account, result: Assessment
+) -> Decimal | None:
+    """Return what is lost if every stop order sells at its price."""
+    if not request.has_stop_order:
+        return None
+    lost = Decimal(0)
+    for leg in legs:
+        contract, price = leg.contract, leg.price
+        if request.stop_order_price is not None:
+            stop = request.stop_order_price
+        else:
+            stop = price * (1 - (request.stop_order_pct or Decimal(0)) / 100)
+        stop = max(rounded_down(stop, contract.tick), contract.tick)
+        if stop >= price:
+            detail = f"{contract.key}: {stop.normalize():f} is not below the price of {price:.8g}"
+            result.add("Stop order", False, detail)
+            continue
+        lost += (price - stop) * leg.size
+        detail = f"{contract.key}: sells when it falls to about {stop.normalize():f}"
+        if contract.max_order is not None and leg.quantity > contract.max_order:
+            # The rest is sold by the risk monitor once the price is there.
+            detail += (
+                f". The broker takes at most {contract.max_order.normalize():f} per order, so"
+                " this system has to sell the rest and must be running"
+            )
+            result.checks.append(Check("Stop order", "warn", detail))
+        elif contract.kind == Kind.EQUITY and account.is_live:
+            detail += (
+                ". From the next day on, your broker only sells delivery shares if you have"
+                " DDPI, or have authorised them that day with your TPIN"
+            )
+            result.checks.append(Check("Stop order", "warn", detail))
+        else:
+            result.add("Stop order", True, detail)
+    return lost
+
+
 def _already_in(session: Session, trade: Trade, now: datetime) -> tuple[list[Leg], Decimal]:
     """Return what a trade holds, and its profit from what it has closed."""
     positions = session.scalars(select(Position).where(Position.trade_id == trade.id)).all()
@@ -290,7 +329,10 @@ def _check_money(
 
     worst = worst_loss(legs)
     result.worst = None if worst is None else max(worst - booked, Decimal(0))
-    candidates = [loss for loss in (result.worst, request.stop_loss) if loss is not None]
+    stop_order = _check_stop_order(request, legs, account, result) if adds_to is None else None
+    candidates = [
+        loss for loss in (result.worst, request.stop_loss, stop_order) if loss is not None
+    ]
     allowed, halved = trade_limit(figures, limits)
     if adds_to is not None and adds_to.risk is not None:
         # Its first loss lowers the capital a little, but the whole trade was approved.

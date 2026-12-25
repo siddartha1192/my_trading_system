@@ -1,12 +1,19 @@
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StringConstraints,
+    model_validator,
+)
 from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -17,12 +24,13 @@ from trading.core.audit import record
 from trading.core.crypto import encrypt
 from trading.core.db import get_engine
 from trading.instruments.models import Instrument, Market
-from trading.orders import contracts, risk
+from trading.orders import contracts, risk, stops
 from trading.orders.broker import BrokerDown, NoPrice, Venue
 from trading.orders.ledger import summarise, unrealised
 from trading.orders.models import (
     ACTIVE_GROUPS,
     LIVE_KINDS,
+    LIVE_ORDERS,
     LOGIN_KINDS,
     Account,
     AccountKind,
@@ -82,6 +90,7 @@ class LimitsOut(BaseModel):
     max_entries_per_minute: int
     allow_naked_options: bool
     max_lots: int | None
+    stop_order_pct: Decimal | None
 
 
 Share = Annotated[Decimal, Field(gt=0, le=100, decimal_places=3)]
@@ -98,6 +107,7 @@ class LimitsIn(BaseModel):
     max_entries_per_minute: Annotated[int, Field(ge=1, le=100)]
     allow_naked_options: bool
     max_lots: Annotated[int, Field(ge=1, le=10_000)] | None = None
+    stop_order_pct: Annotated[Decimal, Field(gt=0, lt=100, decimal_places=3)] | None = None
 
 
 class ProblemOut(BaseModel):
@@ -306,12 +316,27 @@ class LegIn(BaseModel):
     limit_price: Money | None = None
 
 
+class StopOrderIn(BaseModel):
+    """How far below the buying price, or at which price. Exactly one of them."""
+
+    percent: Annotated[Decimal, Field(gt=0, lt=100, decimal_places=3)] | None = None
+    price: Money | None = None
+
+    @model_validator(mode="after")
+    def _has_one(self) -> Self:
+        if (self.percent is None) == (self.price is None):
+            raise ValueError("Give the stop order a percentage or a price")
+        return self
+
+
 class OrderIn(BaseModel):
     account_id: int
     legs: Annotated[list[LegIn], Field(min_length=1, max_length=8)]
     strategy: Strategy = "manual"
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
     stop_loss: Money | None = None
+    # Placed at the broker as a separate order, once what is bought has been bought.
+    stop_order: StopOrderIn | None = None
     on_incomplete: Literal["unwind", "keep"] = "unwind"
     # Only limit orders use this. Others are dropped if they cannot start within a minute.
     valid_minutes: Annotated[int, Field(ge=1, le=1440)] = 1
@@ -359,6 +384,8 @@ def _entry(body: OrderIn) -> EntryRequest:
         name=body.name,
         stop_loss=body.stop_loss,
         on_incomplete=body.on_incomplete,
+        stop_order_pct=body.stop_order.percent if body.stop_order else None,
+        stop_order_price=body.stop_order.price if body.stop_order else None,
         valid_for=timedelta(
             minutes=body.valid_minutes if body.legs[0].limit_price is not None else 1
         ),
@@ -574,12 +601,24 @@ def cancel(db: Db, user: CurrentUser, group_id: int) -> None:
         raise HTTPException(
             status.HTTP_409_CONFLICT, "Closing a trade cannot be stopped part of the way"
         )
+    if group.purpose == Purpose.STOP:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Switch the stop order off at its trade, under Trading"
+        )
     group.cancel_requested = True
     add_event(db, group, "cancel", f"Asked by {user.email}")
     db.commit()
 
 
 # Trades
+
+
+class StopOrderOut(BaseModel):
+    price: Decimal
+    # waiting at the broker, on its way there, or only watched by this system
+    state: Literal["waiting", "placing", "watched"]
+    quantity: Decimal | None  # of the order at the broker
+    problem: str | None
 
 
 class PositionOut(BaseModel):
@@ -590,6 +629,7 @@ class PositionOut(BaseModel):
     mark: Decimal | None
     mark_at: datetime | None
     pnl: Decimal
+    stop_order: StopOrderOut | None
 
 
 class TradeOut(BaseModel):
@@ -598,6 +638,8 @@ class TradeOut(BaseModel):
     name: str
     strategy: str
     stop_loss: Decimal | None
+    stop_order_on: bool
+    can_have_stop_order: bool
     risk: Decimal | None
     margin: Decimal
     opened_at: datetime
@@ -638,10 +680,94 @@ def trades(
         .order_by(Position.instrument_id)
     ).tuples():
         positions[position.trade_id].append((position, key))
-    return [_trade_out(trade, positions[trade.id], trade.id in closing) for trade in rows]
+    by_hand = _placed_by_hand(db, ids)
+    protection = {} if closed else _stop_orders(db, rows, positions)
+    return [
+        _trade_out(
+            trade,
+            positions[trade.id],
+            is_closing=trade.id in closing,
+            by_hand=trade.id in by_hand,
+            protection=protection,
+        )
+        for trade in rows
+    ]
 
 
-def _trade_out(trade: Trade, held: list[tuple[Position, str]], is_closing: bool) -> TradeOut:
+def _placed_by_hand(db: Session, ids: Sequence[int]) -> set[int]:
+    """Strategies and alerts have their own rules for getting out, so theirs are left alone."""
+    return set(
+        db.scalars(
+            select(OrderGroup.trade_id).where(
+                OrderGroup.trade_id.in_(ids),
+                OrderGroup.purpose == Purpose.ENTRY,
+                OrderGroup.source == "dashboard",
+            )
+        )
+    )
+
+
+def _stop_orders(
+    db: Session, trades: Sequence[Trade], positions: dict[int, list[tuple[Position, str]]]
+) -> dict[tuple[int, int], StopOrderOut]:
+    """The stop order of each position that has one, by trade and contract."""
+    wanted = [trade for trade in trades if stops.is_wanted(trade)]
+    if not wanted:
+        return {}
+    ids = [trade.id for trade in wanted]
+    held = {(row.trade_id, row.instrument_id): row for i in ids for row, _ in positions[i]}
+    known = contracts.load(db, {number for _, number in held}, datetime.now(UTC))
+    legs = {
+        (trade_id, leg.instrument_id): leg
+        for leg, trade_id in db.execute(
+            select(OrderLeg, OrderGroup.trade_id)
+            .join(OrderGroup, OrderGroup.id == OrderLeg.group_id)
+            .where(
+                OrderGroup.trade_id.in_(ids),
+                OrderGroup.purpose == Purpose.STOP,
+                OrderGroup.state.in_(ACTIVE_GROUPS),
+            )
+        ).tuples()
+    }
+    waiting = {
+        order.leg_id: order
+        for order in db.scalars(
+            select(Order).where(
+                Order.leg_id.in_([leg.id for leg in legs.values()]), Order.state.in_(LIVE_ORDERS)
+            )
+        )
+    }
+    found = {}
+    for trade in wanted:
+        for position, _ in positions[trade.id]:
+            key = (trade.id, position.instrument_id)
+            level = stops.level(trade, position, known[position.instrument_id].tick)
+            if level is None:
+                continue
+            leg = legs.get(key)
+            order = waiting.get(leg.id) if leg is not None else None
+            problem = leg.failure if leg is not None and trade.stop_order_on else None
+            found[key] = StopOrderOut(
+                price=level,
+                state="waiting"
+                if order is not None
+                else "watched"
+                if problem or not trade.stop_order_on
+                else "placing",
+                quantity=order.quantity - order.filled if order is not None else None,
+                problem=problem,
+            )
+    return found
+
+
+def _trade_out(
+    trade: Trade,
+    held: list[tuple[Position, str]],
+    *,
+    is_closing: bool,
+    by_hand: bool,
+    protection: dict[tuple[int, int], StopOrderOut],
+) -> TradeOut:
     fees = sum((position.fees for position, _ in held), Decimal(0))
     gains = {
         position.instrument_id: position.realised + unrealised(position) for position, _ in held
@@ -652,6 +778,10 @@ def _trade_out(trade: Trade, held: list[tuple[Position, str]], is_closing: bool)
         name=trade.name,
         strategy=trade.strategy,
         stop_loss=trade.stop_loss,
+        stop_order_on=trade.stop_order_on,
+        can_have_stop_order=by_hand
+        and any(position.quantity > 0 for position, _ in held)
+        and not any(position.quantity < 0 for position, _ in held),
         risk=trade.risk,
         margin=trade.margin,
         opened_at=trade.opened_at,
@@ -668,6 +798,7 @@ def _trade_out(trade: Trade, held: list[tuple[Position, str]], is_closing: bool)
                 mark=position.mark,
                 mark_at=position.mark_at,
                 pnl=gains[position.instrument_id],
+                stop_order=protection.get((trade.id, position.instrument_id)),
             )
             for position, key in held
         ],
@@ -716,6 +847,92 @@ def change_stop(db: Db, user: CurrentUser, trade_id: int, body: StopIn) -> None:
         after=str(body.stop_loss),
     )
     trade.stop_loss = body.stop_loss
+    db.commit()
+
+
+class StopOrderChange(BaseModel):
+    on: bool  # whether it waits at the broker
+    # For a trade that has none yet: how far below the average price.
+    percent: Annotated[Decimal, Field(gt=0, lt=100, decimal_places=3)] | None = None
+    # The new price for one contract.
+    instrument_id: int | None = None
+    price: Money | None = None
+
+
+@router.put("/trades/{trade_id}/stop-order", status_code=status.HTTP_204_NO_CONTENT)
+def change_stop_order(db: Db, user: CurrentUser, trade_id: int, body: StopOrderChange) -> None:
+    """Add a stop order to an open trade, move it, or switch it on or off."""
+    trade = _open_trade(db, trade_id)
+    if not _placed_by_hand(db, [trade.id]):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This trade is run by a strategy or an alert, which closes it by its own rules",
+        )
+    held = db.scalars(
+        select(Position).where(Position.trade_id == trade.id, Position.quantity != 0)
+    ).all()
+    if any(position.quantity < 0 for position in held):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "A stop order only works when everything in the trade was bought",
+        )
+    known = contracts.load(db, [position.instrument_id for position in held], datetime.now(UTC))
+    levels = {
+        position.instrument_id: stops.level(trade, position, known[position.instrument_id].tick)
+        for position in held
+    }
+    if body.price is not None:
+        position = next((row for row in held if row.instrument_id == body.instrument_id), None)
+        if position is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "This trade does not hold that contract")
+        now_at = levels[position.instrument_id]
+        if now_at is not None and body.price < now_at:
+            # The risk checks approved the old one. Moving it away would go round them.
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "A stop order can only be moved closer, not further away"
+            )
+        if not stops.is_wanted(trade):
+            if len(held) > 1:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "With several contracts, give a percentage first"
+                )
+            trade.stop_order_price = body.price
+        position.stop_price = body.price
+    elif body.percent is not None:
+        if stops.is_wanted(trade):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "It has a stop order already. Move that one"
+            )
+        trade.stop_order_pct = body.percent
+    elif not stops.is_wanted(trade):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Say where the stop order should be")
+    if body.price is not None or body.percent is not None:
+        for position in held:
+            contract = known[position.instrument_id]
+            new = stops.level(trade, position, contract.tick)
+            if new is not None and position.mark is not None and new >= position.mark:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    f"{contract.key} is at {position.mark:.8g} now, which is not above"
+                    f" {new:.8g}. To sell it now, close the trade",
+                )
+    trade.stop_order_on = body.on
+    # Whatever the broker said before, it is asked again.
+    db.execute(
+        update(OrderLeg)
+        .where(
+            OrderLeg.group_id.in_(
+                select(OrderGroup.id).where(
+                    OrderGroup.trade_id == trade.id,
+                    OrderGroup.purpose == Purpose.STOP,
+                    OrderGroup.state.in_(ACTIVE_GROUPS),
+                )
+            )
+        )
+        .values(failure=None, next_try_at=None, tries=0)
+    )
+    changes = body.model_dump(mode="json", exclude_none=True)
+    record(db, user.email, "trade.stop_order", trade=trade.id, **changes)
     db.commit()
 
 

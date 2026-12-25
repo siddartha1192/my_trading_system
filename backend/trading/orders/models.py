@@ -45,6 +45,7 @@ LIVE_KINDS = (AccountKind.DELTA_LIVE, *LOGIN_KINDS)
 class Purpose(StrEnum):
     ENTRY = "entry"
     EXIT = "exit"
+    STOP = "stop"  # waits at the broker to sell what was bought, if its price falls
 
 
 class GroupState(StrEnum):
@@ -154,6 +155,8 @@ class RiskLimits(Base):
     allow_naked_options: Mapped[bool] = mapped_column(default=False)
     # The most lots of one future or option in an order. None means no such limit.
     max_lots: Mapped[int | None]
+    # How far below the buying price the order page suggests a stop order. None suggests none.
+    stop_order_pct: Mapped[Decimal | None] = mapped_column(Percent)
 
 
 class Trade(Base):
@@ -163,6 +166,9 @@ class Trade(Base):
     __table_args__ = (
         Index("ix_trades_open", "account_id", postgresql_where=text("closed_at IS NULL")),
         Index("ix_trades_closed", "account_id", "closed_at"),
+        CheckConstraint(
+            "stop_order_pct IS NULL OR stop_order_price IS NULL", name="one_kind_of_stop_order"
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
@@ -171,6 +177,12 @@ class Trade(Base):
     name: Mapped[str] = mapped_column(String(120))
     # The whole trade is closed when its open loss reaches this.
     stop_loss: Mapped[Decimal | None] = mapped_column(Money)
+    # What was bought is sold when its own price falls this far below the average paid, or to
+    # this price. See stops.py.
+    stop_order_pct: Mapped[Decimal | None] = mapped_column(Percent)
+    stop_order_price: Mapped[Decimal | None] = mapped_column(Money)
+    # Whether an order waits at the broker for that. If not, only this system watches.
+    stop_order_on: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     margin: Mapped[Decimal] = mapped_column(Money, default=Decimal(0))
     risk: Mapped[Decimal | None] = mapped_column(Money)
     opened_at: Mapped[datetime] = mapped_column(Moment, server_default=func.now())
@@ -192,7 +204,14 @@ class OrderGroup(Base):
             unique=True,
             postgresql_where=text(f"purpose = 'exit' AND {_ACTIVE_GROUP_SQL}"),
         ),
-        CheckConstraint("purpose = 'exit' OR expires_at IS NOT NULL", name="entries_expire"),
+        # Two of these would sell the same thing twice.
+        Index(
+            "uq_order_groups_one_stop",
+            "trade_id",
+            unique=True,
+            postgresql_where=text(f"purpose = 'stop' AND {_ACTIVE_GROUP_SQL}"),
+        ),
+        CheckConstraint("purpose <> 'entry' OR expires_at IS NOT NULL", name="entries_expire"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
@@ -239,7 +258,8 @@ class OrderLeg(Base):
     quantity: Mapped[Decimal] = mapped_column(Money)
     filled: Mapped[Decimal] = mapped_column(Money, default=Decimal(0))
     limit_price: Mapped[Decimal | None] = mapped_column(Money)
-    # The market price when we first tried. Slippage is measured from here.
+    # The market price when we first tried, or the price a stop order waits for. Slippage is
+    # measured from here.
     arrival_price: Mapped[Decimal | None] = mapped_column(Money)
     tries: Mapped[int] = mapped_column(SmallInteger, default=0)
     next_try_at: Mapped[datetime | None] = mapped_column(Moment)
@@ -269,6 +289,8 @@ class Order(Base):
     side: Mapped[str] = mapped_column(String(4))
     quantity: Mapped[Decimal] = mapped_column(Money)
     limit_price: Mapped[Decimal] = mapped_column(Money)
+    # It only joins the market once the price has reached this.
+    trigger_price: Mapped[Decimal | None] = mapped_column(Money)
     rests: Mapped[bool]  # stays in the market until filled, instead of filling at once or not
     reduce_only: Mapped[bool]
     state: Mapped[str] = mapped_column(String(10), default=OrderState.SUBMITTING)
@@ -331,6 +353,8 @@ class Position(Base):
     mark: Mapped[Decimal | None] = mapped_column(Money)
     mark_at: Mapped[datetime | None] = mapped_column(Moment)
     spot: Mapped[Decimal | None] = mapped_column(Money)  # the underlying's price at the time
+    # Where the user has moved its stop order to.
+    stop_price: Mapped[Decimal | None] = mapped_column(Money)
 
 
 class Halt(Base):
@@ -386,6 +410,8 @@ class PaperOrder(Base):
     side: Mapped[str] = mapped_column(String(4))
     quantity: Mapped[Decimal] = mapped_column(Money)
     limit_price: Mapped[Decimal] = mapped_column(Money)
+    # Removed once the price has reached it, because then it is an ordinary order.
+    trigger_price: Mapped[Decimal | None] = mapped_column(Money)
     rests: Mapped[bool]
     state: Mapped[str] = mapped_column(String(10))
     filled: Mapped[Decimal] = mapped_column(Money, default=Decimal(0))

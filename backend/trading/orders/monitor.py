@@ -10,7 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from trading.alerts.service import raise_alert
-from trading.orders import contracts
+from trading.orders import contracts, stops
 from trading.orders.broker import Broker, BrokerDown, NoPrice
 from trading.orders.engine import clear_problem, set_problem
 from trading.orders.ledger import (
@@ -35,6 +35,8 @@ from trading.risk.report import save_exposure
 log = logging.getLogger(__name__)
 
 SNAPSHOT_MINUTES = 3
+# A stop order at the broker gets this long to sell by itself.
+_STOP_ORDER_MAY_TAKE = timedelta(seconds=10)
 
 
 class Monitor:
@@ -49,6 +51,8 @@ class Monitor:
         self._clock = clock
         self._saved: dict[int, datetime] = {}
         self._measured: dict[int, datetime] = {}
+        # Since when a price has been past its stop order, by trade and contract.
+        self._passed: dict[tuple[int, int], datetime] = {}
 
     def step(self) -> None:
         with Session(self._engine) as session:
@@ -123,6 +127,11 @@ class Monitor:
             known = contracts.load(session, [p.instrument_id for p in positions], now)
             if any(is_old(p, known.get(p.instrument_id), now) for p in positions):
                 unwatched.append(trade.name)
+            if stops.is_wanted(trade):
+                for position in positions:
+                    contract = known.get(position.instrument_id)
+                    if contract is not None:
+                        self._back_up_stop_order(session, trade, position, contract, now)
             if trade.stop_loss is None:
                 continue
             # Old prices still count here: if they already show the loss, waiting is worse.
@@ -144,6 +153,40 @@ class Monitor:
             )
         else:
             clear_problem(session, account, "old_prices")
+
+    def _back_up_stop_order(
+        self,
+        session: Session,
+        trade: Trade,
+        position: Position,
+        contract: contracts.Contract,
+        now: datetime,
+    ) -> None:
+        """Sell if the price is past the level and the broker's stop order has not done it.
+
+        There may be none, or the price may have jumped past its limit.
+        """
+        key = (trade.id, position.instrument_id)
+        level = stops.level(trade, position, contract.tick)
+        if (
+            level is None
+            or position.mark is None
+            or position.mark > level
+            or contract.closed_reason(now)
+        ):
+            self._passed.pop(key, None)
+            return
+        since = self._passed.setdefault(key, now)
+        waits = any(
+            order.instrument_id == position.instrument_id
+            for order in session.scalars(stops.waiting(trade.id))
+        )
+        if waits and now - since < _STOP_ORDER_MAY_TAKE:
+            return
+        why = ", and the stop order at the broker has not sold it" if waits else ""
+        note = f"The price fell to {position.mark:.8g}{why}"
+        if stops.sell(session, trade, position, contract, note, now):
+            raise_alert(session, f"{trade.name}: stop loss reached", f"{note}. Selling it.")
 
     def _avoid_delivery(self, session: Session, account: Account, now: datetime) -> None:
         """Close trades in share futures and options before they turn into shares."""
