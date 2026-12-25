@@ -19,7 +19,7 @@ from trading.instruments.models import (
 )
 from trading.lab.settings import Market as MarketSettings
 from trading.lab.settings import TestSettings
-from trading.orders.risk import MARGIN_RATES
+from trading.orders.margin import MARGIN_RATES
 
 _GST = 1.18
 

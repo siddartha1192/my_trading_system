@@ -247,7 +247,7 @@ Open **Simulator** and pick a day and time. BTC and ETH work without a login.
 2. Move the clock with the buttons, or press **Play**. At the end of a day it goes on with the next one.
 3. Close single positions, switch them on and off, change their lots, or add others at a later time.
 
-- **Payoff:** profit at expiry and now, breakevens, chance of profit, estimated margin and the usual range (σ). Move the date and volatility to see what they would do.
+- **Payoff:** profit at expiry and now, breakevens, chance of profit, estimated margin and the usual range (σ). Profits and losses are also shown as a share of the margin, and prices as a distance from the price of now. Move the date and volatility to see what they would do.
 - **Also shown:** Greeks, profit over time, the straddle price, and open interest with max pain on recorded days.
 - **No peeking.** Nothing from after the time shown is used.
 - **Prices are downloaded once.** The first look at a BTC day takes about 5 seconds. Meanwhile the next two days are fetched in the background, so that they open at once. Moving the clock and changing positions downloads nothing.
@@ -409,7 +409,9 @@ deploy/check-sandbox.sh
 
 ## Known limits
 
-- Margin for Indian trades is an estimate, and paper trades on Indian options settle at the average of the index from 15:00 to 15:30, which can differ a little from the official price.
+- Margin for futures and options in India is an estimate by the rules of NSE Clearing: price risk (SPAN) plus 2% of the contract value for every sold index option, even a covered one, and 2% more on its last day. For Nifty and Bank Nifty it was mostly within 5% of the exchange's own file for 9 and 24 December 2026. Share options use one cautious rate for all shares, Sensex uses Nifty's rates, and brokers can ask for more. Real accounts use the broker's own figure when it answers. Backtests from before this change keep their old, lower margin until you run them again.
+- Margin for BTC and ETH is a rough figure. It assumes that a bought option limits the margin of a sold one, which depends on your settings at Delta.
+- Paper trades on Indian options settle at the average of the index from 15:00 to 15:30, which can differ a little from the official price.
 - Paper orders fill at the price on offer, but real orders also move the market and wait in line, so real results will be somewhat worse.
 - Live and paper trades in shares are charged as delivery trades, even when sold the same day, unless you chose intraday. Tests in the strategy lab use the cheaper same-day charges for those.
 - Shares cannot be sold short for a day. Use the future.

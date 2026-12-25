@@ -38,7 +38,7 @@ from trading.oi.book import PastBook
 from trading.oi.signal import Reading, first_signal, read
 from trading.orders import payoff
 from trading.orders.contracts import Contract
-from trading.orders.risk import estimate_margin
+from trading.orders.margin import estimate_margin
 from trading.simulator.tape import Recordings
 
 STILL_OPEN = "It would still be open today"
@@ -480,7 +480,13 @@ class Replay:
         entered = max(leg.result.opened_at for leg in self._open)
         expiry = self._open[0].option.expiry
         legs = [_as_payoff(leg) for leg in self._open]
-        margin = float(estimate_margin(legs, payoff.worst_loss(legs)))
+        spot = test.spot(self._start)
+        margin = estimate_margin(
+            legs,
+            payoff.worst_loss(legs),
+            from_minute(self._start),
+            {legs[0].contract.underlying: spot},
+        )
         premium = sum(leg.sign * leg.units * leg.opened_price for leg in self._results())
         limits = TradeLimits.at_entry(strategy, premium)
 
@@ -508,8 +514,8 @@ class Replay:
             exited_at=final.closed_at,
             reason=final.reason,
             worst=min(limits.worst, sum(leg.net for leg in closed)),
-            margin=margin,
-            spot=test.spot(self._start),
+            margin=float(margin.total),
+            spot=spot,
             legs=closed,
         )
 

@@ -366,6 +366,7 @@ export interface Outlook {
   breakevens: number[];
   chance: number | null;
   margin: number;
+  margin_parts: { price_risk: number; exposure: number };
   spread: number;
   greeks: PositionGreeks;
   spots: number[];

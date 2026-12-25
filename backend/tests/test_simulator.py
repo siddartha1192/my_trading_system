@@ -14,8 +14,9 @@ from sqlalchemy.orm import Session
 
 from tests.test_api import sign_in
 from tests.test_backtest import FakeSource, flat
+from tests.test_backtest import each_day as days_between
 from trading.backtest.definition import Underlying
-from trading.backtest.history import DayPrices, HistoryError, Stopped, from_minute, midnight
+from trading.backtest.history import DayPrices, HistoryError, Option, Stopped, from_minute, midnight
 from trading.core.config import IST
 from trading.instruments.models import ContractSpec, Instrument
 from trading.market_data.calendar import is_trading_day
@@ -322,9 +323,74 @@ def test_an_iron_condor(ask: Ask, source: FakeSource) -> None:
     assert (outlook["best"], outlook["worst"]) == (pytest.approx(360), pytest.approx(-640))
     assert outlook["breakevens"] == [pytest.approx(47_640), pytest.approx(52_360)]
     assert 0.5 < outlook["chance"] < 1
+    assert outlook["margin"] == pytest.approx(640)  # Delta's own rules are not known
     # Without the bought call, a rise can cost any amount.
     held[2]["counts"] = False
     assert ask(at("10:00"), held)["totals"]["outlook"]["worst"] is None
+
+
+class NiftySource(FakeSource):
+    """Nifty on 9 December 2026 with the options of 29 December, at a volatility of 13.5%."""
+
+    SPOT, EXPIRY = 25_938.35, date(2026, 12, 29)
+    TRADED = {"PE-25750": 196.55, "PE-25850": 229.05, "CE-26050": 341.65, "CE-26150": 292.95}
+
+    def expiries(self, underlying: Underlying, first: date, last: date) -> list[date]:
+        return [self.EXPIRY] if first <= self.EXPIRY <= last else []
+
+    def contracts(self, underlying: Underlying, expiry: date, *, monthly: bool) -> list[Option]:
+        return [
+            Option(
+                symbol=f"{kind}-{strike}", underlying=underlying, expiry=expiry,
+                expires_at=midnight(expiry) + 930, strike=strike, kind=kind, size=65,
+            )
+            for strike in range(24_500, 27_550, 50)
+            for kind in ("CE", "PE")
+        ]  # fmt: skip
+
+    def fetch(
+        self, symbol: str, first: date, last: date, expiry: date | None
+    ) -> dict[date, DayPrices]:
+        price = self.SPOT
+        if symbol != "SPOT":
+            kind, strike = symbol.split("-")
+            numbers = (
+                np.array([each]) for each in (price * 1.0055, float(strike), 20 / 365, 0.135)
+            )
+            sign = np.array([1.0 if kind == "CE" else -1.0])
+            price = self.TRADED.get(symbol) or float(value(*numbers, sign, np.zeros(1))[0])
+        return {day: flat(price) for day in days_between(first, last)}
+
+
+def test_the_margin_in_india(
+    client: TestClient, ask: Ask, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A broker wants 2% of the contract value for each sold option, however well it is covered.
+
+    With the file of NSE Clearing for that day this trade needs 74,279: 6,774 for the price
+    risk and 67,505 of exposure.
+    """
+    source = NiftySource()
+    monkeypatch.setattr("trading.api.simulator.desk", lambda: Desk(engine, lambda *_: source))
+    day, expiry = date(2026, 12, 9), source.EXPIRY
+    held = [
+        position(strike, kind, side, expiry=expiry, lots=1, opened_at=at("10:00", day))
+        for strike, kind, side in (
+            (25_750, "PE", "buy"),
+            (25_850, "PE", "sell"),
+            (26_050, "CE", "sell"),
+            (26_150, "CE", "buy"),
+        )
+    ]
+    assert ask(at("10:00", day), held, load=False, underlying="NIFTY")["state"] == "loading"
+    assert Loader(engine, lambda *_: source).step(threading.Event())
+    totals = ask(at("10:00", day), held, underlying="NIFTY")["totals"]
+    outlook = totals["outlook"]
+    assert totals["premium"] == pytest.approx(5278)
+    assert (outlook["best"], outlook["worst"]) == (pytest.approx(5278), pytest.approx(-1222))
+    assert outlook["margin_parts"]["exposure"] == pytest.approx(67_440, abs=1)
+    assert outlook["margin_parts"]["price_risk"] == pytest.approx(6_774, rel=0.1)
+    assert outlook["margin"] == pytest.approx(74_279, rel=0.01)
 
 
 def test_closed_and_expired_positions(ask: Ask, source: FakeSource) -> None:

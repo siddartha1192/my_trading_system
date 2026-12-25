@@ -544,9 +544,11 @@ main:has(.simulator) { max-width: 1760px; padding: 1.25rem; }
 .trade .buys:hover:not(:disabled), .trade .buys[data-held], .side.buy { background: light-dark(#2160e0, #3a74ea); border-color: transparent; color: #fff; }
 .trade .sells:hover:not(:disabled), .trade .sells[data-held], .side.sell { background: light-dark(#c2470a, #c9541a); border-color: transparent; color: #fff; }
 .side { display: inline-block; min-width: 1.5rem; padding: 0 0.35rem; border-radius: 4px; text-align: center; font-size: 0.8rem; border: 0; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.2rem, 1fr)); gap: 0.5rem 1rem; margin: 0.25rem 0 0.5rem; font-variant-numeric: tabular-nums; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 0.75rem 1rem; margin: 0.25rem 0 0.5rem; font-variant-numeric: tabular-nums; }
 .tiles dt { font-size: 0.8rem; }
 .tiles dd { font-weight: 600; }
+.tiles dd > span { display: block; }
+.tiles .muted { font-weight: 400; }
 .tiles { grid-auto-flow: row; }
 .held th, .held td { padding: 0.3rem 0.4rem; vertical-align: middle; white-space: nowrap; }
 .held input[type="number"] { width: 4.2rem; padding: 0.15rem 0.35rem; }

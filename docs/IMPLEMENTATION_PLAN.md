@@ -331,7 +331,7 @@ A past option chain with a clock, for practising by hand. The code is in `backen
 - **The time of day is not part of what is downloaded.** So moving the clock within a day needs nothing new.
 - **Recorded chains come first.** They have open interest and need no login. A day that was recorded only in part is used only if the whole day cannot be downloaded.
 - **No look-ahead:** a minute counts only once it is over, and the choice of strikes shown does not tell which way the price will go.
-- **One set of sums.** Charges, settlement and margin are those of the backtest and the order engine. Greeks are checked against how the price really changes, and the chance of profit against 400,000 random outcomes.
+- **One set of sums.** Charges, settlement and margin are those of the backtest and the order engine. Indian margins follow the scenarios of NSE Clearing (`orders/margin.py`) and are tested against its file. Strategies and alerts still choose their size with the older, higher rates. Greeks are checked against how the price really changes, and the chance of profit against 400,000 random outcomes.
 
 Fixed with it: tests on past prices asked the broker again on every run for days without trading and for lists of contracts that had not expired. These answers are now kept for 6 hours, and for good once they are final. Running strategies shared no price calls, so each one added about 20 a minute. They now share them.
 

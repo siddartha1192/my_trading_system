@@ -16,8 +16,9 @@ from trading.core.config import IST
 from trading.instruments.models import Kind, Market
 from trading.orders import contracts, intraday
 from trading.orders.broker import Book, BrokerDown, NoPrice, Terms, Venue
-from trading.orders.contracts import INDICES, Contract
+from trading.orders.contracts import Contract
 from trading.orders.ledger import Figures, summarise
+from trading.orders.margin import estimate_margin
 from trading.orders.models import (
     Account,
     AccountProblem,
@@ -33,11 +34,6 @@ from trading.orders.stops import rounded_down
 
 MAX_BOOK_AGE = timedelta(seconds=30)
 _WIDE_SPREAD_PCT = Decimal(10)
-# Rough shares of contract value to set aside where a loss has no fixed limit. Real brokers
-# work this out in more detail, and their own figure is used once orders go to them.
-# The least that SEBI allows for intraday shares. Brokers ask for more on some of them.
-_INTRADAY_SHARES = Decimal("0.20")
-MARGIN_RATES = {"crypto": Decimal("0.10"), "index": Decimal("0.15"), "share": Decimal("0.25")}
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,7 +115,7 @@ def assess(
         if not result.failures:
             with contextlib.suppress(BrokerDown):  # then our own estimate has to do
                 quoted = venue.margin([(leg.contract, leg.quantity) for leg in legs])
-        _check_money(session, account, request, limits, legs, now, result, adds_to, quoted)
+        _check_money(session, account, request, limits, legs, now, result, adds_to, quoted, venue)
     return result
 
 
@@ -245,24 +241,20 @@ def _check_price(
     return price
 
 
-def estimate_margin(legs: Sequence[Leg], worst: Decimal | None) -> Decimal:
-    margin = Decimal(0)
-    for leg in legs:
-        contract = leg.contract
-        value = abs(leg.size) * leg.price
-        if contract.kind == Kind.EQUITY and contract.is_intraday:
-            margin += value * _INTRADAY_SHARES
-            continue
-        if contract.kind == Kind.EQUITY or (contract.is_option and leg.size > 0):
-            margin += value
-            continue
-        if contract.market == Market.CRYPTO:
-            rate = MARGIN_RATES["crypto"]
-        else:
-            rate = MARGIN_RATES["index" if contract.underlying in INDICES else "share"]
-        # A sold option carries the risk of the whole contract, not only of its premium.
-        margin += rate * (abs(leg.size) * contract.strike if contract.strike else value)
-    return margin if worst is None else min(margin, worst)
+def spots(venue: Venue, wanted: Sequence[Contract]) -> dict[str, float]:
+    """The prices of what options in India are on, as far as they can be had now."""
+    options = {item.underlying: item for item in wanted if item.is_option}
+    if not options or wanted[0].market != Market.INDIA:
+        return {}
+    try:
+        marks = venue.marks(list(options.values()))
+    except (NoPrice, BrokerDown):
+        return {}
+    return {
+        name: float(mark.spot)
+        for name, item in options.items()
+        if (mark := marks.get(item.id)) is not None and mark.spot
+    }
 
 
 def _check_stop_order(
@@ -340,6 +332,7 @@ def _check_money(
     result: Assessment,
     adds_to: Trade | None,
     quoted: Decimal | None,
+    venue: Venue,
 ) -> None:
     summary = summarise(session, account, now)
     figures = summary.account
@@ -383,7 +376,11 @@ def _check_money(
 
     before = adds_to.margin if adds_to is not None else Decimal(0)
     # A broker's figure is for the new legs alone, given everything held already.
-    result.margin = estimate_margin(legs, worst) if quoted is None else before + quoted
+    if quoted is not None:
+        result.margin = before + quoted
+    else:
+        prices = spots(venue, [leg.contract for leg in legs])
+        result.margin = estimate_margin(legs, worst, now, prices).total
     used = figures.margin + result.margin - before
     ceiling = equity * limits.margin_used_pct / 100
     result.add("Margin", used <= ceiling, f"Would use {used:,.2f} {money}, limit {ceiling:,.2f}")

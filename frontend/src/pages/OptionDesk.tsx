@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type {
   Currency,
   OptionKind,
+  Outlook,
   SimulatorChain,
   SimulatorPosition,
   SimulatorView,
@@ -456,24 +457,29 @@ export function Results({
   const end = outlook ? new Date(outlook.expires_at).getTime() : now;
   const limit = (value: number | null) => (value === null ? "No limit" : money(value));
   const net = totals ? totals.pnl - totals.fees : 0;
+  // The most a bought put can gain is with the price at zero. Such a share says nothing.
+  const ofMargin = (value: number | null) =>
+    outlook && outlook.margin > 0 && value !== null && value < 10 * outlook.margin
+      ? `${formatChange((value / outlook.margin) * 100)} of margin`
+      : null;
   return (
     <section className="card">
       {totals && (
         <dl className="tiles">
-          <Tile name={live ? "Since you added it" : "Profit now"}>
+          <Tile name={live ? "Since you added it" : "Profit now"} note={ofMargin(totals.pnl)}>
             <span className={gainClass(String(totals.pnl))}>
               {formatGain(String(totals.pnl), currency)}
             </span>
           </Tile>
-          <Tile name="After charges">
+          <Tile name="After charges" note={ofMargin(net)}>
             <span className={gainClass(String(net))}>{formatGain(String(net), currency)}</span>
           </Tile>
           {outlook && (
             <>
-              <Tile name="Most profit">
+              <Tile name="Most profit" note={ofMargin(outlook.best)}>
                 <span className="up">{limit(outlook.best)}</span>
               </Tile>
-              <Tile name="Most loss">
+              <Tile name="Most loss" note={ofMargin(outlook.worst)}>
                 <span className="down">{limit(outlook.worst)}</span>
               </Tile>
               <Tile name="Reward : risk">
@@ -485,14 +491,18 @@ export function Results({
               <Tile name={totals.premium >= 0 ? "Net credit" : "Net debit"}>
                 {money(Math.abs(totals.premium))}
               </Tile>
-              <Tile name="Margin, estimated">{money(outlook.margin)}</Tile>
-              <Tile name="Breakeven">
-                {outlook.breakevens.length
-                  ? outlook.breakevens
-                      .map((item) => item.toLocaleString("en-IN", { maximumFractionDigits: 0 }))
-                      .join(" · ")
-                  : "–"}
-              </Tile>
+              <MarginTile outlook={outlook} premium={totals.premium} currency={currency} />
+              <Range outlook={outlook} spot={view.spot} />
+              {outlook.spread > 0 && (
+                <Tile
+                  name="Usual range (1σ)"
+                  note={`±${percent(outlook.spread / view.spot)} until ${formatPastTime(
+                    outlook.expires_at,
+                  )}`}
+                >
+                  {level(view.spot - outlook.spread)} – {level(view.spot + outlook.spread)}
+                </Tile>
+              )}
             </>
           )}
         </dl>
@@ -625,11 +635,88 @@ export function Results({
   );
 }
 
-function Tile({ name, children }: { name: string; children: React.ReactNode }) {
+function Tile({
+  name,
+  note,
+  children,
+}: {
+  name: string;
+  note?: string | null;
+  children: React.ReactNode;
+}) {
   return (
     <div>
       <dt>{name}</dt>
-      <dd>{children}</dd>
+      <dd>
+        {children}
+        {note && <span className="muted small">{note}</span>}
+      </dd>
     </div>
+  );
+}
+
+const level = (value: number) => value.toLocaleString("en-IN", { maximumFractionDigits: 0 });
+/** How far a price is from the price of now. */
+const away = (at: number, spot: number) => formatChange((at / spot - 1) * 100);
+
+function MarginTile({
+  outlook,
+  premium,
+  currency,
+}: {
+  outlook: Outlook;
+  premium: number; // below zero if it was paid
+  currency: Currency;
+}) {
+  const money = (value: number) => formatMoney(String(value), currency);
+  const { price_risk: risk, exposure } = outlook.margin_parts;
+  const parts = [
+    premium < 0 && `${money(-premium)} premium paid`,
+    risk > 0 && `${money(risk)} price risk`,
+    exposure > 0 && `${money(exposure)} exposure`,
+  ].filter(Boolean);
+  return (
+    <Tile
+      name="Margin needed, about"
+      note={currency === "USD" ? "A rough figure. Delta may ask for more" : parts.join(" + ")}
+    >
+      {money(outlook.margin)}
+      {currency === "INR" && premium > 0 && (
+        <span className="muted small">
+          {money(Math.max(outlook.margin - premium, 0))} after the premium you receive
+        </span>
+      )}
+    </Tile>
+  );
+}
+
+/** Where the trade gains at the first expiry, and how far that is from the price of now. */
+function Range({ outlook, spot }: { outlook: Outlook; spot: number }) {
+  const { breakevens, spots, at_expiry: ends } = outlook;
+  const [low, high] = breakevens;
+  const middle = low !== undefined && high !== undefined ? (low + high) / 2 : 0;
+  const nearest = spots.reduce(
+    (best, at, n) => (Math.abs(at - middle) < Math.abs((spots[best] ?? 0) - middle) ? n : best),
+    0,
+  );
+  const width = low !== undefined && high !== undefined ? high - low : 0;
+  const inside = (ends[nearest] ?? 0) > 0;
+  return (
+    <Tile
+      name={breakevens.length > 1 ? "Breakevens" : "Breakeven"}
+      note={
+        breakevens.length === 2
+          ? `${inside ? "Gains" : "Loses"} between them: ${level(width)} points, ${percent(width / spot)}`
+          : null
+      }
+    >
+      {breakevens.length
+        ? breakevens.map((at) => (
+            <span key={at}>
+              {level(at)} <span className="muted">({away(at, spot)})</span>
+            </span>
+          ))
+        : "–"}
+    </Tile>
   );
 }
