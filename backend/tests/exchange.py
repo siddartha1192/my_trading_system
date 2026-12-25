@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import Engine
+from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from trading.instruments.models import BrokerSymbol, ContractSpec, Instrument
@@ -233,6 +233,19 @@ class Desk:
         add_account(self.db, account)
         self.db.commit()
         return account
+
+    def move_to_now(self) -> None:
+        """For tests that go through the API, which uses the real time.
+
+        The options move too, or they would all expire for good on the day in EXPIRY.
+        """
+        now = self.clock.now = datetime.now(UTC)
+        expires = datetime.combine(now.date() + (EXPIRY - START), EXPIRY.timetz())
+        for row in self.db.scalars(select(Instrument).where(Instrument.expires_at.is_not(None))):
+            row.expires_at, row.expiry = expires, expires.date()
+        for link in self.db.scalars(select(BrokerSymbol)):
+            link.verified_at = now
+        self.db.commit()
 
     def step(self, times: int = 1, seconds: float = 0) -> None:
         for _ in range(times):

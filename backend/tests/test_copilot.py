@@ -31,7 +31,7 @@ from trading.copilot.service import Copilot, used_today
 from trading.core.audit import AuditLog
 from trading.core.config import IST
 from trading.core.db import Base
-from trading.instruments.models import BrokerSymbol, ContractSpec, Instrument
+from trading.instruments.models import ContractSpec, Instrument
 from trading.lab.ai import AiBusy, AiFailed, Call, Model, Reply, save_key
 from trading.market_data.models import OptionSnapshot
 from trading.orders.models import OrderGroup, RiskLimits, Trade
@@ -75,9 +75,7 @@ class Scripted:
 @pytest.fixture
 def exchange(engine: Engine, db: Session) -> Iterator[Exchange]:
     found = Exchange(engine, db)
-    found.clock.now = datetime.now(UTC)
-    for link in db.scalars(select(BrokerSymbol)):
-        link.verified_at = found.clock.now
+    found.move_to_now()
     save_key(db, "sk-secret", Model("m", "A model"), ME)
     db.add(
         CopilotSettings(

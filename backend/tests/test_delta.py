@@ -4,13 +4,13 @@ import hashlib
 import hmac
 import json
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import Engine, select, text
+from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from tests.exchange import START, Desk
@@ -255,9 +255,8 @@ def test_the_engine_trades_through_delta(
 ) -> None:
     """A timeout after Delta accepted the order must leave exactly one order."""
     desk = Desk(engine, db)
-    desk.clock.now = datetime.now(UTC)
+    desk.move_to_now()
     desk.account.created_at = desk.clock.now
-    db.execute(text("UPDATE broker_symbols SET verified_at = :now"), {"now": desk.clock.now})
     entry = desk.enter((desk.perp, "buy", 10))
     server.fail = "answer lost"
     worker = AccountWorker(engine, desk.account.id, broker, desk.clock)

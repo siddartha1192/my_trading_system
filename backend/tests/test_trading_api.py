@@ -13,17 +13,13 @@ from tests.test_api import sign_in
 from trading.api.main import app
 from trading.api.trading import brokers
 from trading.core.audit import AuditLog
-from trading.instruments.models import BrokerSymbol
 from trading.orders.models import Account, AccountProblem, Halt, OrderGroup, Trade
 
 
 @pytest.fixture
 def desk(engine: Engine, db: Session, client: TestClient) -> Iterator[Desk]:
     desk = Desk(engine, db)
-    desk.clock.now = datetime.now(UTC)
-    for link in db.scalars(select(BrokerSymbol)):
-        link.verified_at = desk.clock.now
-    db.commit()
+    desk.move_to_now()
 
     class Connect:
         def make(self, account: Account) -> Any:

@@ -1,7 +1,7 @@
 """Stop orders that wait at the broker, and everything that must not go wrong with them."""
 
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -13,7 +13,6 @@ from sqlalchemy.orm import Session
 from tests.exchange import Desk, Killed
 from tests.test_api import sign_in
 from tests.test_orders import at_broker, close, group, held, titles
-from trading.instruments.models import BrokerSymbol, Instrument
 from trading.orders.broker import OutsideFill, Refused, Terms, Ticket, Update
 from trading.orders.models import Order, OrderGroup, PaperOrder, Position, Trade
 from trading.orders.requests import (
@@ -423,15 +422,7 @@ def place(desk: Desk, client: TestClient, **more: Any) -> None:
 
 @pytest.fixture
 def now(desk: Desk, db: Session, client: TestClient) -> None:
-    """The API uses the real time, so the desk has to as well."""
-    desk.clock.now = datetime.now(UTC)
-    for number in (desk.call_90, desk.put_85):
-        row = db.get_one(Instrument, number)
-        row.expires_at = desk.clock.now + timedelta(days=5)
-        row.expiry = row.expires_at.date()
-    for link in db.scalars(select(BrokerSymbol)):
-        link.verified_at = desk.clock.now
-    db.commit()
+    desk.move_to_now()
     sign_in(client, db)
 
 
