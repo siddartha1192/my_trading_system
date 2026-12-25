@@ -17,7 +17,7 @@ from trading.api.simulator import UnderlyingOut, desk
 from trading.api.simulator import options as simulator_options
 from trading.autorun.prices import NoPrices
 from trading.backtest.definition import OiSignal, Strategy, Underlying
-from trading.backtest.history import HistoryError, NotSaved
+from trading.backtest.history import DayPrices, HistoryError, NotSaved
 from trading.backtest.models import BacktestRun, BacktestTrade, SavedStrategy
 from trading.backtest.templates import templates
 from trading.core.audit import record
@@ -27,6 +27,7 @@ from trading.instruments.models import Market
 from trading.market_data.calendar import is_trading_day
 from trading.oi import goal, view
 from trading.oi.book import InterestNeed, TodayBook, why_missing
+from trading.oi.candles import CandleBook
 from trading.oi.flow import Flow
 from trading.oi.models import OiWatch
 from trading.simulator.service import request_load
@@ -41,6 +42,15 @@ _FEWEST_TRADES = 10
 @lru_cache
 def today_book() -> TodayBook:
     return TodayBook(get_engine(), httpx.Client())
+
+
+@lru_cache
+def candle_book() -> CandleBook:
+    # The names are looked up at each call, because the desk starts anew every day.
+    def past(underlying: Underlying, day: date) -> DayPrices:
+        return desk().history(underlying).underlying(underlying, day, day)[day]
+
+    return CandleBook(get_engine(), past, today_book().index_prices)
 
 
 class _Strict(BaseModel):
@@ -163,6 +173,51 @@ def show_moment(db: Db, body: MomentIn) -> Shown | NotShown:
     if live and row == len(flow) - 1:
         shown["contracts"] = _contracts(flow)
     return Shown(live=live, partly=partly, expiries=expiries, view=shown)
+
+
+class CandlesOut(BaseModel):
+    """Real minutes of the index. The page joins them into longer candles."""
+
+    day: date
+    opens: int  # minutes since midnight in India
+    closes: int
+    is_open: bool
+    minutes: list[int]
+    open: list[float]
+    high: list[float]
+    low: list[float]
+    close: list[float]
+    missing: int
+    before_day: date | None
+    before: float | None  # the last price of the trading day before
+    instrument_id: int | None
+    problem: str | None
+
+
+@router.get("/candles")
+def candles(underlying: Underlying, day: date | None = None) -> CandlesOut:
+    """The price of the index through a day, or through today so far."""
+    now = datetime.now(UTC)
+    if day is not None and day > now.astimezone(IST).date():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "That day is in the future")
+    found = candle_book().read(underlying, day, now)
+    columns = [list(column) for column in zip(*found.rows.values(), strict=True)] or [[]] * 4
+    return CandlesOut(
+        day=found.day,
+        opens=found.opens,
+        closes=found.closes,
+        is_open=found.is_open,
+        minutes=list(found.rows),
+        open=columns[0],
+        high=columns[1],
+        low=columns[2],
+        close=columns[3],
+        missing=found.missing,
+        before_day=found.before[0] if found.before else None,
+        before=found.before[1] if found.before else None,
+        instrument_id=found.instrument_id,
+        problem=found.problem,
+    )
 
 
 def _find(db: Db, body: DayIn) -> tuple[Flow, list[date], bool, bool] | NotShown:

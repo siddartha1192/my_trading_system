@@ -375,6 +375,7 @@ A fourth, "OI puts minus calls, with RSI", has conditions of its own, in `backen
 **It lost money on real data.** BTC and ETH, 23 August to 20 December 2026, with the usual values, fees and 1% slippage on each order: 209 trades, 25% won, on average −8.8% of the premium (standard error 3.5%). Both halves and both coins lost. The price went the right way after 44% to 54% of the signals, so it did not foresee the direction. Eight small changes of the values lost too, in the version that is run from the command line. Prices were looked at every 3 minutes, while the app's own backtest uses every minute. It has not been tested on Indian indices.
 
 - **No looking ahead.** Each moment is worked out from what was known then. A test changes later figures and checks that no earlier signal moves.
+- **Candles come from real minutes only** (`oi/candles.py`): `candles_1m` and downloaded history for India, and Delta for crypto. The recorded chains hold one price every three minutes, so they give a line and never candles. Delta also answers for minutes that are still to come, and those are left out. The signal does not use the candles.
 - **Missing figures mean no trade.** Old open interest stops the signal instead of being used again.
 - **Put-call ratio, max pain and gamma exposure are shown and not used,** because nothing we found shows that they help.
 

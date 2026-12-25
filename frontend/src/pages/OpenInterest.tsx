@@ -8,6 +8,7 @@ import {
   type Currency,
   type OiAnswer,
   type OiAsk,
+  type OiCandles,
   type OiDay,
   type OiIndex,
   type OiMoment,
@@ -23,6 +24,7 @@ import type { Mode } from "./Deploy";
 import { clockOf, compact, type Panel, Panels, type Series, signed, StrikeBars } from "./OiCharts";
 import { OiGoalCard } from "./OiGoal";
 import type { TicketState } from "./OrderTicket";
+import { STEPS } from "./PriceChart";
 
 const KEPT = "open-interest";
 /** Checked for colour blindness in this order, on both backgrounds. */
@@ -254,7 +256,15 @@ function Desk({ options }: { options: OiOptions }) {
             )}
           </div>
           <TimeBar minutes={minutes} at={at} live={ready.live} onAt={setPicked} latest={picked === null} />
-          <Charts day={ready.view} view={seen} at={at} onAt={setPicked} setup={setup} />
+          <Charts
+            index={index}
+            live={ready.live}
+            day={ready.view}
+            view={seen}
+            at={at}
+            onAt={setPicked}
+            setup={setup}
+          />
         </>
       )}
       <OiGoalCard />
@@ -754,12 +764,16 @@ const TABS: [Tab, string][] = [
 type Which = "all" | "near" | "most" | "own";
 
 function Charts({
+  index,
+  live,
   day,
   view,
   at,
   onAt,
   setup,
 }: {
+  index: OiIndex;
+  live: boolean;
   day: OiDay;
   view: OiMoment;
   at: number;
@@ -777,7 +791,18 @@ function Charts({
           </button>
         ))}
       </div>
-      {tab === "day" && <DayCharts day={day} at={at} onAt={onAt} mark={mark} setup={setup} />}
+      {tab === "day" && (
+        <DayCharts
+          key={index.key}
+          index={index}
+          live={live}
+          day={day}
+          at={at}
+          onAt={onAt}
+          mark={mark}
+          setup={setup}
+        />
+      )}
       {tab === "strikes" && <ByStrike view={view} lookback={setup.definition.signal.lookback} />}
       {tab === "ratio" && (
         <>
@@ -838,13 +863,45 @@ function Charts({
   );
 }
 
+type PriceAs = "auto" | "line" | `${number}`;
+const PRICE_AS = "open-interest-price";
+
+/** Which part of the day is on the charts. It stays while the user looks around in it. */
+function useRange(first: number, last: number, minute: number, isLatest: boolean) {
+  const [length, setLength] = useState<number | null>(null); // null: the whole day
+  const [end, setEnd] = useState<number | null>(null); // null: the latest
+  const [followed, setFollowed] = useState(minute);
+  const size = Math.min(length ?? last - first, last - first);
+  const until = Math.max(first + size, Math.min(last, end ?? last));
+  // A moment that was chosen elsewhere on the page comes into view.
+  if (followed !== minute) {
+    setFollowed(minute);
+    const out = minute < until - size || minute > until;
+    if (out && (!isLatest || minute - followed > 10)) setEnd(isLatest ? null : minute + size / 2);
+  }
+  const move = (way: number) => {
+    const next = Math.max(first + size, Math.min(last, until + (way * size) / 2));
+    setEnd(next >= last ? null : next);
+  };
+  // Closer in means closer to the chosen moment.
+  const zoom = (minutes: number | null) => {
+    setLength(minutes);
+    setEnd(isLatest || minutes === null ? null : minute + minutes / 2);
+  };
+  return { shown: [until - size, until] as [number, number], length, zoom, move };
+}
+
 function DayCharts({
+  index,
+  live,
   day,
   at,
   onAt,
   mark,
   setup,
 }: {
+  index: OiIndex;
+  live: boolean;
   day: OiDay;
   at: number;
   onAt: (at: number) => void;
@@ -856,6 +913,25 @@ function DayCharts({
   const [own, setOwn] = useState<number[]>([]);
   const [each, setEach] = useState(false);
   const [changes, setChanges] = useState(false);
+  const [priceAs, setPriceAs] = useState(
+    () => (localStorage.getItem(PRICE_AS) ?? "auto") as PriceAs,
+  );
+  const [waiting, setWaiting] = useState(false); // for a download
+  const candles = useQuery({
+    queryKey: ["oi-candles", index.key, day.day],
+    queryFn: () => api.oiCandles(index.key, day.day),
+    refetchInterval: ({ state: { data } }) =>
+      data?.is_open || (waiting && data?.missing) ? 5_000 : live ? 60_000 : false,
+  });
+  // With most of the day missing, a line of the recorded prices says more.
+  const found = candles.data;
+  const real = found && found.minutes.length > found.missing ? found : null;
+  const range = useRange(
+    Math.min(day.minutes[0] ?? 0, real?.minutes[0] ?? Infinity),
+    Math.max(day.minutes[day.minutes.length - 1] ?? 1, (real?.minutes[real.minutes.length - 1] ?? 0) + 1),
+    day.minutes[at] ?? 0,
+    at === day.minutes.length - 1,
+  );
 
   const { strikes, calls, puts } = day;
   const last = calls.length - 1;
@@ -907,12 +983,16 @@ function DayCharts({
       values: one(rows, n),
     }));
   const panels: Panel[] = [
-    {
-      title: "Price",
-      height: 150,
-      show: level,
-      series: [{ name: "Index", color: "var(--text)", values: day.spot }],
-    },
+    ...(real
+      ? []
+      : [
+          {
+            title: "Price",
+            height: 230,
+            show: level,
+            series: [{ name: "Index", color: "var(--text)", values: day.spot }],
+          },
+        ]),
     ...(each
       ? [
           { title: `${word}, calls`, height: 190, show, lines: zero, series: single(calls) },
@@ -958,6 +1038,47 @@ function DayCharts({
   return (
     <>
       <div className="filters">
+        <label>
+          Time
+          <select
+            value={range.length ?? ""}
+            onChange={(event) => range.zoom(Number(event.target.value) || null)}
+          >
+            <option value="">Whole day</option>
+            <option value={180}>3 hours</option>
+            <option value={60}>1 hour</option>
+          </select>
+        </label>
+        {range.length !== null && (
+          <span className="steps">
+            <button className="icon-button" aria-label="Earlier" onClick={() => range.move(-1)}>
+              <ChevronLeft />
+            </button>
+            <button className="icon-button" aria-label="Later" onClick={() => range.move(1)}>
+              <ChevronRight />
+            </button>
+          </span>
+        )}
+        {real && (
+          <label>
+            Price
+            <select
+              value={priceAs}
+              onChange={(event) => {
+                localStorage.setItem(PRICE_AS, event.target.value);
+                setPriceAs(event.target.value as PriceAs);
+              }}
+            >
+              <option value="auto">Candles, best fit</option>
+              {STEPS.map((step) => (
+                <option key={step} value={step}>
+                  {step === 60 ? "1-hour" : `${step}-minute`} candles
+                </option>
+              ))}
+              <option value="line">Line</option>
+            </select>
+          </label>
+        )}
         <label>
           Strikes
           <select value={which} onChange={(event) => setWhich(event.target.value as Which)}>
@@ -1019,9 +1140,29 @@ function DayCharts({
       {chosen.length === 0 ? (
         <p className="muted">Choose one strike or more.</p>
       ) : (
-        <Panels minutes={day.minutes} panels={panels} at={at} mark={mark} onAt={onAt} />
+        <Panels
+          minutes={day.minutes}
+          panels={panels}
+          at={at}
+          mark={mark}
+          onAt={onAt}
+          shown={range.shown}
+          price={
+            real
+              ? { day: real, step: Number(priceAs) || null, asLine: priceAs === "line" }
+              : undefined
+          }
+        />
       )}
+      <NoCandles
+        found={found}
+        error={candles.error}
+        drawn={real !== null}
+        live={live}
+        onAsked={() => setWaiting(true)}
+      />
       <p className="muted small">
+        {real && "Drag across the price to measure a move. "}
         {each && chosen.length > lines.length
           ? `The ${lines.length} of these strikes with the most open interest have a line. `
           : ""}
@@ -1029,6 +1170,55 @@ function DayCharts({
         moment above.{mark !== null && " The broken line marks the signal."}
       </p>
     </>
+  );
+}
+
+/** Says what is missing from the price, and gets it if the broker has it. */
+function NoCandles({
+  found,
+  error,
+  drawn,
+  live,
+  onAsked,
+}: {
+  found: OiCandles | undefined;
+  error: Error | null;
+  drawn: boolean;
+  live: boolean;
+  onAsked: () => void;
+}) {
+  const download = useMutation({ mutationFn: api.importHistory, onSuccess: onAsked });
+  if (error && !found) return <p className="notice warn">No candles. {error.message}</p>;
+  // The feed fills in the last minutes of a live day by itself.
+  if (!found || found.missing <= (live ? 3 : 0)) return null;
+  const { instrument_id: instrument } = found;
+  return (
+    <div className="notice warn">
+      <p>
+        {drawn
+          ? `${found.missing} minutes of this day have no price, so the candles there are missing or incomplete.`
+          : "There are no real candles for this day, only one price every three minutes. Candles from those would have invented highs and lows, so this is a line."}
+        {found.problem && ` ${found.problem}.`}
+      </p>
+      {instrument !== null && (
+        <div className="row">
+          <button
+            disabled={download.isPending || download.isSuccess}
+            onClick={() =>
+              download.mutate({ instrument_id: instrument, from_day: found.day, to_day: found.day })
+            }
+          >
+            Get them from Fyers
+          </button>
+          {download.isSuccess && (
+            <span className="muted">
+              Asked for. They appear here by themselves. This needs a Fyers login of today.
+            </span>
+          )}
+          {download.isError && <span className="bad-text">Not asked for. {download.error.message}</span>}
+        </div>
+      )}
+    </div>
   );
 }
 

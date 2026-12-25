@@ -267,7 +267,7 @@ class TodayBook:
 
     def _crypto(self, underlying: Underlying, day: date, expiry: date, until: int) -> Flow | None:
         source = self._delta
-        spot = source.fetch(source.underlying_symbol(underlying), day, day, None)[day]
+        spot = self.index_prices(underlying, day)
         listed = [
             option
             for option in self._listed(underlying, expiry)
@@ -288,6 +288,11 @@ class TodayBook:
         }
         interest = {key: answers[interest_symbol(option)] for key, option in chosen.items()}
         return flows.build(underlying, day, expiry, spot, chosen, prices, interest, until=until)
+
+    def index_prices(self, underlying: Underlying, day: date) -> DayPrices:
+        """The minutes of a crypto index, asked from Delta. Raises HistoryError."""
+        source = self._delta
+        return source.fetch(source.underlying_symbol(underlying), day, day, None)[day]
 
     def _listed(self, underlying: Underlying, expiry: date) -> list[Option]:
         key = (underlying, expiry)

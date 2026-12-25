@@ -228,6 +228,7 @@ Open **Strategy builder**. It looks like the simulator, but shows the market as 
 
 Open **Open interest** and choose an index. BTC and ETH work without a login. Indian indices need today's Fyers login, before the market opens, because the figures of a day cannot be recorded afterwards.
 
+- **The price chart** has real candles of 1 minute to 1 hour on the same time axis as the open interest. Point at one for its open, high, low, close and change. Drag across the chart to measure a move in points, % and time. **Time** zooms into 3 hours or 1 hour. For Indian indices the live feed records these candles. If a day has none, the page shows a line and offers to get them from Fyers.
 - **The signal** says Wait, or Setup to buy a call or a put. Each condition is listed with its figure. Move the time, or choose a past day, to see what it said then and what the option did next.
 - **The trade** shows the option, stop, target and how many lots fit the loss you allow. **Paper order** opens the ticket filled in. Nothing is sent until you place it.
 - **Tell me when it comes** sends an alert, also to Telegram if it is connected. At most one a day for each index, and it never places an order.

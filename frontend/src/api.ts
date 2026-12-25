@@ -179,6 +179,24 @@ export interface OiDay {
     | null;
 }
 
+/** Real minutes of the index itself. Minutes count from midnight in India. */
+export interface OiCandles {
+  day: string;
+  opens: number;
+  closes: number;
+  is_open: boolean;
+  minutes: number[];
+  open: number[];
+  high: number[];
+  low: number[];
+  close: number[];
+  missing: number; // minutes that are over and have no price
+  before_day: string | null;
+  before: number | null; // the last price of the trading day before
+  instrument_id: number | null; // with this, missing minutes can be downloaded
+  problem: string | null;
+}
+
 export interface OiContract {
   instrument_id: number;
   symbol: string;
@@ -1801,6 +1819,8 @@ export const api = {
     send<OiAnswer<OiDay>>("POST", "/oi/day", { ...ask, again }),
   oiMoment: (ask: OiAsk, minute: number | null) =>
     send<OiAnswer<OiMoment>>("POST", "/oi/moment", { ...ask, minute }),
+  oiCandles: (underlying: string, day: string) =>
+    request<OiCandles>(`/oi/candles?underlying=${underlying}&day=${day}`),
   watchOi: (underlying: string, rule: OiRule) =>
     send<OiWatch>("PUT", `/oi/watches/${underlying}`, rule),
   unwatchOi: (underlying: string) => 
