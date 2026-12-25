@@ -178,7 +178,7 @@ Open **Open interest** and choose an index. BTC and ETH work without a login. In
 
 Test a strategy before you trade it. Past open interest of Indian options comes from days this system recorded, or from Fyers, in practice with Prime.
 
-**Does it earn money?** Not shown yet. The test on real BTC and ETH data is still running.
+**Does it earn money?** Not shown yet for the first three. The test on real BTC and ETH data is still running. **"OI puts minus calls, with RSI" lost money** on BTC and ETH from August to December 2026: 209 trades, on average −8.8% of the premium. Do not trade it with real money. None has been tested on real Nifty data.
 
 ## Practise in the option simulator
 

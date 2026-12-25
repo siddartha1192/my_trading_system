@@ -368,6 +368,8 @@ One rule reads open interest, in `backend/trading/oi/signal.py`. The page, the a
 
 A fourth, "OI puts minus calls, with RSI", has conditions of its own, in `backend/trading/oi/gap.py`. It buys a call when puts minus calls within 5 strikes of the money grew by 2% of their open interest in 15 minutes, is up since the open, and RSI(14) on 3-minute prices has just crossed above 55 but not 75. A put is the mirror image. Every value can be changed in the strategy editor. The stop is 25% and the target 60%, without a trail.
 
+**It lost money on real data.** BTC and ETH, 23 August to 20 December 2026, with the usual values, fees and 1% slippage on each order: 209 trades, 25% won, on average −8.8% of the premium (standard error 3.5%). Both halves and both coins lost. The price went the right way after 44% to 54% of the signals, so it did not foresee the direction. Eight small changes of the values lost too, in the version that is run from the command line. Prices were looked at every 3 minutes, while the app's own backtest uses every minute. It has not been tested on Indian indices.
+
 - **No looking ahead.** Each moment is worked out from what was known then. A test changes later figures and checks that no earlier signal moves.
 - **Missing figures mean no trade.** Old open interest stops the signal instead of being used again.
 - **Put-call ratio, max pain and gamma exposure are shown and not used,** because nothing we found shows that they help.
