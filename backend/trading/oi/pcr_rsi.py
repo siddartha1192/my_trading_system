@@ -18,13 +18,14 @@ Every contract has a buyer too, so this is a habit of the market and not a fact.
 This is an experiment. It only reads and calculates, and nothing that places orders uses it.
 
     uv run python -m trading.oi.pcr_rsi BTC 2026-12-01 2026-12-20
+    uv run python -m trading.oi.pcr_rsi BTC 2026-12-01 2026-12-20 --stop 0.3 --rsi-start 60
 """
 
 import argparse
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, fields, replace
+from datetime import date, time
 from typing import Literal
 
 import httpx
@@ -54,8 +55,8 @@ class Rule:
     strikes: int = 5  # on each side of the money
     min_push: float = 0.02  # change of the gap, as a share of all open interest looked at
     rsi_length: int = 14  # rows of 3 minutes
-    rsi_start: float = 55  # a call needs RSI to cross above this, a put below 100 minus this
-    rsi_stretched: float = 75  # and not beyond this, or 100 minus this
+    rsi_start: float = 55.0  # a call needs RSI to cross above this, a put below 100 minus this
+    rsi_stretched: float = 75.0  # and not beyond this, or 100 minus this
     fresh: int = 5  # rows within which RSI must have crossed
     start: int = 10 * 60  # minutes since midnight in India
     until: int = 14 * 60
@@ -64,6 +65,22 @@ class Rule:
     target: float = 0.60
     slippage: float = 0.01  # share of the premium, on each order
 
+
+_HELP = {
+    "lookback": "minutes over which the change is measured (15)",
+    "strikes": "strikes on each side of the money (5)",
+    "min_push": "change of puts minus calls that counts, as a share of open interest (0.02)",
+    "rsi_length": "rows of 3 minutes in RSI (14)",
+    "rsi_start": "a call needs RSI above this, a put below 100 minus this (55)",
+    "rsi_stretched": "no call above this, no put below 100 minus this (75)",
+    "fresh": "rows of 3 minutes within which RSI must have crossed (5)",
+    "start": "first entry (10:00, crypto 09:30)",
+    "until": "last entry (14:00, crypto 15:00)",
+    "exit_at": "close at the latest (15:15, crypto 17:00)",
+    "stop": "loss at which to leave, as a share of the premium (0.25)",
+    "target": "gain at which to leave, as a share of the premium (0.6)",
+    "slippage": "cost of each order, as a share of the premium (0.01)",
+}
 
 CRYPTO = Rule(start=9 * 60 + 30, until=15 * 60, exit_at=17 * 60)
 
@@ -308,14 +325,57 @@ def summary(trades: list[Trade], days: int) -> str:
     )
 
 
+def _moment(text: str) -> int:
+    """A time such as 10:30, in minutes since midnight."""
+    at = time.fromisoformat(text)
+    return at.hour * 60 + at.minute
+
+
+def changed(rule: Rule, given: dict[str, float | None]) -> Rule:
+    """The rule with the values that were given. Raises ValueError if they make no sense."""
+    rule = replace(rule, **{name: value for name, value in given.items() if value is not None})  # type: ignore[arg-type]
+    checks = {
+        "lookback has to be 3 to 120 minutes": 3 <= rule.lookback <= 120,
+        "strikes has to be 1 to 15": 1 <= rule.strikes <= 15,
+        "min-push has to be above 0": rule.min_push > 0,
+        "rsi-length has to be 2 to 50": 2 <= rule.rsi_length <= 50,
+        "rsi-start has to be 50 or more, and below rsi-stretched, which is at most 100": (
+            50 <= rule.rsi_start < rule.rsi_stretched <= 100
+        ),
+        "fresh has to be 1 to 40": 1 <= rule.fresh <= 40,
+        "start, until and exit-at have to follow each other": (
+            rule.start <= rule.until < rule.exit_at
+        ),
+        "stop has to be between 0 and 1": 0 < rule.stop < 1,
+        "target has to be above 0": rule.target > 0,
+        "slippage has to be 0 or more, and below 1": 0 <= rule.slippage < 1,
+    }
+    for problem, fine in checks.items():
+        if not fine:
+            raise ValueError(problem)
+    return rule
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Test puts minus calls with RSI on past days")
     parser.add_argument("underlying", type=Underlying, choices=list(Underlying))
     parser.add_argument("first", type=date.fromisoformat)
     parser.add_argument("last", type=date.fromisoformat)
+    for item in fields(Rule):
+        is_time = item.name in ("start", "until", "exit_at")
+        parser.add_argument(
+            f"--{item.name.replace('_', '-')}",
+            type=_moment if is_time else type(item.default),
+            metavar="HH:MM" if is_time else "N",
+            help=_HELP[item.name],
+        )
     asked = parser.parse_args()
     crypto = asked.underlying.market == Market.CRYPTO
     rule, source = (CRYPTO, crypto_days) if crypto else (Rule(), india_days)
+    try:
+        rule = changed(rule, {item.name: getattr(asked, item.name) for item in fields(Rule)})
+    except ValueError as exc:
+        parser.error(str(exc))
     trades, days = list[Trade](), 0
     for flow, fee in source(asked.underlying, asked.first, asked.last, rule):
         days += 1

@@ -1,6 +1,6 @@
 """Puts minus calls with RSI: when it trades, how it leaves, and that it never sees ahead."""
 
-from dataclasses import replace
+from dataclasses import fields, replace
 from datetime import date
 
 import numpy as np
@@ -8,7 +8,7 @@ import pytest
 
 from trading.backtest.definition import Underlying
 from trading.oi.flow import Flow
-from trading.oi.pcr_rsi import Reading, Rule, Trade, read, strength, trade
+from trading.oi.pcr_rsi import _HELP, Reading, Rule, Trade, changed, read, strength, trade
 
 RULE = Rule()
 TURN = 12 * 60 + 1  # the row at which the price and the writers start to move
@@ -140,3 +140,11 @@ def test_costs_come_off_the_result() -> None:
 def test_missing_figures_mean_no_trade() -> None:
     flow = a_day()
     assert trade(replace(flow, puts=np.full_like(flow.puts, np.nan)), RULE, no_fee) is None
+
+
+def test_values_can_be_changed() -> None:
+    assert changed(RULE, {"stop": 0.3, "target": None}) == replace(RULE, stop=0.3)
+    assert set(_HELP) == {item.name for item in fields(Rule)}
+    for wrong in ({"stop": 1.5}, {"rsi_start": 80}, {"until": 16 * 60}, {"min_push": 0}):
+        with pytest.raises(ValueError, match="ha(s|ve) to"):
+            changed(RULE, wrong)
