@@ -43,6 +43,7 @@ class OtherBroker:
         self.is_down = False
         self.shares: dict[str, int] = {}
         self.returns_tags = True
+        self.product = "NRML"  # what coming orders must be
         self.calls: list[str] = []
         self.host = "cis.kotaksecurities.com" if is_kotak else "api.kite.trade"
         self.names: dict[str, str] = {}  # theirs: ours
@@ -54,11 +55,28 @@ class OtherBroker:
         self.calls.append(f"{request.method} {path}")
         if self.is_down:
             raise httpx.ReadTimeout("nothing came back")
+        for order in self.orders:
+            price = self.fyers.prices[self.names[order["name"]]]
+            if order["state"] == "trigger pending" and order["limit"] <= price <= order["stop"]:
+                order |= {"state": "complete", "filled": order["quantity"], "price": price}
         return self._kotak(request, path) if self.is_kotak else self._zerodha(request, path)
 
-    def fill(self, name: str, side: int, quantity: int, limit: float, tag: str, rests: bool) -> str:
+    def fill(
+        self,
+        name: str,
+        side: int,
+        quantity: int,
+        limit: float,
+        tag: str,
+        rests: bool,
+        stop: float = 0,
+        product: str = "NRML",
+    ) -> str:
         price = self.fyers.prices[self.names[name]]
         crosses = limit >= price if side > 0 else limit <= price
+        if stop:
+            assert side < 0 and limit < stop <= price and rests
+            crosses = False
         self.orders.append(
             {
                 "number": str(261222000000 + len(self.orders)),
@@ -66,7 +84,15 @@ class OtherBroker:
                 "side": side,
                 "quantity": quantity,
                 "filled": quantity if crosses else 0,
-                "state": "complete" if crosses else "open" if rests else "cancelled",
+                "state": "trigger pending"
+                if stop
+                else "complete"
+                if crosses
+                else "open"
+                if rests
+                else "cancelled",
+                "stop": stop,
+                "product": product,
                 "price": price if crosses else 0,
                 "limit": limit,
                 "tag": tag,
@@ -75,11 +101,11 @@ class OtherBroker:
         )
         return str(self.orders[-1]["number"])
 
-    def _totals(self) -> dict[str, int]:
-        totals: dict[str, int] = {}
+    def _totals(self) -> dict[tuple[str, str], int]:
+        totals: dict[tuple[str, str], int] = {}
         for order in self.orders:
-            change = order["filled"] * order["side"]
-            totals[order["name"]] = totals.get(order["name"], 0) + change
+            key = (order["name"], order["product"])
+            totals[key] = totals.get(key, 0) + order["filled"] * order["side"]
         return totals
 
     @property
@@ -112,9 +138,10 @@ class OtherBroker:
             if event == "no permission":
                 return error(403, "PermissionException", "IP is not allowed")
             body = {key: values[0] for key, values in parse_qs(request.content.decode()).items()}
+            stop = float(body.get("trigger_price", 0))
             assert (body["order_type"], body["product"], body["exchange"]) == (
-                "LIMIT",
-                "NRML",
+                "SL" if stop else "LIMIT",
+                self.product,
                 "NFO",
             )
             assert len(body["tag"]) <= 20 and body["tag"].isalnum()
@@ -125,6 +152,8 @@ class OtherBroker:
                 float(body["price"]),
                 body["tag"],
                 body["validity"] == "DAY",
+                stop,
+                self.product,
             )
             if event == "answer lost":
                 return error(503, "NetworkException", "Gateway timed out")
@@ -149,8 +178,14 @@ class OtherBroker:
             )
         if path == "/portfolio/positions":
             net = [
-                {"exchange": "NFO", "tradingsymbol": name, "quantity": total, "average_price": 100}
-                for name, total in self._totals().items()
+                {
+                    "exchange": "NFO",
+                    "tradingsymbol": name,
+                    "product": product,
+                    "quantity": total,
+                    "average_price": 100,
+                }
+                for (name, product), total in self._totals().items()
             ]
             return ok({"net": net, "day": []})
         if path == "/portfolio/holdings":
@@ -190,6 +225,7 @@ class OtherBroker:
                     "trade_id": "1",
                     "exchange": "NFO",
                     "tradingsymbol": order["name"],
+                    "product": order["product"],
                     "quantity": order["filled"],
                     "average_price": order["price"],
                     "transaction_type": "BUY" if order["side"] > 0 else "SELL",
@@ -202,7 +238,7 @@ class OtherBroker:
 
     def _cancel(self, number: str) -> None:
         for order in self.orders:
-            if order["number"] == number and order["state"] == "open":
+            if order["number"] == number and order["state"] in ("open", "trigger pending"):
                 order["state"] = "cancelled"
 
     # Kotak
@@ -240,9 +276,10 @@ class OtherBroker:
                 words = "Insufficient funds" if event == "refused" else "IP is not allowed"
                 reply = {"stat": "Not_Ok", "stCode": 1009, "emsg": words}
                 return httpx.Response(200, json=reply)
+            stop = float(body["tp"])
             assert (body["pt"], body["pc"], body["es"], body["am"]) == (
-                "L",
-                "NRML",
+                "SL" if stop else "L",
+                self.product,
                 "nse_fo",
                 "NO",
             )
@@ -253,6 +290,8 @@ class OtherBroker:
                 float(body["pr"]),
                 body["ig"],
                 body["rt"] == "DAY",
+                stop,
+                self.product,
             )
             if event == "answer lost":
                 reply = {"stat": "Not_Ok", "stCode": 1005, "emsg": "Internal Error"}
@@ -295,6 +334,7 @@ class OtherBroker:
                     "fldQty": order["filled"],
                     "avgPrc": f"{order['price']:.2f}",
                     "exTm": f"{order['at']:%d-%b-%Y %H:%M:%S}",
+                    "prod": order["product"],
                     "trnsTp": "B" if order["side"] > 0 else "S",
                 }
                 for order in self.orders
@@ -306,6 +346,7 @@ class OtherBroker:
                 {
                     "exSeg": "nse_fo",
                     "trdSym": name,
+                    "prod": product,
                     "flBuyQty": str(max(total, 0)),
                     "flSellQty": str(max(-total, 0)),
                     "cfBuyQty": "0",
@@ -313,7 +354,7 @@ class OtherBroker:
                     "buyAmt": str(max(total, 0) * 100),
                     "sellAmt": str(max(-total, 0) * 100),
                 }
-                for name, total in self._totals().items()
+                for (name, product), total in self._totals().items()
             ]
             return ok(data=rows)
         if path == "/portfolio/v1/holdings":
@@ -510,6 +551,58 @@ def test_own_shares_are_left_alone_and_a_trade_made_by_hand_is_noticed(desk: Fye
     desk.go(4, seconds=31)
     assert desk.held(desk.live) == {desk.options[26_100, "PE"]: -65}
     assert "outside" in desk.db.scalars(select(Trade.name)).one()
+
+
+@pytest.mark.parametrize("how", ["closed by hand", "price falls"])
+def test_a_stop_order(desk: FyersDesk, how: str) -> None:
+    broker = desk.broker  # type: ignore[attr-defined]
+    desk.go(3, seconds=31)  # the account's positions are compared first
+    request = EntryRequest(
+        account_id=desk.live.id,
+        legs=[LegRequest(desk.options[26_000, "CE"], "buy", Decimal(65))],
+        stop_order_pct=Decimal(10),
+    )
+    request_entry(desk.db, request, key="1", source="test", by="me", now=desk.clock())
+    desk.db.commit()
+    desk.go(6)
+    [_, stop] = broker.orders
+    assert (stop["state"], stop["stop"], stop["limit"]) == ("trigger pending", 90, 88.2)
+    if how == "price falls":
+        desk.exchange.prices[CALL] = 89.0
+    else:
+        trade = desk.db.scalars(select(Trade)).one()
+        request_exit(desk.db, trade, source="test", by="me", note="done", now=desk.clock())
+        desk.db.commit()
+    desk.go(6)
+    assert broker.filled == [(CALL, 65), (CALL, -65)]
+    assert desk.held(desk.live) == {}
+    assert not [order for order in broker.orders if order["state"] == "trigger pending"]
+    assert desk.db.scalars(select(Trade)).one().closed_at is not None
+
+
+def test_an_intraday_trade(desk: FyersDesk) -> None:
+    broker = desk.broker  # type: ignore[attr-defined]
+    desk.go(3, seconds=31)  # the account's positions are compared first
+    broker.product = "MIS"  # asserted for every order that arrives
+    request = EntryRequest(
+        account_id=desk.live.id,
+        legs=[
+            LegRequest(desk.options[26_000, "CE"], "sell", Decimal(65)),
+            LegRequest(desk.options[26_200, "CE"], "buy", Decimal(65)),
+        ],
+        stop_loss=Decimal(5_000),
+        is_intraday=True,
+    )
+    request_entry(desk.db, request, key="1", source="test", by="me", now=desk.clock())
+    desk.db.commit()
+    desk.go(6)
+    assert broker.filled == [(COVER, 65), (CALL, -65)]
+    desk.clock.now = datetime(2026, 12, 22, 9, 51, 5, tzinfo=UTC)  # 15:21:05 in India
+    desk.go(1)
+    desk.go(6)
+    # Before Kotak does it at 15:25, and Zerodha at 15:26.
+    assert broker.filled[2:] == [(CALL, 65), (COVER, -65)]
+    assert desk.held(desk.live) == {}
 
 
 def test_nothing_is_sent_without_todays_login(desk: FyersDesk) -> None:

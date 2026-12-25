@@ -90,7 +90,7 @@ flowchart LR
 
 ### Containers
 
-Built so far: `postgres`, `api`, `scheduler`, `scanner`, `backtester`, `simulator`, `strategy-runner`, `webhook`, `signal-worker`, `order-worker-paper`, `order-worker-delta`, `order-worker-fyers-live`, `order-worker-delta-live`, `risk-monitor`, `oi-watcher`, `web`, `backup`, and a one-time `migrate` step. Fyers market data is split into `feed` for live prices and `collector` for option chains and past candles, so a slow download can never delay live prices. The dashboard and HTTPS server share one container, `web`. The others are added in the phase that needs them.
+Built so far: `postgres`, `api`, `scheduler`, `scanner`, `backtester`, `simulator`, `strategy-runner`, `webhook`, `signal-worker`, `order-worker-paper`, `order-worker-delta`, `order-worker-fyers-live`, `order-worker-delta-live`, `risk-monitor`, `oi-watcher`, `web`, `backup`, `fundamentals`, and a one-time `migrate` step. Fyers market data is split into `feed` for live prices and `collector` for option chains and past candles, so a slow download can never delay live prices. The dashboard and HTTPS server share one container, `web`. The others are added in the phase that needs them.
 
 | Container | Job |
 |---|---|
@@ -105,6 +105,7 @@ Built so far: `postgres`, `api`, `scheduler`, `scanner`, `backtester`, `simulato
 | `backtest-worker` | Backtests, with CPU and memory caps |
 | `simulator` | Downloads past prices that the option simulator needs, once |
 | `oi-watcher` | Tells you when an open interest signal comes. Never orders |
+| `fundamentals` | Downloads company figures from Upstox, slowly and each week |
 | `scheduler` | Instrument download, reports, backups |
 | `copilot` | Answers questions and writes drafts. Looks things up through a read-only database connection |
 | `postgres`, `redis` | Storage, live cache |
@@ -222,6 +223,7 @@ I recommend keeping 1-minute candles as well as 3-minute. You can build 3, 5 or 
 | Backtests | `backtest_runs`, `backtest_trades`, `backtest_metrics` |
 | Simulator | `simulator_loads`, `simulations` |
 | Open interest | `oi_watches`; the signal behind a trade is saved with its day |
+| Company figures | `company_facts` (a new row for each change, so the past stays as it was known), `company_checks`, `company_link` |
 | Other | `webhook_events`, `charge_rates`, `copilot_chats`, `copilot_questions`, `copilot_drafts`, `audit_log` |
 
 Two details prevent expensive bugs:
@@ -276,6 +278,8 @@ Scanning every NSE stock on intraday bars needs a feed for about 3,600 equities.
 - **Left for later:** the F&O filters, sector and index lists, scan to trade (Phase 3 onwards) and AI help (Phase 8).
 - **Delisted stocks:** shares are kept from the day you start collecting. Earlier ones are missing, and the dashboard says so next to every past result.
 - **Speed:** on 3,600 simulated shares, a daily scan took about 1 second. A scan over five timeframes took 2 seconds once past prices were loaded, which happens before the market opens.
+- **Company figures and scores:** added in December 2026, after a [comparison of stock scanners](COMPETITOR_ANALYSIS.md#stock-scanners-in-detail). 25 figures and four scores can be mixed with price rules. On 2,200 simulated shares with two years of figures, the slowest ready-made scan took about 6 seconds.
+- **Not tried with a real Upstox token.** The download follows the documented replies. Without a valid token, only the refusal could be checked against the real service.
 - **Still open:** comparing values with TradingView for 20 stocks, which needs a real Fyers login.
 
 ---
@@ -327,7 +331,7 @@ A past option chain with a clock, for practising by hand. The code is in `backen
 - **The time of day is not part of what is downloaded.** So moving the clock within a day needs nothing new.
 - **Recorded chains come first.** They have open interest and need no login. A day that was recorded only in part is used only if the whole day cannot be downloaded.
 - **No look-ahead:** a minute counts only once it is over, and the choice of strikes shown does not tell which way the price will go.
-- **One set of sums.** Charges, settlement and margin are those of the backtest and the order engine. Greeks are checked against how the price really changes, and the chance of profit against 400,000 random outcomes.
+- **One set of sums.** Charges, settlement and margin are those of the backtest and the order engine. Indian margins follow the scenarios of NSE Clearing (`orders/margin.py`) and are tested against its file. Strategies and alerts still choose their size with the older, higher rates. Greeks are checked against how the price really changes, and the chance of profit against 400,000 random outcomes.
 
 Fixed with it: tests on past prices asked the broker again on every run for days without trading and for lists of contracts that had not expired. These answers are now kept for 6 hours, and for good once they are final. Running strategies shared no price calls, so each one added about 20 a minute. They now share them.
 
@@ -366,7 +370,12 @@ One rule reads open interest, in `backend/trading/oi/signal.py`. The page, the a
 | Risk | Stop at 25% of the premium, trailing, and target at 60%. The size comes from your limit for one trade |
 | Strategies | "OI wall break", "OI wall break, spread" and "OI flow", under **Backtests** |
 
+A fourth, "OI puts minus calls, with RSI", has conditions of its own, in `backend/trading/oi/gap.py`. It buys a call when puts minus calls within 5 strikes of the money grew by 2% of their open interest in 15 minutes, is up since the open, and RSI(14) on 3-minute prices has just crossed above 55 but not 75. A put is the mirror image. Every value can be changed in the strategy editor. The stop is 25% and the target 60%, without a trail.
+
+**It lost money on real data.** BTC and ETH, 23 August to 20 December 2026, with the usual values, fees and 1% slippage on each order: 209 trades, 25% won, on average −8.8% of the premium (standard error 3.5%). Both halves and both coins lost. The price went the right way after 44% to 54% of the signals, so it did not foresee the direction. Eight small changes of the values lost too, in the version that is run from the command line. Prices were looked at every 3 minutes, while the app's own backtest uses every minute. It has not been tested on Indian indices.
+
 - **No looking ahead.** Each moment is worked out from what was known then. A test changes later figures and checks that no earlier signal moves.
+- **Candles come from real minutes only** (`oi/candles.py`): `candles_1m` and downloaded history for India, and Delta for crypto. The recorded chains hold one price every three minutes, so they give a line and never candles. Delta also answers for minutes that are still to come, and those are left out. The signal does not use the candles.
 - **Missing figures mean no trade.** Old open interest stops the signal instead of being used again.
 - **Put-call ratio, max pain and gamma exposure are shown and not used,** because nothing we found shows that they help.
 
@@ -434,6 +443,10 @@ The dashboard can stop one account or all of them, and Telegram stops all of the
 ### If the server itself fails
 
 Stops held only in our memory die with the server. So Indian positions also get stop-loss orders at the broker where supported, and Delta uses its heartbeat feature, which can cancel open orders if we go silent. An outside monitor alerts you, and you keep the brokers' mobile apps ready.
+
+**Built:** a stop-loss order at the broker for trades placed by hand in which every leg is bought (`orders/stops.py`). Delta's heartbeat is switched off while one waits, because it would cancel that order too when the server dies. Spreads, strategies and alerts still rely on the stop that this system watches.
+
+**Built:** intraday trades (`orders/intraday.py`). The choice belongs to the trade, so its entry, exit and stop order all use the same product. They are closed five minutes before the broker does it, and nothing is sent for them after the broker's time or once the broker no longer shows them as intraday.
 
 ---
 
@@ -513,7 +526,7 @@ flowchart LR
 | Webhooks | Each alert and what happened to it |
 | Settings and health | Limits, accounts, data gaps, system status |
 
-Fundamental data (earnings, ratios) is not part of the broker features reviewed here, so it would need a separate provider. Analysis starts with price, volume, OI and volatility.
+Fundamental data (earnings, ratios) comes from Upstox or a file and is used by the scanner. See section 5.
 
 ---
 

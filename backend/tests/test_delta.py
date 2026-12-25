@@ -4,13 +4,13 @@ import hashlib
 import hmac
 import json
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import Engine, select, text
+from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from tests.exchange import START, Desk
@@ -31,6 +31,7 @@ class DeltaServer:
         self.calls: list[str] = []
         self.fail: str = ""
         self.available = 1000
+        self.heartbeats: list[dict[str, Any]] = []
         self.client = httpx.Client(transport=httpx.MockTransport(self.handle))
 
     def handle(self, request: httpx.Request) -> httpx.Response:
@@ -79,7 +80,10 @@ class DeltaServer:
             return self.ok([{"asset_symbol": "USD", "available_balance": "5000"}])
         if route in ("GET /v2/orders/history", "GET /v2/fills"):
             return self.ok([])
-        if route.startswith("POST /v2/heartbeat") or route.endswith("/orders/leverage"):
+        if route.startswith("POST /v2/heartbeat"):
+            self.heartbeats.append(json.loads(request.content))
+            return self.ok({})
+        if route.endswith("/orders/leverage"):
             return self.ok({})
         raise AssertionError(route)
 
@@ -92,6 +96,7 @@ class DeltaServer:
             raise httpx.ConnectError("no route")
         if self.fail == "never arrives":
             raise httpx.ReadTimeout("slow")
+        waits = "stop_order_type" in body
         filled = min(body["size"], self.available) if body["limit_price"] >= "88000" else 0
         left = body["size"] - filled
         rests = body["time_in_force"] == "gtc"
@@ -99,7 +104,12 @@ class DeltaServer:
             "id": 1000 + len(self.orders),
             "size": body["size"],
             "unfilled_size": left,
-            "state": ("open" if rests else "cancelled") if left else "closed",
+            "state": "pending"
+            if waits
+            else ("open" if rests else "cancelled")
+            if left
+            else "closed",
+            "sent": body,
             "average_fill_price": "88000" if filled else None,
             "paid_commission": str(Decimal("0.044") * filled),
             "client_order_id": body["client_order_id"],
@@ -216,14 +226,37 @@ def test_the_safety_switch_is_kept_alive(broker: DeltaBroker, server: DeltaServe
     ]
 
 
+def test_a_stop_order_as_documented(
+    broker: DeltaBroker, server: DeltaServer, contract: Contract
+) -> None:
+    size, limit, level = Decimal(10), Decimal(78_000), Decimal(80_000)
+    news = broker.place(Ticket("tstop1", contract, "sell", size, limit, True, True, level))
+    assert news.state == OrderState.OPEN
+    sent = server.orders[0]["sent"]
+    assert (sent["order_type"], sent["stop_order_type"]) == ("limit_order", "stop_loss_order")
+    assert (sent["stop_price"], sent["limit_price"]) == ("80000", "78000")
+    assert sent["stop_trigger_method"] == "mark_price" and sent["reduce_only"] is True
+
+
+def test_the_safety_switch_is_off_while_a_stop_order_waits(
+    broker: DeltaBroker, server: DeltaServer
+) -> None:
+    """It would cancel the stop order a minute after this system stops."""
+    broker.keep_alive(START)
+    for seconds in range(1, 60, 5):
+        broker.keep_alive(START + timedelta(seconds=seconds), has_stops=True)
+    assert [body.get("ttl") for body in server.heartbeats] == [None, 60_000, 0]
+    broker.keep_alive(START + timedelta(seconds=61))
+    assert [body.get("ttl") for body in server.heartbeats][3:] == [None, 60_000]
+
+
 def test_the_engine_trades_through_delta(
     engine: Engine, db: Session, broker: DeltaBroker, server: DeltaServer
 ) -> None:
     """A timeout after Delta accepted the order must leave exactly one order."""
     desk = Desk(engine, db)
-    desk.clock.now = datetime.now(UTC)
+    desk.move_to_now()
     desk.account.created_at = desk.clock.now
-    db.execute(text("UPDATE broker_symbols SET verified_at = :now"), {"now": desk.clock.now})
     entry = desk.enter((desk.perp, "buy", 10))
     server.fail = "answer lost"
     worker = AccountWorker(engine, desk.account.id, broker, desk.clock)

@@ -165,7 +165,7 @@ def test_an_order_the_broker_forgot_does_not_block_its_trade(desk: Desk) -> None
 def test_a_broken_safety_switch_is_reported_once(desk: Desk) -> None:
     checked: list[bool] = []
 
-    def keep_alive(_: datetime) -> bool:
+    def keep_alive(_: datetime, *, has_stops: bool = False) -> bool:
         checked.append(len(checked) % 2 == 0)  # every second time there is nothing to do
         if checked[-1]:
             raise BrokerDown("invalid key")

@@ -1,11 +1,13 @@
 import { type KeyboardEvent, type PointerEvent, useEffect, useId, useRef, useState } from "react";
 
+import type { OiCandles } from "../api";
 import { ticks } from "./charts";
+import { PricePanel, stepFor } from "./PriceChart";
 
-const LEFT = 64;
-const RIGHT = 14;
-const TOP = 12;
-const BOTTOM = 24;
+export const LEFT = 64;
+export const RIGHT = 14;
+export const TOP = 12;
+export const BOTTOM = 24;
 
 type Values = (number | null)[];
 
@@ -23,6 +25,13 @@ export interface Panel {
   show: (value: number) => string;
   /** Lines to compare with, such as zero */
   lines?: number[];
+}
+
+/** The price as candles, above the other charts. */
+export interface PriceView {
+  day: OiCandles;
+  step: number | null; // minutes in a candle. null: as many as there is room for
+  asLine: boolean;
 }
 
 export const clockOf = (minute: number) =>
@@ -61,30 +70,41 @@ export function Panels({
   at,
   mark,
   onAt,
+  price,
+  shown,
 }: {
   minutes: number[];
   panels: Panel[];
+  price?: PriceView;
+  shown?: [number, number]; // the first and the last minute. Without it, all
   at: number; // the chosen moment
   mark: number | null; // where the signal came
   onAt: (index: number) => void;
 }) {
   const { element, width } = useWidth<HTMLDivElement>();
-  const [over, setOver] = useState<number | null>(null);
-  const first = minutes[0] ?? 0;
-  const last = Math.max(minutes[minutes.length - 1] ?? 1, first + 1);
+  const [over, setOver] = useState<number | null>(null); // the minute under the pointer
+  const first = shown?.[0] ?? minutes[0] ?? 0;
+  const last = Math.max(shown?.[1] ?? minutes[minutes.length - 1] ?? 1, first + 1);
   const x = (minute: number) => LEFT + ((minute - first) / (last - first)) * (width - LEFT - RIGHT);
-  const seen = Math.min(over ?? at, minutes.length - 1);
-  const minute = minutes[seen] ?? first;
-
-  const find = (event: PointerEvent<SVGSVGElement>) => {
-    const box = event.currentTarget.getBoundingClientRect();
-    const place = ((event.clientX - box.left) / box.width) * width;
-    const wanted = first + ((place - LEFT) / (width - LEFT - RIGHT)) * (last - first);
-    return minutes.reduce(
+  const rowAt = (wanted: number) =>
+    minutes.reduce(
       (best, item, n) =>
         Math.abs(item - wanted) < Math.abs((minutes[best] ?? 0) - wanted) ? n : best,
       0,
     );
+  // What lies outside is left out, so that each chart uses its height for what is shown.
+  const rows = minutes.map((_, n) => n).filter((n) => within(minutes[n] ?? 0, first, last));
+  const latest = rows[rows.length - 1] ?? 0;
+  // If the chosen moment is not on the charts, they tell the last one that is.
+  const seen = over !== null ? rowAt(over) : rows.includes(at) ? at : latest;
+  const minute = over ?? minutes[seen] ?? first;
+  const pick = <T,>(values: T[]) => rows.map((n) => values[n] as T);
+
+  const minuteAt = (event: PointerEvent<SVGSVGElement>) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    const place = ((event.clientX - box.left) / box.width) * width;
+    const wanted = first + ((place - LEFT) / (width - LEFT - RIGHT)) * (last - first);
+    return Math.max(first, Math.min(last, Math.floor(wanted)));
   };
   const press = (event: KeyboardEvent) => {
     const step = { ArrowLeft: -1, ArrowRight: 1, PageUp: -20, PageDown: 20 }[event.key];
@@ -98,26 +118,56 @@ export function Panels({
 
   return (
     <div className="panels" ref={element}>
+      {price && (
+        <PricePanel
+          key={price.day.day}
+          day={price.day}
+          step={price.asLine ? 1 : (price.step ?? stepFor(width, last - first))}
+          asLine={price.asLine}
+          width={width}
+          span={[first, last]}
+          x={x}
+          hours={hours}
+          minute={minute}
+          mark={mark}
+          onOver={(event) => {
+            const found = event && minuteAt(event);
+            setOver(found);
+            return found ?? minute;
+          }}
+          onPick={(event) => onAt(rowAt(minuteAt(event)))}
+          onKey={press}
+        />
+      )}
       {panels.map((panel, index) => (
         <OnePanel
           key={panel.title}
-          panel={panel}
-          minutes={minutes}
+          panel={{
+            ...panel,
+            series: panel.series.map((item) => ({ ...item, values: pick(item.values) })),
+          }}
+          minutes={pick(minutes)}
           width={width}
           x={x}
           hours={index === panels.length - 1 ? hours : []}
-          seen={seen}
-          minute={minute}
-          mark={mark}
-          onMove={(event) => setOver(find(event))}
+          seen={rows.indexOf(seen)}
+          minute={within(minute, first, last) ? minute : null}
+          mark={mark !== null && within(mark, first, last) ? mark : null}
+          onMove={(event) => setOver(minuteAt(event))}
           onLeave={() => setOver(null)}
-          onPick={(event) => onAt(find(event))}
+          onPick={(event) => onAt(rowAt(minuteAt(event)))}
           onKey={press}
         />
       ))}
     </div>
   );
 }
+
+/** Text near an edge goes inwards, so that it is not cut off. */
+export const anchor = (place: number, width: number, half = 20) =>
+  place < LEFT + half - 20 ? "start" : place > width - RIGHT - half + 12 ? "end" : "middle";
+
+const within = (value: number, first: number, last: number) => value >= first && value <= last;
 
 function OnePanel({
   panel,
@@ -139,7 +189,7 @@ function OnePanel({
   x: (minute: number) => number;
   hours: number[];
   seen: number;
-  minute: number;
+  minute: number | null;
   mark: number | null;
   onMove: (event: PointerEvent<SVGSVGElement>) => void;
   onLeave: () => void;
@@ -224,14 +274,16 @@ function OnePanel({
           />
         ))}
         {hours.map((hour) => (
-          <text key={hour} x={x(hour)} y={height - 6} textAnchor="middle">
+          <text key={hour} x={x(hour)} y={height - 6} textAnchor={anchor(x(hour), width)}>
             {clockOf(hour)}
           </text>
         ))}
         {mark !== null && (
           <line className="signal-line" x1={x(mark)} x2={x(mark)} y1={TOP} y2={height - bottom} />
         )}
-        <line className="cross" x1={x(minute)} x2={x(minute)} y1={TOP} y2={height - bottom} />
+        {minute !== null && (
+          <line className="cross" x1={x(minute)} x2={x(minute)} y1={TOP} y2={height - bottom} />
+        )}
         {series.map((item) => (
           <path
             key={item.name}
@@ -248,7 +300,7 @@ function OnePanel({
           return value === null || value === undefined ? null : (
             <circle
               key={item.name}
-              cx={x(minute)}
+              cx={x(minutes[seen] ?? 0)}
               cy={y(value)}
               r={4.5}
               fill={item.color}

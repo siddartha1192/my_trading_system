@@ -20,6 +20,7 @@ from tests.market import add_share
 from tests.test_market_data import log_in
 from trading.autorun.prices import FyersPrices
 from trading.autorun.runner import StrategyRunner
+from trading.core.config import IST
 from trading.instruments.models import BrokerSymbol, ContractSpec, Instrument
 from trading.market_data.calendar import is_trading_day
 from trading.orders.broker import Broker
@@ -51,6 +52,7 @@ class FyersExchange:
         self.shares: dict[str, int] = {}
         self.is_down = False
         self.next: list[str] = []  # what happens to coming orders
+        self.carried: dict[str, int] = {}  # futures and options from earlier days
         self.margin = 150_000.0
         self.calls: list[str] = []
         self.minutes: Callable[[str, int], float] = lambda symbol, _: self.prices[symbol]
@@ -62,6 +64,7 @@ class FyersExchange:
         if self.is_down:
             raise httpx.ReadTimeout("nothing came back")
         body = json.loads(request.content) if request.content else {}
+        self._trigger_stops()
         if path == "/orders/sync" and request.method == "POST":
             return self._place(body)
         if path == "/orders/sync" and request.method == "DELETE":
@@ -70,8 +73,13 @@ class FyersExchange:
                     order["status"] = 1
             return httpx.Response(200, json={"s": "ok", "code": 1103, "id": body["id"]})
         answers: dict[str, Any] = {
-            "/orders": {"orderBook": self.orders},
-            "/tradebook": {"tradeBook": []},
+            "/orders": {
+                "orderBook": [
+                    {key: value for key, value in order.items() if key != "at"}
+                    for order in self.orders
+                ]
+            },
+            "/tradebook": {"tradeBook": self._trades()},
             "/positions": {"netPositions": self._positions()},
             "/holdings": {
                 "holdings": [
@@ -130,9 +138,19 @@ class FyersExchange:
         if event == "no permission":
             reply = {"s": "error", "code": -50, "message": "Algo orders are not allowed"}
             return httpx.Response(400, json=reply)
+        assert body["type"] == (4 if body["stopPrice"] else 1)
         price, limit = self.prices[body["symbol"]], body["limitPrice"]
+        if body["stopPrice"]:
+            assert body["side"] == -1 and limit < body["stopPrice"] and body["validity"] == "DAY"
+            if body["stopPrice"] > price:
+                reply = {"s": "error", "code": -99, "message": "Trigger price above LTP"}
+                return httpx.Response(400, json=reply)
         crosses = limit >= price if body["side"] == 1 else limit <= price
         number = str(26122200000000 + len(self.orders))
+        crosses = crosses and not body["stopPrice"]
+        if body["symbol"].endswith("-EQ") and body["productType"] == "CNC" and body["side"] < 0:
+            held = self.shares.get(body["symbol"], 0) + self._net(body["symbol"], "CNC")
+            assert body["qty"] <= held, "delivery shares are sold that are not there"
         status = 2 if crosses else 6 if body["validity"] == "DAY" else 1
         if event == "rejected later":
             status = 5
@@ -147,6 +165,9 @@ class FyersExchange:
                 "tradedPrice": price if status == 2 else 0,
                 "orderTag": f"1:{body['orderTag']}",
                 "productType": body["productType"],
+                "stop": body["stopPrice"],
+                "limit": limit,
+                "at": self._clock(),
                 "message": "RMS: blocked for this scrip" if status == 5 else "",
             }
         )
@@ -155,19 +176,95 @@ class FyersExchange:
         reply = {"s": "ok", "code": 1101, "message": "Order submitted", "id": number}
         return httpx.Response(200, json=reply)
 
+    def _trigger_stops(self) -> None:
+        for order in self.orders:
+            price = self.prices.get(order["symbol"], 0)
+            if order["status"] != 6 or not order.get("stop"):
+                continue
+            order["triggered"] = order.get("triggered") or price <= order["stop"]
+            if order["triggered"] and price >= order["limit"]:
+                order |= {"status": 2, "filledQty": order["qty"], "tradedPrice": price}
+
+    def _net(self, symbol: str, product: str) -> int:
+        return sum(
+            order["filledQty"] * order["side"]
+            for order in self.orders
+            if order["symbol"] == symbol and order.get("productType") == product
+        )
+
+    def square_off(self) -> None:
+        """Fyers closes what is held as intraday, and cancels its orders."""
+        for order in self.orders:
+            if order["status"] == 6 and order.get("productType") == "INTRADAY":
+                order["status"] = 1
+        for symbol in {order["symbol"] for order in self.orders}:
+            if quantity := self._net(symbol, "INTRADAY"):
+                self.trade_by_hand(symbol, -quantity, "INTRADAY")
+
+    def sell_by_hand(self, symbol: str, quantity: int, product: str = "CNC") -> None:
+        """The user sells in the Fyers app."""
+        self.trade_by_hand(symbol, -quantity, product)
+        if symbol in self.shares and product == "CNC":
+            self.shares[symbol] -= quantity
+
+    def trade_by_hand(self, symbol: str, quantity: int, product: str) -> None:
+        self.orders.append(
+            {
+                "id": str(9_000 + len(self.orders)),
+                "symbol": symbol,
+                "side": 1 if quantity > 0 else -1,
+                "status": 2,
+                "qty": abs(quantity),
+                "filledQty": abs(quantity),
+                "tradedPrice": self.prices[symbol],
+                "orderTag": "",
+                "productType": product,
+                "at": self._clock(),
+            }
+        )
+
+    def next_day(self) -> None:
+        """Orders end. Shares bought become holdings, and contracts are carried over."""
+        for row in self._positions():
+            symbol, quantity = row["symbol"], row["netQty"]
+            if row["segment"] == 11:
+                self.carried[symbol] = quantity
+            elif quantity > 0:  # shares that were sold have left the holdings already
+                self.shares[symbol] = self.shares.get(symbol, 0) + quantity
+        self.orders.clear()
+
+    def _trades(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "orderNumber": order["id"],
+                "tradeNumber": "1",
+                "symbol": order["symbol"],
+                "side": order["side"],
+                "tradedQty": order["filledQty"],
+                "tradePrice": order["tradedPrice"],
+                "orderDateTime": f"{order['at'].astimezone(IST):%d-%b-%Y %H:%M:%S}",
+                "segment": 10 if order["symbol"].endswith("-EQ") else 11,
+                "productType": order.get("productType"),
+            }
+            for order in self.orders
+            if order["filledQty"] and "at" in order
+        ]
+
     def _positions(self) -> list[dict[str, Any]]:
-        total: dict[str, int] = {}
+        total = {(symbol, "MARGIN"): quantity for symbol, quantity in self.carried.items()}
         for order in self.orders:
             change = order["filledQty"] * order["side"]
-            total[order["symbol"]] = total.get(order["symbol"], 0) + change
+            key = (order["symbol"], order.get("productType") or "MARGIN")
+            total[key] = total.get(key, 0) + change
         return [
             {
                 "symbol": symbol,
                 "netQty": quantity,
                 "netAvg": self.prices[symbol],
                 "segment": 10 if symbol.endswith("-EQ") else 11,
+                "productType": product,
             }
-            for symbol, quantity in total.items()
+            for (symbol, product), quantity in total.items()
         ]
 
     @property

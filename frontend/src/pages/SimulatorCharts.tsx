@@ -1,7 +1,7 @@
 import { type KeyboardEvent, type PointerEvent, useEffect, useId, useRef, useState } from "react";
 
 import type { Currency, Outlook, SimulatorChain } from "../api";
-import { formatGain, formatShort } from "../format";
+import { formatChange, formatGain, formatShort } from "../format";
 import { ticks } from "./charts";
 
 const LEFT = 64;
@@ -42,6 +42,8 @@ export function PayoffChart({
   const [chosen, setChosen] = useState<number | null>(null);
   const hint = useId();
   const height = 340;
+  const share = (value: number) =>
+    outlook.margin > 0 ? ` (${formatChange((value / outlook.margin) * 100)} of margin)` : "";
   const { spots, at_expiry: ends, at_target: now } = outlook;
   const first = spots[0] ?? 0;
   const last = spots[spots.length - 1] ?? 1;
@@ -62,7 +64,7 @@ export function PayoffChart({
     .map((n) => ({ n, at: spot + n * outlook.spread }))
     .filter(({ at }) => at > first && at < last && outlook.spread > 0);
   // On a narrow screen the names would run into each other.
-  const roomy = x(first + outlook.spread) - LEFT > 48;
+  const roomy = x(first + outlook.spread) - LEFT > 84;
 
   const nearest = (at: number) =>
     spots.reduce((best, item, n) => {
@@ -88,6 +90,7 @@ export function PayoffChart({
       : {
           title: `${level(at)}, ${((at / spot - 1) * 100).toFixed(1)}% from now`,
           end: formatGain(String(ends[chosen] ?? 0), currency),
+          share: share(ends[chosen] ?? 0),
           now: formatGain(String(now[chosen] ?? 0), currency),
         };
   return (
@@ -146,7 +149,7 @@ export function PayoffChart({
           <g key={n}>
             <line className="band" x1={x(place)} x2={x(place)} y1={TOP} y2={height - BOTTOM} />
             <text x={x(place)} y={TOP - 6} textAnchor="middle">
-              {(roomy || Math.abs(n) === 2) && `${n > 0 ? "+" : "−"}${Math.abs(n)}σ`}
+              {(roomy || Math.abs(n) === 2) && `${n > 0 ? "+" : "−"}${Math.abs(n)}σ (${Math.abs((place / spot - 1) * 100).toFixed(1)}%)`}
             </text>
           </g>
         ))}
@@ -181,7 +184,7 @@ export function PayoffChart({
               : { left: `${(x(at) / width) * 100 + 1.5}%`, top: "3.5rem" }
           }
         >
-          <div className="strong">{told.end} at expiry</div>
+          <div className="strong">{told.end} at expiry{told.share}</div>
           <div className="small">
             {told.now}, {targetName.toLowerCase()}
           </div>

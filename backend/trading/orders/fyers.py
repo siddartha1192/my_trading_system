@@ -131,11 +131,11 @@ class FyersLive:
         body = {
             "symbol": contract.symbol,
             "qty": int(ticket.quantity),
-            "type": 1,  # limit
+            "type": 1 if ticket.trigger_price is None else 4,  # limit, or stop with a limit
             "side": 1 if ticket.side == "buy" else -1,
             "productType": _product(contract),
             "limitPrice": float(ticket.limit_price),
-            "stopPrice": 0,
+            "stopPrice": float(ticket.trigger_price or 0),
             "validity": "DAY" if ticket.rests else "IOC",
             "disclosedQty": 0,
             "offlineOrder": False,
@@ -226,32 +226,33 @@ class FyersLive:
         """Open futures and options, and every share in the account."""
         held: dict[str, Holding] = {}
 
-        def add(symbol: str, quantity: Decimal, price: Decimal) -> None:
-            before = held.get(symbol)
-            total = quantity + (before.quantity if before else 0)
-            if total:
-                held[symbol] = Holding(total, before.price if before else price)
-            else:
-                held.pop(symbol, None)
+        def add(symbol: str, quantity: Decimal, price: Decimal, intraday: Decimal) -> None:
+            before = held.get(symbol) or Holding(Decimal(0), price, Decimal(0))
+            held[symbol] = Holding(
+                before.quantity + quantity,
+                before.price,
+                (before.intraday or Decimal(0)) + intraday,
+            )
 
         for row in self.ask("GET", "/positions").get("netPositions") or []:
             quantity = Decimal(int(row.get("netQty") or 0))
+            intraday = quantity if row.get("productType") == "INTRADAY" else Decimal(0)
             # Shares sold today are already missing from the holdings below.
             if quantity > 0 or (quantity and row.get("segment") != _SHARES):
-                add(row["symbol"], quantity, Decimal(str(row.get("netAvg") or 0)))
+                add(row["symbol"], quantity, Decimal(str(row.get("netAvg") or 0)), intraday)
         for row in self.ask("GET", "/holdings").get("holdings") or []:
             quantity = Decimal(int(row.get("remainingQuantity") or 0))
             if quantity > 0:
-                add(row["symbol"], quantity, Decimal(str(row.get("costPrice") or 0)))
+                price = Decimal(str(row.get("costPrice") or 0))
+                add(row["symbol"], quantity, price, Decimal(0))
         return held
 
     def fills(self, since: datetime) -> list[OutsideFill]:
-        """Today's trades in futures and options. Shares are left out, because the user's own
-        investments are in the same account."""
+        """Today's trades."""
         fills = []
         for row in self.ask("GET", "/tradebook").get("tradeBook") or []:
             at = _moment(row.get("orderDateTime"), self._clock())
-            if row.get("segment") == _SHARES or at < since:
+            if at < since:
                 continue
             fills.append(
                 OutsideFill(
@@ -264,6 +265,8 @@ class FyersLive:
                     fee=Decimal(0),  # not stated
                     at=at,
                     kind="normal",
+                    is_share=row.get("segment") == _SHARES,
+                    is_intraday=row.get("productType") == "INTRADAY",
                 )
             )
         return fills
@@ -274,7 +277,7 @@ class FyersLive:
                 return Decimal(str(row["equityAmount"]))
         return None
 
-    def keep_alive(self, now: datetime) -> bool:
+    def keep_alive(self, now: datetime, *, has_stops: bool = False) -> bool:
         return False  # Fyers cancels nothing by itself when we vanish
 
 
@@ -313,7 +316,9 @@ class FyersAccountVenue(FyersVenue):
 
 
 def _product(contract: Contract) -> str:
-    """Kept overnight if need be: our own rules decide when to close, not the broker's clock."""
+    if contract.is_intraday:
+        return "INTRADAY"
+    # Kept overnight if need be: our own rules decide when to close, not the broker's clock.
     return "CNC" if contract.kind == Kind.EQUITY else "MARGIN"
 
 

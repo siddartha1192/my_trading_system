@@ -76,7 +76,7 @@ export const formatChange = (value: number) => {
 };
 
 export const formatValue = (value: number, unit: Unit) => {
-  const digits = unit === "volume" || unit === "rupees" ? 0 : 2;
+  const digits = unit === "volume" || unit === "rupees" || unit === "crore" ? 0 : 2;
   return value.toLocaleString("en-IN", {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,

@@ -87,6 +87,24 @@ class Leg(_Strict):
         return self
 
 
+class OiRsi(_Strict):
+    """What the "rsi" setup looks at besides `lookback` and `strikes`. See `trading/oi/gap.py`."""
+
+    # Change of puts minus calls within the lookback, in % of the open interest looked at.
+    min_push_pct: float = Field(default=2, gt=0, le=50, allow_inf_nan=False)
+    length: int = Field(default=14, ge=2, le=50)  # steps of 3 minutes
+    # A call needs RSI to cross above this, and a put below 100 minus this.
+    start: float = Field(default=55, gt=50, le=90, allow_inf_nan=False)
+    stretched: float = Field(default=75, gt=50, le=100, allow_inf_nan=False)  # and not beyond
+    fresh: int = Field(default=15, ge=3, le=60, multiple_of=3)  # minutes since it crossed
+
+    @model_validator(mode="after")
+    def _in_order(self) -> Self:
+        if self.stretched <= self.start:
+            raise ValueError("RSI must count as stretched only beyond the level it has to cross")
+        return self
+
+
 class OiSignal(_Strict):
     """Wait for open interest to show a direction, instead of entering at a fixed time.
 
@@ -96,11 +114,20 @@ class OiSignal(_Strict):
 
     # wall: the price has just gone through the strike with the most open interest, and its
     # writers are leaving. flow: new positions and the price agree, wall or not.
-    setup: Literal["wall", "flow"] = "wall"
+    # rsi: puts minus calls shifts to one side, and RSI has just started to move with it.
+    setup: Literal["wall", "flow", "rsi"] = "wall"
     until: time  # no entry after this. The strategy's `enter_at` is when it starts looking.
     lookback: int = Field(default=15, ge=6, le=90, multiple_of=3)  # minutes
     strikes: int = Field(default=6, ge=3, le=15)  # looked at on each side of the money
     min_score: int = Field(default=60, ge=30, le=95)  # out of 100
+    # Left out for the other setups, so that strategies saved before it existed stay the same.
+    rsi: OiRsi | None = Field(default=None, exclude_if=lambda rsi: rsi is None)
+
+    @model_validator(mode="after")
+    def _has_its_values(self) -> Self:
+        if (self.setup == "rsi") != (self.rsi is not None):
+            raise ValueError("The RSI values belong to the setup with RSI, which needs them")
+        return self
 
 
 class Strategy(_Strict):

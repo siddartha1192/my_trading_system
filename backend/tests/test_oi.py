@@ -16,12 +16,13 @@ from tests.test_autorun import Market, at
 from tests.test_backtest import DAY, TODAY, FakeSource, buy, flat, minute
 from trading.alerts.models import Alert
 from trading.autorun.models import AutoDay
-from trading.backtest.definition import Leg, OiSignal, Period, Strategy, Strike, Underlying
+from trading.backtest.definition import Leg, OiRsi, OiSignal, Period, Strategy, Strike, Underlying
 from trading.backtest.engine import Backtest, Outcome
 from trading.backtest.history import DayPrices, History, HistoryError, interest_symbol
 from trading.backtest.templates import templates
 from trading.backtest.variants import nearby
 from trading.oi import flow as flows
+from trading.oi import gap
 from trading.oi.book import NotYet, TodayBook
 from trading.oi.flow import Flow
 from trading.oi.signal import first_signal, read
@@ -49,6 +50,16 @@ def a_day(*, up: bool = True, leave: bool = True, day: date = DAY) -> FakeSource
         if option.kind == behind and option.strike == 50_000:
             change = {BREAK + 6: start * 2.5}
         source.prices[interest_symbol(option)] = flat(start, change)
+    return source
+
+
+def an_even_day(*, up: bool) -> FakeSource:
+    """The same, but the price goes up and down as much before, so that RSI is in its middle."""
+    source, sign = a_day(up=up), 1 if up else -1
+    path = {n: 50_000.0 + 30 * (-1) ** (n // 3) for n in range(0, BREAK, 3)}
+    source.spot[DAY] = flat(
+        50_000, path | {BREAK + n: 50_000.0 + sign * 120 * n for n in range(1, 11)}
+    )
     return source
 
 
@@ -179,6 +190,48 @@ def test_put_call_ratio_max_pain_and_gamma() -> None:
     assert flows.put_call_ratio(small)[0] == pytest.approx(1 / 3)
 
 
+def test_the_setup_with_rsi_agrees_with_its_own_rule() -> None:
+    """It fires exactly when `gap` says so, and passes on every value."""
+    for up in (True, False):
+        flow = flow_of(an_even_day(up=up))
+        rule = OiSignal(
+            setup="rsi", until=time(15), strikes=4, lookback=9,
+            rsi=OiRsi(min_push_pct=3, length=10, start=58, stretched=99, fresh=12),
+        )  # fmt: skip
+        values = gap.Values(9, 4, 0.03, 10, 58, 99, 4)
+        power = gap.strength(flow, values)
+        fired = []
+        for row in range(len(flow)):
+            found, plain = read(flow, row, rule), gap.read(flow, row, values, power)
+            assert (found is None) == (plain is None)
+            if found is None or plain is None:
+                continue
+            assert found.fires is (plain.direction is not None)
+            if found.fires:
+                fired.append(found)
+                assert found.direction == plain.direction
+                assert abs(found.score) >= 80
+        assert fired and {item.direction for item in fired} == {"up" if up else "down"}
+        first = first_signal(flow, rule, 9 * 60 + 30, 15 * 60)
+        assert first == next(item for item in fired if item.minute >= 9 * 60 + 30)
+        # A value that was changed counts.
+        strict = rule.model_copy(update={"rsi": OiRsi(min_push_pct=50, stretched=99)})
+        assert first_signal(flow, strict, 9 * 60 + 30, 15 * 60) is None
+
+
+def test_the_rsi_values_belong_to_their_setup() -> None:
+    with pytest.raises(ValidationError, match="RSI values belong"):
+        OiSignal(until=time(15), setup="rsi")
+    with pytest.raises(ValidationError, match="RSI values belong"):
+        OiSignal(until=time(15), rsi=OiRsi())
+    with pytest.raises(ValidationError, match="stretched only beyond"):
+        OiRsi(start=80, stretched=75)
+    # Strategies saved before it existed must not look edited.
+    assert "rsi" not in RULE.model_dump(mode="json")
+    rule = OiSignal(until=time(15), setup="rsi", rsi=OiRsi(start=60))
+    assert OiSignal.model_validate(rule.model_dump(mode="json")) == rule
+
+
 def test_the_rules_are_checked() -> None:
     def make(**rules: object) -> Strategy:
         given = {"underlying": "BTC", "legs": [buy()], "enter_at": time(9, 30), "exit_at": time(17)}
@@ -199,6 +252,7 @@ def test_every_index_has_the_strategies_and_their_variants() -> None:
         waiting = [item for item in templates(underlying) if item[2].signal]
         assert [name for name, _, _ in waiting] == [
             "OI wall break", "OI wall break, spread", "OI flow",
+            "OI puts minus calls, with RSI",
         ]  # fmt: skip
         for _, _, strategy in waiting:
             assert all(leg.side == "buy" for leg in strategy.legs[:1])
@@ -236,6 +290,14 @@ def test_a_backtest_enters_at_the_signal(run: Run, up: bool, kind: str, sold: fl
         (kind, sold),
     ]
     assert outcome.quiet == 0
+
+
+@pytest.mark.parametrize(("up", "kind"), [(True, "CE"), (False, "PE")])
+def test_a_backtest_enters_when_rsi_agrees(run: Run, up: bool, kind: str) -> None:
+    source, rule = an_even_day(up=up), {"setup": "rsi", "rsi": {"stretched": 99}}
+    [trade] = run(source, [buy()], **rule).trades
+    assert trade.legs[0].kind == kind
+    assert BREAK < trade.entered_at - minute(0) <= BREAK + 15
 
 
 def test_a_day_without_a_signal_is_not_a_problem(run: Run) -> None:

@@ -17,10 +17,10 @@ from trading.orders import contracts
 from trading.orders.broker import BrokerDown, NoPrice, Venue
 from trading.orders.contracts import Contract
 from trading.orders.ledger import summarise
+from trading.orders.margin import rough_margin
 from trading.orders.models import Account
 from trading.orders.payoff import Leg
 from trading.orders.requests import EntryRequest, LegRequest
-from trading.orders.risk import estimate_margin
 from trading.signals import definition
 from trading.signals.models import TRADINGVIEW, Signal, SignalAccount, SignalTrade
 from trading.signals.symbols import nearest_future
@@ -148,7 +148,7 @@ def _affordable(
         each, what = lot_loss, "risks"
     else:
         signed = contract.lot if side == "buy" else -contract.lot
-        each, what = estimate_margin([Leg(contract, signed, price)], None), "needs about"
+        each, what = rough_margin(Leg(contract, signed, price)), "needs about"
     lots = (share / each).to_integral_value(ROUND_DOWN) if each > 0 else Decimal(0)
     if lots < 1:
         raise CannotEnter(

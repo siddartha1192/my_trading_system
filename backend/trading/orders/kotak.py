@@ -36,7 +36,7 @@ from trading.orders.broker import (
 from trading.orders.contracts import Contract
 from trading.orders.india import AccountVenue, Down, Name, Names, Pace, recent
 from trading.orders.models import Order, OrderState
-from trading.orders.zerodha import gather
+from trading.orders.zerodha import Row, gather
 
 log = logging.getLogger(__name__)
 
@@ -132,10 +132,10 @@ class KotakLive:
                 "pc": _product(ticket.contract),
                 "pf": "N",
                 "pr": f"{ticket.limit_price.normalize():f}",
-                "pt": "L",
+                "pt": "L" if ticket.trigger_price is None else "SL",
                 "qt": str(int(ticket.quantity)),
                 "rt": "DAY" if ticket.rests else "IOC",
-                "tp": "0",
+                "tp": f"{(ticket.trigger_price or Decimal(0)).normalize():f}",
                 "ts": name.symbol,
                 "tt": "B" if ticket.side == "buy" else "S",
                 "ig": ticket.reference,
@@ -277,7 +277,7 @@ class KotakLive:
 
     def holdings(self) -> dict[str, Holding]:
         """Open futures and options, and every share in the account."""
-        rows: list[tuple[tuple[str, str], Decimal, Decimal]] = []
+        rows: list[Row] = []
         for row in self.ask("GET", "/quick/user/positions").get("data") or []:
             exchange = _EXCHANGES.get(row.get("exSeg", ""))
             if exchange is None:
@@ -290,23 +290,23 @@ class KotakLive:
                 paid = _number(row, "buyAmt") + _number(row, "cfBuyAmt")
                 got = _number(row, "sellAmt") + _number(row, "cfSellAmt")
                 price = paid / bought if quantity > 0 else got / sold
-                rows.append(((exchange, row["trdSym"]), quantity, price))
+                is_intraday = row["prod"] == "MIS" if row.get("prod") else None
+                rows.append(((exchange, row["trdSym"]), quantity, price, is_intraday))
         for row in self.ask("GET", "/portfolio/v1/holdings").get("data") or []:
             quantity = _number(row, "quantity")
             exchange = _EXCHANGES.get(row.get("exchangeSegment", ""))
             if quantity > 0 and exchange is not None:
                 name = (exchange, f"{row['symbol']}-{row.get('series') or 'EQ'}")
-                rows.append((name, quantity, _number(row, "averagePrice")))
+                rows.append((name, quantity, _number(row, "averagePrice"), False))
         return gather(self._names, rows, _SHARES)
 
     def fills(self, since: datetime) -> list[OutsideFill]:
-        """Today's trades in futures and options. Shares are left out, because the user's own
-        investments are in the same account."""
+        """Today's trades."""
         rows = []
         for row in self._trades():
             exchange = _EXCHANGES.get(row.get("exSeg", ""), "")
             at = _moment(row.get("exTm"), self._clock())
-            if exchange and exchange not in _SHARES and at >= since:
+            if exchange and at >= since:
                 rows.append(((exchange, row["trdSym"]), row, at))
         ours = self._names.ours({name for name, _, _ in rows})
         return [
@@ -320,6 +320,8 @@ class KotakLive:
                 fee=Decimal(0),  # not stated
                 at=at,
                 kind="normal",
+                is_share=name[0] in _SHARES,
+                is_intraday=row.get("prod") == "MIS",
             )
             for number, (name, row, at) in enumerate(rows)
         ]
@@ -329,7 +331,7 @@ class KotakLive:
         net = self.ask("POST", "/quick/user/limits", everything).get("Net")
         return None if net is None else Decimal(str(net))
 
-    def keep_alive(self, now: datetime) -> bool:
+    def keep_alive(self, now: datetime, *, has_stops: bool = False) -> bool:
         return False  # Kotak cancels nothing by itself when we vanish
 
     # Prices and margin
@@ -401,7 +403,9 @@ def _quoted(name: Name) -> str:
 
 
 def _product(contract: Contract) -> str:
-    """Kept overnight if need be: our own rules decide when to close, not the broker's clock."""
+    if contract.is_intraday:
+        return "MIS"
+    # Kept overnight if need be: our own rules decide when to close, not the broker's clock.
     return "CNC" if contract.kind == Kind.EQUITY else "NRML"
 
 

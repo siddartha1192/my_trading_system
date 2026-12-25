@@ -4,9 +4,11 @@ import numpy as np
 import pytest
 
 from tests.conftest import FIXTURES
+from trading.fundamentals.figures import KEYS
 from trading.indicators import core
 from trading.indicators.bars import NEVER, Bars, Rows
 from trading.indicators.catalog import INDICATORS, Context, compute
+from trading.indicators.company import Companies, CompanyHistory, SourceHistory
 
 
 def make_bars(columns: list[list[tuple[float, ...]]], limit: int = 1000) -> Bars:
@@ -48,7 +50,11 @@ def test_values_match_ta_lib(key: str) -> None:
     assert values[-3:, 0] == pytest.approx(expected["last"], rel=1e-6)
 
 
-@pytest.mark.parametrize("key", INDICATORS)
+# These compare shares with each other, or need figures of the companies.
+WIDE = [key for key, item in INDICATORS.items() if item.needs_company or key.endswith("_score")]
+
+
+@pytest.mark.parametrize("key", [key for key in INDICATORS if key not in WIDE])
 def test_no_indicator_uses_the_future(key: str) -> None:
     """The value on a day must not change when later days are added."""
     whole = random_bars([400, 400])
@@ -65,6 +71,40 @@ def test_no_indicator_uses_the_future(key: str) -> None:
         assert np.isnan(partial[size:, column]).all()
     if key not in ("opening_high", "opening_low"):  # these need bars within a day
         assert not np.isnan(full[-1]).any()
+
+
+def known_until(last: int, shares: int) -> CompanyHistory:
+    """Figures that change every 40 days, as they looked on day `last`."""
+    rng = np.random.default_rng(5)
+    column = np.repeat(np.arange(shares), 10)
+    seen = np.tile(np.arange(10) * 40, shares)
+    values = {key: rng.uniform(1, 50, len(seen)) for key in KEYS}
+    values["is_financial"] = np.zeros(len(seen))
+    keep = seen <= last
+    return CompanyHistory(
+        [
+            SourceHistory(
+                column[keep],
+                seen[keep],
+                np.minimum(seen + 39, last)[keep],
+                {key: row[keep] for key, row in values.items()},
+            )
+        ]
+    )
+
+
+@pytest.mark.parametrize("key", WIDE)
+def test_nothing_that_compares_shares_uses_the_future(key: str) -> None:
+    whole = [[(*bar[:4], bar[4] * 1000) for bar in share] for share in random_bars([400] * 12)]
+    results = []
+    for size in (400, 330):
+        bars = make_bars([share[:size] for share in whole])
+        companies = Companies(known_until(size - 1, 12), bars.day)
+        context = Context(bars, None, companies, np.ones(12, dtype=np.bool_))
+        results.append(compute(context, key, defaults(key)))
+    full, partial = results
+    np.testing.assert_allclose(partial, full[:330], rtol=1e-9, equal_nan=True)
+    assert not np.isnan(full[-1]).any()
 
 
 def test_too_little_history_gives_no_value() -> None:

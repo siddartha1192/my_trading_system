@@ -7,6 +7,14 @@
 		Content-Security-Policy "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 	}
 
+	# A table of every company, exported from another program, is larger than anything else.
+	handle /api/fundamentals/file {
+		request_body {
+			max_size 10MB
+		}
+		reverse_proxy api:8000
+	}
+
 	handle /api/* {
 		request_body {
 			max_size 1MB

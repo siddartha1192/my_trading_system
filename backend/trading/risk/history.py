@@ -223,6 +223,9 @@ def _orders(session: Session, account_id: int, start: datetime, end: datetime) -
     counts: dict[str, int] = defaultdict(int)
     refused = []
     for group, name in groups:
+        if group.purpose == Purpose.STOP:  # it only counts once it has sold something
+            counts["stopped"] += group.state == GroupState.FILLED
+            continue
         counts["asked"] += 1
         counts["stopped"] += group.source == "stop_loss" and group.purpose == Purpose.EXIT
         if group.state == GroupState.FILLED:

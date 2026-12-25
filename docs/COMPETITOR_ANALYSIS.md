@@ -158,6 +158,65 @@ Compared in December 2026 from published pages, before building ours. We did not
 
 **The hard part is option buying itself.** SEBI's study of 2025-26, [as reported by Open](https://openthemagazine.com/business/sebi-fo-loss-study-explained-why-9-in-10-retail-traders-lost-91685-crore-in-fy26), found that 87.7% of individuals in futures and options lost money. Nearly 97% of them mainly bought options, and buyers did clearly worse than sellers. No tool changes that by showing the same data more nicely.
 
+## Stock scanners in detail
+
+Compared on 25 December 2026 from each product's own pages, before adding company figures to ours. We did not use the products. Prices marked **(Tapetide)** come from that vendor's comparison pages, which it writes about its rivals.
+
+| | Screener.in | Trendlyne | Chartink | Tickertape | StockEdge | **Ours** |
+|---|---|---|---|---|---|---|
+| Strongest at | Company figures, with your own queries over 10 years or more | One set of scores for each share | Price and volume scans | Not judged | Ready-made scans, such as pledged shares | Both kinds in one scan |
+| Company figures | **Yes, up to 50 columns in an export** | Yes | About 40, by its own post of 2017 | Yes | Yes | 25 |
+| Scores against other shares | Not found | **Durability, valuation, momentum** | Not found | Not checked | Not checked | Quality, value, growth, momentum, overall |
+| Shows how its scores are made | – | In outline | – | – | – | **Yes, below** |
+| Test of a scan on the past | Not found | Yes, partly in paid plans | Counts of matches on past days | Not checked | Not checked | Result after 1, 5, 20 and 60 days, next to the average share |
+| Past tests use only what was known that day | – | Not stated | Not stated | – | – | **Yes, and refuses a test when it cannot** |
+| Price | Free, or ₹4,999 a year | GuruQ about ₹2,990 (Tapetide) | Free, or ₹780 for 30 days (Tapetide) | ₹2,999 a year (Tapetide) | Not checked | Free, with your own Upstox token |
+
+What we took from them:
+
+- **From Trendlyne:** a place among all shares says more than a fixed limit. "P/E below 15" finds many shares in one year and none in another.
+- **From Chartink:** a good company is only half the question. All seven new ready-made scans also need a price above its 200-day average, and enough turnover to sell again.
+- **From StockEdge:** pledged promoter shares are a warning sign worth a filter. Upstox does not give them, so they need a file.
+- **From NSE's own indices:** momentum is the gain over 6 and 12 months divided by volatility, and quality is judged separately for lenders.
+
+What we do differently:
+
+- **Unknown is not no.** A share without a figure is counted as "could not be checked".
+- **No trap for loss makers.** A negative P/E passes "P/E below 15" in a careless scanner. Here it is left out.
+- **Banks are not judged by debt or cash flow,** where the usual limits mean nothing.
+- **No hindsight.** Testing today's best companies on last year's prices always looks wonderful. Figures count only from the day this system first saw them, so tests with company rules become possible about a month after you connect.
+
+What is still better elsewhere: Screener.in has far more figures and years, and lets you write any formula. Use it for reading about a company, and export its table to add figures here.
+
+### How the scores work
+
+Each figure becomes a place from 0 (worst) to 100 (best) among the shares that trade at least ₹1 crore a day on average. A score is the average of its parts.
+
+| Score | Parts |
+|---|---|
+| Quality | Return on equity, return on capital, cash earned compared with profit, low debt. For lenders: return on equity and on assets, among lenders only |
+| Value | P/E, P/E compared with the sector, price to book, EV to EBITDA. None without a profit |
+| Growth | Sales and profit, over 3 years and in the latest quarter |
+| Momentum | Gains over 6 and 12 months without the latest month, divided by volatility. This is a single place, not an average |
+| Overall | The four above, with equal weight |
+
+### Does it work?
+
+Nobody can promise that, and **these scans have not been tested on real NSE shares yet**.
+
+- **Improving accounts:** two studies of Indian shares found that a higher Piotroski score went with higher returns, [by 4.9%](https://www.emerald.com/insight/content/doi/10.1108/IJLMA-09-2014-0055/full/html) and [3.7%](https://eprints.exchange.isb.edu/id/eprint/2415/) for each point. Ours uses eight tests like his nine, so it is not the same score.
+- **Momentum:** [one study of India](https://emerald.com/insight/content/doi/10.1108/03074351211193730/full/html) found it. It also [falls hard at times](https://freefincal.com/does-factor-investing-outperformance-fail-for-high-turnover-stocks/).
+- **Past results fade.** NSE's factor indices did [considerably less well after their launch](https://ojs.aut.ac.nz/applied-finance-letters/article/download/604/159) than in the history shown before it.
+
+### Where the figures come from
+
+| Source | Decision |
+|---|---|
+| [Upstox company fundamentals](https://upstox.com/developer/api-documentation/announcements/company-fundamentals-api/) | **Used.** Official, free with an account, and [allowed for your own private use](https://upstox.com/developer/api-documentation/api-usage-policy/). Its token can only read |
+| A file you exported | **Used** for what Upstox lacks: market value, pledged shares, debt without other liabilities |
+| NSE and its index site | Not used. Their [terms](https://www.nseindia.com/nse-terms-of-use) forbid automated collection without written consent |
+| Reading Screener.in by program | Not used. It has no API, and its [terms](https://www.screener.in/guides/terms/) allow personal viewing only. Check them before you export |
+
 ## An honest cost check
 
 Hosted products cost a few hundred to a few thousand rupees a month. Building takes far more effort, and you become responsible for keeping it running in market hours. It is worth it if you need several brokers together, crypto with Indian markets, your own data, or full control. If you only want one option strategy on one broker, AlgoTest is the sensible choice.
@@ -177,5 +236,6 @@ Hosted products cost a few hundred to a few thousand rupees a month. Building ta
 - AI strategy builders: [TradingView AI Copilot](https://www.tradingview.com/support/solutions/43000795135/), [AlgoTest and Tradetron AI tools](https://algotest.in/blog/3-best-ai-trading-tools-in-india/) (written by AlgoTest), [QuantConnect Mia](https://www.quantconnect.com/docs/v2/ai-assistance/predefined-agents/mia.md) and [its launch](https://www.quantconnect.com/announcements/19846/your-ai-quant-developer/), [Composer's AI](https://help.composer.trade/article/217-9-creating-a-new-composer-symphony-with-ai) and [its notes on overfitting](https://www.composer.trade/learn/9-proven-strategies-to-dodge-overfitting-in-algorithmic-trading)
 - AI co-pilots: [Zerodha Kite MCP](https://support.zerodha.com/category/trading-and-markets/kite-web-and-mobile/articles/connect-zerodha-ai-assistant), [FYERS MCP](https://fyers.in/mcp), [Robinhood Cortex](https://robinhood.com/us/en/support/articles/cortex/), [Ask IBKR, by NerdWallet](https://www.nerdwallet.com/investing/learn/ai-trading-brokers), [which Indian brokers' AI connections can order](https://onetradejournal.com/ai-trading/indian-broker-mcp-servers)
 - Open interest tools: [StockMojo multi-strike](https://stockmojo.in/multistrike-oi) and [home](https://stockmojo.in/), [OIData's comparison](https://www.oidata.in/blog/best-oi-analysis-tools-in-india-2026-compared) (written by OIData), Quantsapp [open interest](https://www.quantsapp.com/open-interest) and [sample strategies](https://www.quantsapp.com/backtesting/strategies), [NiftyTrader](https://www.niftytrader.in/banknifty-live-oi-tracker), [Sensibull on multi-strike charts](https://blog.sensibull.com/2023/01/13/live-options-charts-multi-straddle-strangle-charts/)
+- Stock scanners: [Screener.in exports](https://support.screener.in/article/28-export-screen-results), [Trendlyne's scores](https://trendlyne.com/score-details/), [Chartink's company filters](https://chartink.com/articles/screener/fundamental-filters-now-avaliable), [StockEdge on pledged shares](https://blog.stockedge.com/promoter-pledge/), Tapetide on [Screener, Tickertape and Trendlyne](https://tapetide.com/compare/screener-vs-tickertape-vs-trendlyne) and on [Chartink](https://tapetide.com/compare/chartink-vs-screener), NSE's [momentum](https://www.niftyindices.com/docs/default-source/indices/nifty200-momentum-30/nifty200_momentum_30_index_whitepaper_sep_20.pdf) and [quality](https://archives.nseindia.com/content/indices/Method_NIFTY200_Quality30.pdf) indices
 - User experience: [AlgoTest blog review](https://aseemjuneja.in/algotest/), [Techjockey reviews](https://www.techjockey.com/reviews/algotest1)
 - [NautilusTrader](https://pypi.org/project/nautilus_trader/), [Zerodha Kite MCP](https://zerodha.com/products/mcp/)

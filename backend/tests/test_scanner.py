@@ -213,7 +213,7 @@ def test_past_results(engine: Engine, db: Session) -> None:
     days = add_days(db, jumper, [100] * 10 + [110] + [121] * 29)
     result = try_on_past(PriceStore(engine), scan_of(rule(CLOSE, "above", 105)), EVENING)
     assert result["signals"] == 1  # staying above is not a new signal
-    one, five, twenty = result["results"]
+    one, five, twenty, _ = result["results"]
     # Bought at the next open, 121, so the jump to 121 itself is not counted as a gain.
     assert (one["days"], one["average"], one["market_average"]) == (1, 0, 0)
     assert (five["signals"], twenty["signals"]) == (1, 1)

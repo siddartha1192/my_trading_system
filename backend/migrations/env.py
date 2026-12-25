@@ -6,6 +6,7 @@ import trading.autorun.models
 import trading.backtest.models
 import trading.copilot.models
 import trading.core.audit
+import trading.fundamentals.models
 import trading.fyers.models
 import trading.instruments.models
 import trading.lab.models

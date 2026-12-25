@@ -83,11 +83,20 @@ export interface StrategyDefinition {
 
 /** When open interest says that an option is worth buying */
 export interface OiSignal {
-  setup: "wall" | "flow";
+  setup: "wall" | "flow" | "rsi";
   until: string;
   lookback: number; // minutes
   strikes: number; // on each side of the money
   min_score: number;
+  rsi?: OiRsi; // only for the setup "rsi", which needs it
+}
+
+export interface OiRsi {
+  min_push_pct: number; // change of puts minus calls, in % of open interest
+  length: number; // steps of 3 minutes
+  start: number; // a call needs RSI above this, a put below 100 minus this
+  stretched: number;
+  fresh: number; // minutes since RSI crossed
 }
 
 export interface OiRule {
@@ -168,6 +177,24 @@ export interface OiDay {
         } | null;
       })
     | null;
+}
+
+/** Real minutes of the index itself. Minutes count from midnight in India. */
+export interface OiCandles {
+  day: string;
+  opens: number;
+  closes: number;
+  is_open: boolean;
+  minutes: number[];
+  open: number[];
+  high: number[];
+  low: number[];
+  close: number[];
+  missing: number; // minutes that are over and have no price
+  before_day: string | null;
+  before: number | null; // the last price of the trading day before
+  instrument_id: number | null; // with this, missing minutes can be downloaded
+  problem: string | null;
 }
 
 export interface OiContract {
@@ -357,6 +384,7 @@ export interface Outlook {
   breakevens: number[];
   chance: number | null;
   margin: number;
+  margin_parts: { price_risk: number; exposure: number };
   spread: number;
   greeks: PositionGreeks;
   spots: number[];
@@ -612,6 +640,9 @@ export interface Limits {
   max_entries_per_minute: number;
   allow_naked_options: boolean;
   max_lots: number | null;
+  // How far below the buying price a new order's stop order starts. None: no tick.
+  stop_order_pct: string | null;
+  prefers_intraday: boolean;
 }
 
 export interface Account {
@@ -865,6 +896,9 @@ export interface OrderDraft {
     limit_price: string | null;
   }[];
   stop_loss: string | null;
+  // Waits at the broker as a separate order
+  stop_order: { percent: string } | { price: string } | null;
+  is_intraday: boolean;
   on_incomplete: "unwind" | "keep";
   valid_minutes: number;
 }
@@ -1056,7 +1090,7 @@ export interface OrderGroup {
   trade_id: number;
   trade: string;
   strategy: string;
-  purpose: "entry" | "exit";
+  purpose: "entry" | "exit" | "stop";
   source: string;
   state:
     | "queued"
@@ -1082,12 +1116,23 @@ export interface OrderGroup {
   }[];
 }
 
+export interface StopOrder {
+  price: string;
+  state: "waiting" | "placing" | "watched";
+  quantity: string | null;
+  problem: string | null;
+}
+
 export interface Trade {
   id: number;
   account_id: number;
   name: string;
   strategy: string;
   stop_loss: string | null;
+  stop_order_on: boolean;
+  can_have_stop_order: boolean;
+  is_intraday: boolean;
+  closes_at: string | null; // in India's time
   risk: string | null;
   margin: string;
   opened_at: string;
@@ -1103,6 +1148,7 @@ export interface Trade {
     mark: string | null;
     mark_at: string | null;
     pnl: string;
+    stop_order: StopOrder | null;
   }[];
 }
 
@@ -1163,13 +1209,14 @@ export interface Candle {
 }
 
 export type Timeframe = "3m" | "15m" | "30m" | "60m" | "day" | "week";
-export type Unit = "price" | "volume" | "rupees" | "number" | "yes/no";
+export type Unit = "price" | "volume" | "rupees" | "number" | "crore" | "yes/no";
 
 export interface Indicator {
   key: string;
   label: string;
   group: string;
   unit: Unit;
+  needs_company: boolean;
   params: {
     key: string;
     label: string;
@@ -1216,12 +1263,19 @@ export interface ScanDefinition {
   symbols: string[];
   early: boolean;
   rules: RuleGroup;
+  /** Matches with the highest value of this come first. */
+  best_first?: Operand | null;
 }
 
 export interface ScanCatalog {
   timeframes: Record<Timeframe, string>;
   indicators: Indicator[];
-  templates: { name: string; about: string; definition: ScanDefinition }[];
+  templates: {
+    name: string;
+    about: string;
+    needs_company: boolean;
+    definition: ScanDefinition;
+  }[];
 }
 
 export interface ScanDraft {
@@ -1249,6 +1303,26 @@ export interface ScanMatch {
   price: string | number;
   change: number | null;
   values: { rule: string; unit: Unit; left: number | null; right: number | null }[];
+  score: number | null;
+}
+
+export interface CompanyFigures {
+  connected: boolean;
+  problem: string | null;
+  shares: number;
+  checked: number;
+  found: number;
+  first_day: string | null;
+  file_day: string | null;
+  figures: { label: string; upstox: number; file: number }[];
+}
+
+export interface CompanyFileResult {
+  companies: number;
+  unknown: string[];
+  unknown_count: number;
+  used: string[];
+  ignored: string[];
 }
 
 export interface TryResult {
@@ -1745,6 +1819,8 @@ export const api = {
     send<OiAnswer<OiDay>>("POST", "/oi/day", { ...ask, again }),
   oiMoment: (ask: OiAsk, minute: number | null) =>
     send<OiAnswer<OiMoment>>("POST", "/oi/moment", { ...ask, minute }),
+  oiCandles: (underlying: string, day: string) =>
+    request<OiCandles>(`/oi/candles?underlying=${underlying}&day=${day}`),
   watchOi: (underlying: string, rule: OiRule) =>
     send<OiWatch>("PUT", `/oi/watches/${underlying}`, rule),
   unwatchOi: (underlying: string) => 
@@ -1871,6 +1947,11 @@ export const api = {
   scanRun: (id: number) => request<ScanRun>(`/scanner/runs/${id}`),
   alerts: () => request<Alert[]>("/alerts"),
   telegram: () => request<TelegramLink>("/alerts/telegram"),
+  companyFigures: () => request<CompanyFigures>("/fundamentals"),
+  saveUpstoxToken: (token: string) => send<void>("PUT", "/fundamentals/upstox", { token }),
+  disconnectUpstox: () => request<void>("/fundamentals/upstox", { method: "DELETE" }),
+  addCompanyFile: (text: string) =>
+    send<CompanyFileResult>("POST", "/fundamentals/file", { text }),
   saveTelegramBot: (token: string) => send<void>("PUT", "/alerts/telegram", { token }),
   linkTelegram: () => request<TelegramLink>("/alerts/telegram/link", { method: "POST" }),
   disconnectTelegram: () => request<void>("/alerts/telegram", { method: "DELETE" }),
@@ -1890,6 +1971,10 @@ export const api = {
   cancelOrder: (id: number) => send<void>("POST", `/orders/${id}/cancel`, {}),
   trades: (closed: boolean) => request<Trade[]>(`/trades?closed=${closed}`),
   closeTrade: (id: number) => send<void>("POST", `/trades/${id}/close`, {}),
+  changeStopOrder: (
+    id: number,
+    change: { on: boolean; percent?: string; instrument_id?: number; price?: string },
+  ) => send<void>("PUT", `/trades/${id}/stop-order`, change),
   changeStop: (id: number, stopLoss: string) =>
     send<void>("PUT", `/trades/${id}/stop`, { stop_loss: stopLoss }),
   halts: () => request<Halt[]>("/halts"),

@@ -60,7 +60,7 @@ def engine(migrated: Engine) -> Engine:
                 " ai_settings, lab_strategies, lab_versions, lab_messages, lab_runs, lab_candles,"
                 " lab_live, exposure_snapshots, underlying_closes, copilot_settings,"
                 " copilot_chats, copilot_questions, copilot_drafts, simulator_loads, simulations,"
-                " live_quotes"
+                " live_quotes, company_facts, company_checks, company_link"
                 " RESTART IDENTITY"
             )
         )

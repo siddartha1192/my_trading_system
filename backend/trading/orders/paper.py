@@ -47,6 +47,7 @@ class PaperBroker:
             side=ticket.side,
             quantity=ticket.quantity,
             limit_price=ticket.limit_price,
+            trigger_price=ticket.trigger_price,
             rests=ticket.rests,
             state=OrderState.OPEN,
             filled=Decimal(0),
@@ -66,6 +67,15 @@ class PaperBroker:
 
     def _match(self, order: PaperOrder, contract: Contract) -> None:
         """Take what the real order book offers, level by level."""
+        if order.trigger_price is not None:
+            # The price is looked at first, because that costs no call where there is a feed.
+            mark = self.venue.marks([contract]).get(contract.id)
+            if mark is None:
+                return
+            passed = mark.price - order.trigger_price
+            if passed < 0 if order.side == "buy" else passed > 0:
+                return
+            order.trigger_price = None
         book = self.venue.book(contract)
         buying = order.side == "buy"
         filled = value = Decimal(0)
@@ -141,7 +151,7 @@ class PaperBroker:
     def funds(self) -> Decimal | None:
         return None
 
-    def keep_alive(self, now: datetime) -> bool:
+    def keep_alive(self, now: datetime, *, has_stops: bool = False) -> bool:
         return False
 
 

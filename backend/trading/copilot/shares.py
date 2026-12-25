@@ -1,4 +1,4 @@
-"""The technical picture of one share, from the same formulas as the scanner."""
+"""The picture of one share, from the same formulas and company figures as the scanner."""
 
 from datetime import datetime
 from typing import Any
@@ -8,6 +8,7 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from trading.core.config import IST
+from trading.fundamentals import store
 from trading.indicators.bars import Bars
 from trading.indicators.catalog import INDICATORS, MAX_BARS, TIMEFRAMES, Context, compute
 from trading.instruments.models import Instrument, Kind
@@ -86,6 +87,7 @@ def look(engine: Engine, session: Session, symbol: str, now: datetime) -> dict[s
         },
         "daily": _values(own, benchmark, _DAILY),
         "weekly": _values(_only(weeks.to_bars(len(ids), MAX_BARS), column), None, _WEEKLY),
+        "company": store.about(session, item.id, now.astimezone(IST).date()),
         "matches_scans": list(
             session.scalars(
                 select(Scan.name)

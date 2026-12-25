@@ -7,8 +7,10 @@ import numpy as np
 from sqlalchemy import Engine, text
 
 from trading.core.config import IST
+from trading.fundamentals import store
 from trading.indicators.bars import NEVER, Bars, Bools, Ints, Rows
 from trading.indicators.catalog import INTRADAY, MAX_BARS, Timeframe
+from trading.indicators.company import CompanyHistory
 from trading.market_data.calendar import LAST_CLOSE, OPEN
 
 NIFTY = "NSE:NIFTY:INDEX"
@@ -204,6 +206,15 @@ class PriceStore:
         # Scans that run together share one reading of today's prices.
         self._bars: dict[Timeframe, Rows] = {}
         self._bars_at: datetime | None = None
+        self._company: CompanyHistory | None = None
+        self._company_key: object = None
+
+    def company(self) -> CompanyHistory:
+        """Everything known about the companies, read again only after a change."""
+        key = (store.version(self._engine)[1], self.shares.ids.tobytes())
+        if self._company is None or key != self._company_key:
+            self._company, self._company_key = store.load(self._engine, self.shares.ids), key
+        return self._company
 
     def refresh(self) -> None:
         """Read finished days again, for when a day ends or more history has arrived."""
@@ -311,6 +322,11 @@ def chosen(shares: Shares, kind: str, symbols: list[str]) -> Bools:
     if shares.nifty is not None:
         marked[shares.nifty] = False
     return marked
+
+
+def day_number(moment: datetime) -> int:
+    """The date in India as days since 1970, which is how the arrays count."""
+    return (int(moment.timestamp()) + _IST_OFFSET) // 86_400
 
 
 def date_of(day: int) -> date:

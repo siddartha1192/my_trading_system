@@ -3,7 +3,7 @@ import { ChartNoAxesCombined, OctagonX, Plus, Wallet } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { Link } from "react-router";
 
-import { type Account, api, type Halt, type Trade } from "../api";
+import { type Account, api, type Halt, type StopOrder, type Trade } from "../api";
 import {
   formatGain,
   formatMoney,
@@ -356,6 +356,8 @@ function OpenTrade({ trade, accounts }: { trade: Trade; accounts: Account[] }) {
           <h3>{trade.name}</h3>
           <p className="muted small">
             {account?.name} · {trade.strategy} · {formatTime(trade.opened_at)}
+            {trade.is_intraday &&
+              ` · Intraday${trade.closes_at ? `, closed by itself at ${trade.closes_at.slice(0, 5)}` : ""}`}
           </p>
         </div>
         <div style={{ textAlign: "right" }}>
@@ -418,7 +420,7 @@ function OpenTrade({ trade, accounts }: { trade: Trade; accounts: Account[] }) {
             <span className="muted">
               {trade.stop_loss
                 ? `Closes if it loses ${formatMoney(trade.stop_loss, money)}`
-                : `No stop loss. It can lose ${trade.risk ? formatMoney(trade.risk, money) : "an unknown amount"}`}
+                : `No stop loss for the whole trade. It can lose ${trade.risk ? formatMoney(trade.risk, money) : "an unknown amount"}`}
             </span>
             <button className="quiet" onClick={() => setEditing(true)}>
               {trade.stop_loss ? "Move closer" : "Add a stop loss"}
@@ -434,8 +436,131 @@ function OpenTrade({ trade, accounts }: { trade: Trade; accounts: Account[] }) {
           {trade.is_closing ? "Closing…" : "Close trade"}
         </button>
       </div>
+      {trade.can_have_stop_order && !trade.is_closing && <StopOrders trade={trade} />}
       {problem && <p className="bad-text">That did not work. {problem.message}</p>}
     </article>
+  );
+}
+
+const describe = (stop: StopOrder) => {
+  const price = formatPrice(stop.price);
+  if (stop.state === "waiting")
+    return `At the broker: sells ${trimNumber(stop.quantity ?? "0")} if the price falls to ${price}`;
+  if (stop.state === "placing") return `On its way to the broker: sells if the price falls to ${price}`;
+  return `Only watched by this system: sells if the price falls to ${price}`;
+};
+
+/** The orders that wait at the broker to sell what was bought. */
+function StopOrders({ trade }: { trade: Trade }) {
+  const queryClient = useQueryClient();
+  const [moving, setMoving] = useState<number | null>(null);
+  const change = useMutation({
+    mutationFn: (body: Parameters<typeof api.changeStopOrder>[1]) =>
+      api.changeStopOrder(trade.id, body),
+    onSuccess: () => {
+      setMoving(null);
+      return queryClient.invalidateQueries({ queryKey: ["trades"] });
+    },
+  });
+  const having = trade.positions.filter((position) => position.stop_order);
+  const failed = trade.stop_order_on && having.some((position) => position.stop_order?.problem);
+  const value = (event: FormEvent<HTMLFormElement>, name: string) => {
+    event.preventDefault();
+    return String(new FormData(event.currentTarget).get(name));
+  };
+  return (
+    <div className="stack" style={{ marginTop: "0.75rem", gap: "0.5rem" }}>
+      {having.length === 0 ? (
+        <form
+          className="row"
+          style={{ alignItems: "center" }}
+          onSubmit={(event) => change.mutate({ on: true, percent: value(event, "percent") })}
+        >
+          <label className="row" style={{ alignItems: "center" }}>
+            Stop order at the broker, % below the buying price
+            <input
+              name="percent"
+              type="number"
+              min="0.1"
+              max="99"
+              step="0.1"
+              required
+              defaultValue="10"
+              style={{ width: "6rem" }}
+            />
+          </label>
+          <button className="quiet" disabled={change.isPending}>
+            Place it
+          </button>
+        </form>
+      ) : (
+        <>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={trade.stop_order_on}
+              disabled={change.isPending}
+              onChange={(event) => change.mutate({ on: event.target.checked })}
+            />
+            Keep a stop-loss order at the broker
+          </label>
+          {having.map(({ instrument_id, instrument, stop_order: stop }) =>
+            stop === null ? null : moving === instrument_id ? (
+              <form
+                key={instrument_id}
+                className="row"
+                style={{ alignItems: "center" }}
+                onSubmit={(event) =>
+                  change.mutate({
+                    on: trade.stop_order_on,
+                    instrument_id,
+                    price: value(event, "price"),
+                  })
+                }
+              >
+                <input
+                  name="price"
+                  type="number"
+                  min={trimNumber(stop.price)}
+                  step="any"
+                  required
+                  aria-label={`New stop price for ${instrument}`}
+                  defaultValue={trimNumber(stop.price)}
+                  style={{ width: "9rem" }}
+                />
+                <button disabled={change.isPending}>Save</button>
+                <button type="button" className="quiet" onClick={() => setMoving(null)}>
+                  Go back
+                </button>
+              </form>
+            ) : (
+              <div key={instrument_id} className="row" style={{ alignItems: "center" }}>
+                <span className="muted">
+                  {having.length > 1 && <span className="code">{instrument} </span>}
+                  {describe(stop)}
+                  {stop.problem && <span className="bad-text">. {stop.problem}</span>}
+                </span>
+                <button className="quiet" onClick={() => setMoving(instrument_id)}>
+                  Move closer
+                </button>
+              </div>
+            ),
+          )}
+          {failed && (
+            <div>
+              <button
+                className="quiet"
+                onClick={() => change.mutate({ on: true })}
+                disabled={change.isPending}
+              >
+                Place it again
+              </button>
+            </div>
+          )}
+        </>
+      )}
+      {change.isError && <p className="bad-text">That did not work. {change.error.message}</p>}
+    </div>
   );
 }
 

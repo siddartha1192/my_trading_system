@@ -4,7 +4,7 @@ Nothing here comes from after that moment. A price at 10:05 is the last one up t
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
 
@@ -17,7 +17,7 @@ from trading.backtest.history import DayPrices, Option, day_of, from_minute, mid
 from trading.backtest.rules import Missing
 from trading.instruments.models import Market
 from trading.orders import payoff
-from trading.orders.risk import estimate_margin
+from trading.orders.margin import estimate_margin
 from trading.simulator import maths
 from trading.simulator.maths import YEAR, Floats, Holding
 from trading.simulator.tape import Chain, Contract, Scene
@@ -374,7 +374,7 @@ class _Book:
         if not known:
             return None
         booked = sum(figures["pnl"] for _, figures in known if figures["ended"])
-        holdings, legs = [], []
+        holdings, legs, worth = [], [], []  # `legs` at what was paid, `worth` at today's price
         first: tuple[int, date] | None = None  # the expiry that comes first
         greeks = dict.fromkeys(("position_delta", "gamma", "theta", "vega"), 0.0)
         for item, figures in known:
@@ -396,6 +396,7 @@ class _Book:
                 )
             )
             legs.append(as_payoff(option, figures["units"], figures["entry"]))
+            worth.append(as_payoff(option, figures["units"], figures["price"]))
             first = min(
                 first or (option.expires_at, option.expiry), (option.expires_at, option.expiry)
             )
@@ -422,7 +423,16 @@ class _Book:
         seen = maths.outlook(holdings, booked, self._spot, self._minute, usual)
         wanted = min(max(target or self._minute, self._minute), end)
         spread = self._spot * usual * float(np.sqrt((end - self._minute) / YEAR))
-        margin = estimate_margin(legs, payoff.worst_loss(legs))
+        in_india = self._underlying.market == Market.INDIA
+        margin = replace(
+            estimate_margin(
+                worth if in_india else legs,
+                payoff.worst_loss(legs),
+                from_minute(self._minute),
+                {self._underlying: self._spot},
+            ),
+            premium=-out["premium"] if in_india else 0.0,
+        )
         out["outlook"] = {
             "expires_at": from_minute(end),
             "target_at": from_minute(wanted),
@@ -430,7 +440,8 @@ class _Book:
             "worst": seen.worst,
             "breakevens": seen.breakevens,
             "chance": seen.chance,
-            "margin": float(margin),
+            "margin": float(margin.total),
+            "margin_parts": {"price_risk": margin.price_risk, "exposure": margin.exposure},
             "spread": spread,  # one standard deviation until the first expiry
             "greeks": greeks,
             "spots": seen.spots.tolist(),

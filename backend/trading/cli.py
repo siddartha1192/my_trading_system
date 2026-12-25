@@ -13,6 +13,7 @@ from trading.backtest import service as backtests
 from trading.copilot import service as copilot
 from trading.core import migrate
 from trading.core.db import get_engine
+from trading.fundamentals import service as fundamentals
 from trading.instruments.models import Market
 from trading.instruments.sync import SyncAlreadyRunning, sync_market
 from trading.lab import live as lab_live
@@ -74,6 +75,7 @@ def main() -> int:
     commands.add_parser("scheduler", help="run timed jobs until stopped")
     commands.add_parser("feed", help="stream live prices until stopped")
     commands.add_parser("scanner", help="run scans and send alerts until stopped")
+    commands.add_parser("fundamentals", help="download company figures until stopped")
     commands.add_parser("collector", help="fetch option chains and past candles until stopped")
 
     worker = commands.add_parser("order-worker", help="place orders for one kind of account")
@@ -110,6 +112,8 @@ def main() -> int:
         orders.run_monitor(get_engine())
     elif args.command == "scanner":
         scanner.main(get_engine())
+    elif args.command == "fundamentals":
+        fundamentals.main(get_engine())
     elif args.command == "backtester":
         backtests.main(get_engine())
     elif args.command == "simulator":

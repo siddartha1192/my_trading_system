@@ -55,6 +55,15 @@ class EntryRequest:
     # An order that has not started by then is dropped. A limit order is cancelled then.
     valid_for: timedelta = timedelta(seconds=60)
     note: str | None = None
+    # A stop order at the broker for everything bought: this far below what was paid, or at a
+    # price. See stops.py.
+    stop_order_pct: Decimal | None = None
+    stop_order_price: Decimal | None = None
+    is_intraday: bool = False
+
+    @property
+    def has_stop_order(self) -> bool:
+        return self.stop_order_pct is not None or self.stop_order_price is not None
 
     @property
     def price_type(self) -> str:
@@ -74,9 +83,31 @@ class EntryRequest:
             raise BadRequest("The limit price must be above zero")
         if self.stop_loss is not None and self.stop_loss <= 0:
             raise BadRequest("The stop loss must be above zero")
+        if self.has_stop_order:
+            self._check_stop_order()
+
+    def _check_stop_order(self) -> None:
+        if any(leg.side == "sell" for leg in self.legs):
+            # Selling the bought cover at a stop would leave the sold option without any.
+            raise BadRequest(
+                "A stop order only works when every leg is bought. For this trade, use the stop"
+                " loss for the whole trade, which closes all legs together"
+            )
+        if self.stop_order_pct is not None and self.stop_order_price is not None:
+            raise BadRequest("Give the stop order a percentage or a price, not both")
+        if self.stop_order_pct is not None and not 0 < self.stop_order_pct < 100:
+            raise BadRequest("The stop order must be between 0 and 100% below the buying price")
+        if self.stop_order_price is not None:
+            limit = self.legs[0].limit_price
+            if len(self.legs) > 1:
+                raise BadRequest("With several legs, give the stop order as a percentage")
+            if self.stop_order_price <= 0:
+                raise BadRequest("The price of the stop order must be above zero")
+            if limit is not None and self.stop_order_price >= limit:
+                raise BadRequest("The stop order must be below the limit price")
 
     def fingerprint(self) -> bytes:
-        content = [
+        content: list[object] = [
             self.account_id,
             self.strategy,
             str(self.stop_loss and self.stop_loss.normalize()),
@@ -90,6 +121,15 @@ class EntryRequest:
                 for leg in self.legs
             ),
         ]
+        if self.has_stop_order:
+            content.append(
+                [
+                    f"{number.normalize():f}" if number is not None else ""
+                    for number in (self.stop_order_pct, self.stop_order_price)
+                ]
+            )
+        if self.is_intraday:
+            content.append("intraday")
         return hashlib.sha256(json.dumps(content).encode()).digest()
 
 
@@ -119,6 +159,10 @@ def request_entry(
                     strategy=request.strategy,
                     name=request.name,
                     stop_loss=request.stop_loss,
+                    stop_order_pct=request.stop_order_pct,
+                    stop_order_price=request.stop_order_price,
+                    stop_order_on=request.has_stop_order,
+                    is_intraday=request.is_intraday,
                     margin=Decimal(0),
                     opened_at=now,
                 )

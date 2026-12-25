@@ -105,6 +105,8 @@ class Ticket:
     limit_price: Decimal
     rests: bool
     reduce_only: bool
+    # Set for a stop order: it stays out of the market until the price has reached this.
+    trigger_price: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,12 +134,18 @@ class OutsideFill:
     fee: Decimal
     at: datetime
     kind: str  # normal, liquidation, settlement…
+    # The user's own investments are in the same account, so a trade in shares only matters
+    # if something of ours is missing.
+    is_share: bool = False
+    is_intraday: bool | None = None  # None if the broker does not say
 
 
 @dataclass(frozen=True, slots=True)
 class Holding:
     quantity: Decimal
     price: Decimal
+    # The part held as intraday, below zero if it was sold. None if the broker does not say.
+    intraday: Decimal | None = None
 
 
 class Broker(Protocol):
@@ -161,8 +169,9 @@ class Broker(Protocol):
     def funds(self) -> Decimal | None:
         """Money free to trade with, or None if the broker has no such figure."""
 
-    def keep_alive(self, now: datetime) -> bool:
+    def keep_alive(self, now: datetime, *, has_stops: bool = False) -> bool:
         """Tell the broker we are still here, where it can cancel orders if we vanish.
 
-        Returns False if there was nothing to do yet.
+        With `has_stops`, stop orders are waiting. They are there for when we vanish, so then
+        nothing may be cancelled. Returns False if there was nothing to do yet.
         """

@@ -18,7 +18,6 @@ from trading.api.autoruns import live_prices
 from trading.api.main import app
 from trading.api.trading import brokers
 from trading.backtest.models import SavedStrategy
-from trading.instruments.models import BrokerSymbol
 from trading.orders.models import Account
 from trading.signals import receiver
 from trading.signals.models import SignalTrade, WebhookEvent
@@ -31,10 +30,7 @@ class Page:
     def __init__(self, engine: Engine, db: Session, client: TestClient) -> None:
         self.db, self.client = db, client
         self.desk = desk = Desk(engine, db)
-        desk.clock.now = datetime.now(UTC)
-        for link in db.scalars(select(BrokerSymbol)):
-            link.verified_at = desk.clock.now
-        db.commit()
+        desk.move_to_now()
         self.worker = SignalWorker(engine, lambda _: desk.broker, desk.clock)
 
     def body(self, **more: Any) -> dict[str, Any]:

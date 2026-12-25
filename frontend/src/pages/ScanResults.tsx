@@ -8,7 +8,13 @@ const tone = (value: number) => (value >= 0.005 ? "up" : value <= -0.005 ? "down
 const chartUrl = (symbol: string) =>
   `https://in.tradingview.com/chart/?symbol=NSE:${encodeURIComponent(symbol.replace(/[&-]/g, "_"))}`;
 
-export function Matches({ matches }: { matches: ScanMatch[] }) {
+export function Matches({
+  matches,
+  sortedBy,
+}: {
+  matches: ScanMatch[];
+  sortedBy?: string | undefined;
+}) {
   const dated = matches.some((match) => match.since);
   return (
     <div className="scroll">
@@ -18,6 +24,7 @@ export function Matches({ matches }: { matches: ScanMatch[] }) {
             <th>Share</th>
             <th className="number">Price</th>
             <th className="number">Change</th>
+            {sortedBy && <th className="number">{sortedBy}</th>}
             {dated && <th>Matching since</th>}
             <th>Why it matched</th>
           </tr>
@@ -36,6 +43,13 @@ export function Matches({ matches }: { matches: ScanMatch[] }) {
               <td className={`number ${tone(match.change ?? 0) ?? ""}`}>
                 {match.change === null ? "–" : formatChange(match.change)}
               </td>
+              {sortedBy && (
+                <td className="number">
+                  {match.score === null || match.score === undefined
+                    ? "–"
+                    : formatValue(match.score, "number")}
+                </td>
+              )}
               {dated && <td className="time">{match.since && formatTime(match.since)}</td>}
               <td className="small">
                 {match.values.map((item) => (

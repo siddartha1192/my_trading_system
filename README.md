@@ -80,11 +80,26 @@ Each trading day after 16:05, live candles are compared with the Fyers record an
 
 ## Scan for shares
 
-Open **Scanner**. Start from a ready-made scan or build your own from about 40 filters, such as RSI, Supertrend, volume and breakouts. Rules can be grouped with all, any or none, and can mix timeframes from 3 minutes to a week.
+Open **Scanner**. Start from a ready-made scan or build your own from about 75 filters, such as RSI, volume, breakouts, return on capital, debt and profit growth. Rules can be grouped with all, any or none, and can mix timeframes from 3 minutes to a week.
 
 - **Try it now** shows today's matches and the value behind each rule.
-- **Test on the past** shows what happened 1, 5 and 20 trading days after each signal in the last 2 years, next to the average share in the same list. Costs are not included.
+- **Test on the past** shows what happened 1, 5, 20 and 60 trading days after each signal in the last 2 years, next to the average share in the same list. Costs are not included.
 - **Save** runs the scan again whenever new prices arrive. Turn on alerts to be told about new matches, on the dashboard or in Telegram.
+
+### Company figures and scores
+
+Filters on company figures need data that Fyers does not have. Add it under **Company figures** on the Scanner page, in either way or both:
+
+- **Upstox, free with an account:** on Upstox's Developer Apps page, open the Analytics tab, press **Generate Token**, and save the token in the scanner. It can read but cannot trade, and lasts a year. The first download takes about 6 hours, and every company is read again each week.
+- **A CSV file you exported,** such as a Screener.in result. It adds market value and pledged shares, which Upstox does not have. It needs a column called NSE Code, Symbol or ISIN.
+
+Then each share gets scores from 0 to 100 for **quality, value, growth and momentum**, and one **overall**. They show its place among the shares that trade at least ₹1 crore a day. A scan can show the highest scores first. [How the scores work](docs/COMPETITOR_ANALYSIS.md#how-the-scores-work).
+
+- **The scans are not proven.** They are starting points for your own reading, not advice to buy.
+- **Tests on the past** use company figures only from the day they first arrived, and need 20 trading days of them. Using today's figures for last year would make any test look good. **Momentum leaders** uses prices alone, so you can test it at once.
+- A figure that nobody confirmed for 100 days is no longer used.
+
+### Prices
 
 Daily prices come from Fyers and work on both plans:
 
@@ -113,11 +128,55 @@ Open **Trading**, then **Accounts and limits**, and add an account:
 Then choose **New order**, add up to 8 contracts and press **Check order**. It shows every risk check and the most the trade can lose. Nothing is sent until you press **Place order**.
 
 - **Limits:** by default 1% of capital at risk per trade, new trades stop after a 3% loss in a day, and options cannot be sold without cover. Change them per account.
+- **Order of the legs:** what is bought is filled completely before anything is sold. When a trade is closed, sold legs are bought back first.
 - **Stop loss:** it covers the whole trade, in money. It works only while this system is running, and the price can jump past it.
+- **Stop-loss order at the broker:** see the next section.
 - **Kill switch:** blocks new trades, also cancels entries in progress, or closes everything. In Telegram, send `/status`, `/stop`, `/cancel` or `/closeall yes`. Resume from the dashboard.
 - **If the broker and this system disagree**, new trades on that account pause until they match, or until you accept the broker's record.
 
 **Orders** shows each step of every order with its time.
+
+### Intraday or delivery
+
+For Indian accounts, **New order** asks how long to hold the trade. **Accounts and limits** sets what it starts with.
+
+| | Delivery | Intraday |
+|---|---|---|
+| Sent as | Delivery (CNC), or carry-forward for futures and options (NRML, MARGIN) | Intraday (MIS, INTRADAY) |
+| Ends | When you close it | On the same day, by itself |
+| Margin for shares | The full value | From 20% of the value. The broker decides per share |
+| Tax when shares are sold | 0.1%, and the same when buying | 0.025%, nothing when buying |
+
+| | This system closes at | The broker closes at |
+|---|---|---|
+| Fyers | 15:15 | [15:20](https://fyers.in/whats-new/revised-intraday-square-off-timings) |
+| Zerodha | 15:20 shares, 15:21 futures and options | [15:25 and 15:26](https://zerodha.com/z-connect/general/changes-to-closing-auction-session-cas) |
+| Kotak Neo | 15:00 shares, 15:20 futures and options | [15:05 and 15:25](https://www.kotakneo.com/support/what-are-the-auto-square-off-timings-for-open-intraday-positions/) |
+| Paper | 15:15 | |
+
+- **The five minutes** save the fee of about ₹59 per order that Fyers and Zerodha charge for closing it themselves. Fast markets can move those times, and they are written down in `backend/trading/orders/intraday.py`.
+- **From the broker's time on, nothing more is sent** for an intraday trade, even if you press **Close trade**. The broker has closed it, and a second sale would open a new position or sell your own shares. The broker's sale is recorded when it shows up.
+- **If this system was off until the next day,** the trade is recorded as closed at the last price it saw, and you get an alert to compare it with the contract note.
+- **Do not turn an intraday trade into a delivery in the broker's app.** This system then stops sending orders for it, withdraws its stop order, and you must close it at the broker.
+- It applies to **New order** only. Strategies and TradingView alerts trade as delivery or carry-forward. A draft of the co-pilot opens in **New order**, where you choose.
+- Shares still cannot be sold before they are bought.
+
+### Stop-loss orders at the broker
+
+Tick **Also place a stop-loss order at the broker** in **New order**, and give a percentage below the buying price or an exact price. To have it ticked for every order, set a percentage for the account under **Accounts and limits**.
+
+- It is a separate order, sent once the buying is done. It waits at the broker, so it works while this system is off.
+- **Closing the trade here** withdraws it first. Nothing is sold until the broker confirms that it is gone.
+- **Closing the position in the broker's own app** is noticed within about 20 seconds, and the stop order is withdrawn. Closing here is safer, because the price could reach the stop order in that time.
+- **Delivery:** Indian brokers end such orders at the close, so it is placed again each trading morning. For that, this system must be running and you must have logged in to the broker that day.
+- **Selling delivery shares from the next day on** needs DDPI at your broker, or an authorisation with your TPIN on that day. Without it the broker refuses the order, and you get an alert.
+- **If the broker refuses it,** or you cancel it there, this system watches the same price and sells by itself. **Place it again** under **Trading** tries once more.
+- **If the price jumps past its limit,** this system withdraws it after 10 seconds and sells at the market price.
+- **If it sells while this system is off** and you start the system on a later day, the broker no longer lists that sale. New trades then pause, and nothing is sent, until you press **Change our record to match the broker**.
+- You can move it closer, switch it off, or add one to an open trade under **Trading**.
+- It is only possible when every leg is bought. In a spread, selling the bought leg alone would leave the sold one without cover, so use the stop loss for the whole trade there.
+- Strategies and TradingView alerts keep their own stops and do not use it.
+- If you also hold your own shares of the same company and sell some in the broker's app, this system cannot tell whose were sold. Close its trade here instead.
 
 ## Create a strategy with AI
 
@@ -169,16 +228,17 @@ Open **Strategy builder**. It looks like the simulator, but shows the market as 
 
 Open **Open interest** and choose an index. BTC and ETH work without a login. Indian indices need today's Fyers login, before the market opens, because the figures of a day cannot be recorded afterwards.
 
+- **The price chart** has real candles of 1 minute to 1 hour on the same time axis as the open interest. Point at one for its open, high, low, close and change. Drag across the chart to measure a move in points, % and time. **Time** zooms into 3 hours or 1 hour. For Indian indices the live feed records these candles. If a day has none, the page shows a line and offers to get them from Fyers.
 - **The signal** says Wait, or Setup to buy a call or a put. Each condition is listed with its figure. Move the time, or choose a past day, to see what it said then and what the option did next.
 - **The trade** shows the option, stop, target and how many lots fit the loss you allow. **Paper order** opens the ticket filled in. Nothing is sent until you place it.
 - **Tell me when it comes** sends an alert, also to Telegram if it is connected. At most one a day for each index, and it never places an order.
-- **Test it, or let it trade by itself** opens the strategy. There are three: "OI wall break", the same as a spread, and "OI flow". You can change them or add the signal to a strategy of your own.
+- **Test it, or let it trade by itself** opens the strategy. There are four: "OI wall break", the same as a spread, "OI flow", and "OI puts minus calls, with RSI". You can change them or add the signal to a strategy of your own.
 - **Ask what speaks against it** sends that question to the co-pilot.
 - **Your monthly goal** works out what a sum such as ₹20,000 a month would take, from your own test: the size, the capital and the bad months.
 
 Test a strategy before you trade it. Past open interest of Indian options comes from days this system recorded, or from Fyers, in practice with Prime.
 
-**Does it earn money?** Not shown yet. The test on real BTC and ETH data is still running.
+**Does it earn money?** Not shown yet for the first three. The test on real BTC and ETH data is still running. **"OI puts minus calls, with RSI" lost money** on BTC and ETH from August to December 2026: 209 trades, on average −8.8% of the premium. Do not trade it with real money. None has been tested on real Nifty data.
 
 ## Practise in the option simulator
 
@@ -188,7 +248,7 @@ Open **Simulator** and pick a day and time. BTC and ETH work without a login.
 2. Move the clock with the buttons, or press **Play**. At the end of a day it goes on with the next one.
 3. Close single positions, switch them on and off, change their lots, or add others at a later time.
 
-- **Payoff:** profit at expiry and now, breakevens, chance of profit, estimated margin and the usual range (σ). Move the date and volatility to see what they would do.
+- **Payoff:** profit at expiry and now, breakevens, chance of profit, estimated margin and the usual range (σ). Profits and losses are also shown as a share of the margin, and prices as a distance from the price of now. Move the date and volatility to see what they would do.
 - **Also shown:** Greeks, profit over time, the straddle price, and open interest with max pain on recorded days.
 - **No peeking.** Nothing from after the time shown is used.
 - **Prices are downloaded once.** The first look at a BTC day takes about 5 seconds. Meanwhile the next two days are fetched in the background, so that they open at once. Moving the clock and changing positions downloads nothing.
@@ -289,7 +349,7 @@ Do this only after the same thing has worked on paper for some weeks.
 5. Then add the account to a signal or a strategy. You are asked to confirm that it trades real money.
 
 - **One lot at first.** Raise **Most lots per order** in the account's limits when you trust it.
-- **Keep the server running.** Stop losses are watched by this system and are not placed at the broker.
+- **Keep the server running.** The stop loss of a whole trade is watched by this system. Only a stop-loss order that you ticked in **New order** waits at the broker.
 - **Fyers, Zerodha and Kotak need a login every trading day.** Without it, nothing can be opened or closed there. Zerodha and Kotak are under **Trading → Accounts and limits → Broker logins**.
 - **Shares you already own** at a broker are left alone. Selling delivery shares may need your CDSL authorisation (DDPI or TPIN).
 - **Positions you open in the broker's app** in futures or options pause the account until you accept them.
@@ -350,15 +410,18 @@ deploy/check-sandbox.sh
 
 ## Known limits
 
-- Margin for Indian trades is an estimate, and paper trades on Indian options settle at the average of the index from 15:00 to 15:30, which can differ a little from the official price.
+- Margin for futures and options in India is an estimate by the rules of NSE Clearing: price risk (SPAN) plus 2% of the contract value for every sold index option, even a covered one, and 2% more on its last day. For Nifty and Bank Nifty it was mostly within 5% of the exchange's own file for 9 and 24 December 2026. Share options use one cautious rate for all shares, Sensex uses Nifty's rates, and brokers can ask for more. Real accounts use the broker's own figure when it answers. Backtests from before this change keep their old, lower margin until you run them again.
+- Margin for BTC and ETH is a rough figure. It assumes that a bought option limits the margin of a sold one, which depends on your settings at Delta.
+- Paper trades on Indian options settle at the average of the index from 15:00 to 15:30, which can differ a little from the official price.
 - Paper orders fill at the price on offer, but real orders also move the market and wait in line, so real results will be somewhat worse.
-- Live and paper trades in shares are charged as delivery trades, even when sold the same day. Tests in the strategy lab use the cheaper same-day charges for those.
-- Shares cannot be sold short for a day (intraday margin orders). Use the future.
+- Live and paper trades in shares are charged as delivery trades, even when sold the same day, unless you chose intraday. Tests in the strategy lab use the cheaper same-day charges for those.
+- Shares cannot be sold short for a day. Use the future.
+- Intraday trades have been tested against stand-ins that follow the brokers' documentation, not yet with real orders. Kotak's documentation does not say whether its positions show the intraday product. If they do not, turning such a trade into a delivery there is not noticed.
 - Fyers does not report its charges per order, so they are calculated from its published rates.
 - Zerodha and Kotak are used for orders only. Charts, backtests and signals use prices from Fyers or Delta.
 - Entries of a lab strategy that wait at a price (`long_at`, `short_at`) are watched by this system every few seconds and then sent as an order. They do not wait at the exchange, so live fills can be worse than in a test, which fills them at their price, and a touch of a second or two can be missed. You get an alert when that happens.
 - In the strategy lab, futures are tested on the price of their share or index, funding payments of crypto perpetuals are left out, and Zerodha's and Kotak's depository charge on selling shares is not counted.
-- Stop losses are watched by this system, not placed at the broker.
+- Stop losses of a whole trade, and those of strategies and alerts, are watched by this system. Stop-loss orders at the broker have been tested against stand-ins that follow the brokers' documentation, not yet with real orders.
 - The simulator fills every trade at the last price, without slippage. It shows past days only, not today, and follows a position for up to 60 days. Open interest is known only for Indian days that this system recorded, which are those of the nearest two expiries.
 - Stops on Indian trades are watched with the live feed, which costs no Fyers calls. If the feed stops, prices are asked for instead, and that uses up to 4,500 calls a day on the Standard plan. A long failure of the feed can use them all, and then stops cannot be watched. **Market data** shows how many were used. This is tested against a simulated Fyers feed only.
 - Backtests are not yet compared with AlgoTest.

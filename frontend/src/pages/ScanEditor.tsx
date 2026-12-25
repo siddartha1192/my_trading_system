@@ -12,7 +12,7 @@ import {
   type TryResult,
 } from "../api";
 import { formatCount, formatTime } from "../format";
-import { newRule, toDefinition, withIds } from "../scan";
+import { newOperand, newRule, toDefinition, withIds } from "../scan";
 import { Back, Loading, Title } from "../ui";
 import { RuleBuilder } from "./RuleBuilder";
 import { Matches, PastResults } from "./ScanResults";
@@ -95,17 +95,24 @@ function Editor({
   const [symbols, setSymbols] = useState(start.definition.symbols.join(", "));
   const [early, setEarly] = useState(start.definition.early);
   const [rules, setRules] = useState(() => withIds(start.definition.rules));
+  const [bestFirst, setBestFirst] = useState(start.definition.best_first ?? null);
   const [isActive, setIsActive] = useState(start.is_active);
   const [alerts, setAlerts] = useState(start.alerts);
-  const [run, setRun] = useState<{ id: number; kind: "try" | "history" } | null>(null);
+  const [run, setRun] = useState<Run | null>(null);
 
   const definition = toDefinition(
     {
       shares,
       symbols: shares === "custom" ? symbols.split(/[\s,]+/).filter(Boolean) : [],
       early,
+      best_first: bestFirst,
     },
     rules,
+  );
+  // The prices of two shares say nothing about which is better.
+  const sortable = catalog.indicators.filter(
+    (item) =>
+      item.timeframes.includes("day") && item.unit !== "yes/no" && item.unit !== "price",
   );
   const save = useMutation({
     mutationFn: async () => {
@@ -132,6 +139,7 @@ function Editor({
     mutationFn: async (kind: "try" | "history") => ({
       id: (await api.startScanRun(kind, definition)).id,
       kind,
+      sortedBy: sortedBy(catalog, definition),
     }),
     onSuccess: setRun,
   });
@@ -181,6 +189,29 @@ function Editor({
           </label>
         )}
         <RuleBuilder catalog={catalog} group={rules} onChange={setRules} />
+        <label>
+          Show first the shares with the highest
+          <select
+            value={bestFirst?.indicator ?? ""}
+            onChange={(event) => {
+              const chosen = catalog.indicators.find((item) => item.key === event.target.value);
+              setBestFirst(chosen ? { ...newOperand(chosen), timeframe: "day" } : null);
+            }}
+          >
+            <option value="">Nothing: sort by name</option>
+            {[...new Set(sortable.map((item) => item.group))].map((group) => (
+              <optgroup key={group} label={group}>
+                {sortable
+                  .filter((item) => item.group === group)
+                  .map((item) => (
+                    <option key={item.key} value={item.key}>
+                      {item.label}
+                    </option>
+                  ))}
+              </optgroup>
+            ))}
+          </select>
+        </label>
         <label className="check">
           <input
             type="checkbox"
@@ -234,13 +265,26 @@ function Editor({
         </div>
       </form>
       <div style={{ marginTop: "2rem" }}>
-        {run ? <RunResult key={run.id} {...run} /> : saved && <SavedResult scan={saved} />}
+        {run ? (
+          <RunResult key={run.id} {...run} />
+        ) : (
+          saved && <SavedResult scan={saved} catalog={catalog} />
+        )}
       </div>
     </>
   );
 }
 
-function RunResult({ id, kind }: { id: number; kind: "try" | "history" }) {
+interface Run {
+  id: number;
+  kind: "try" | "history";
+  sortedBy: string | undefined;
+}
+
+const sortedBy = (catalog: ScanCatalog, { best_first: best }: ScanDefinition) =>
+  best ? catalog.indicators.find((item) => item.key === best.indicator)?.label : undefined;
+
+function RunResult({ id, kind, sortedBy }: Run) {
   const [startedAt] = useState(Date.now);
   const run = useQuery({
     queryKey: ["scan-run", id],
@@ -280,12 +324,12 @@ function RunResult({ id, kind }: { id: number; kind: "try" | "history" }) {
       {result.found > result.matches.length && (
         <p className="muted">Showing the first {result.matches.length}.</p>
       )}
-      {result.matches.length > 0 && <Matches matches={result.matches} />}
+      {result.matches.length > 0 && <Matches matches={result.matches} sortedBy={sortedBy} />}
     </section>
   );
 }
 
-function SavedResult({ scan }: { scan: Scan }) {
+function SavedResult({ scan, catalog }: { scan: Scan; catalog: ScanCatalog }) {
   const matches = useQuery({
     queryKey: ["scan-matches", scan.id],
     queryFn: () => api.scanMatches(scan.id),
@@ -307,7 +351,9 @@ function SavedResult({ scan }: { scan: Scan }) {
         scan.is_active && <p className="muted">Running for the first time…</p>
       )}
       {matches.isError && <p className="notice bad">No matches loaded. {matches.error.message}</p>}
-      {matches.isSuccess && matches.data.length > 0 && <Matches matches={matches.data} />}
+      {matches.isSuccess && matches.data.length > 0 && (
+        <Matches matches={matches.data} sortedBy={sortedBy(catalog, scan.definition)} />
+      )}
     </section>
   );
 }

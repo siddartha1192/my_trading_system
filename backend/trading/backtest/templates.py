@@ -3,7 +3,7 @@
 from datetime import time
 from typing import Any
 
-from trading.backtest.definition import Leg, OiSignal, Strategy, Strike, Underlying
+from trading.backtest.definition import Leg, OiRsi, OiSignal, Strategy, Strike, Underlying
 from trading.instruments.models import Market
 
 
@@ -140,6 +140,23 @@ def _all(underlying: Underlying) -> list[tuple[str, str, Strategy]]:
                     [Leg(side="buy", option="CE", stop_pct=25, target_pct=60, trail=True)],
                     setup="flow",
                     min_score=70,
+                ),
+            ),
+        ),
+        (
+            "OI puts minus calls, with RSI",
+            "Buys the option at the money when puts minus calls near the money shifts to one side"
+            " and RSI has just started to move the same way. A call when puts gain, a put when"
+            " calls gain.",
+            _strategy(
+                underlying,
+                **_on_open_interest(
+                    underlying,
+                    [Leg(side="buy", option="CE", stop_pct=25, target_pct=60)],
+                    setup="rsi",
+                    strikes=5,
+                    min_score=80,
+                    rsi=OiRsi(),
                 ),
             ),
         ),
