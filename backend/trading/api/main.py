@@ -9,6 +9,7 @@ from trading.api import (
     brokers,
     builder,
     copilot,
+    fundamentals,
     fyers,
     instruments,
     lab,
@@ -44,6 +45,7 @@ private.include_router(fyers.router)
 private.include_router(brokers.router)
 private.include_router(market_data.router)
 private.include_router(scanner.router)
+private.include_router(fundamentals.router)
 private.include_router(alerts.router)
 private.include_router(trading.router)
 private.include_router(risk.router)

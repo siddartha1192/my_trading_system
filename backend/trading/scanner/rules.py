@@ -102,6 +102,8 @@ class Definition(_Strict):
     # Also use bars still in progress. Their signals can disappear before the bar ends.
     early: bool = False
     rules: Group
+    # Which matches to show first: those with the highest value of this. Without it, by name.
+    best_first: Operand | None = None
 
     @model_validator(mode="after")
     def _check(self) -> "Definition":
@@ -111,6 +113,10 @@ class Definition(_Strict):
             raise ValueError(f"A scan can have at most {MAX_RULES} rules")
         if _depth(self.rules) > MAX_DEPTH:
             raise ValueError("The groups are nested too deeply")
+        if self.best_first is not None:
+            indicator = INDICATORS[self.best_first.indicator]
+            if indicator.unit == "yes/no" or self.best_first.timeframe != "day":
+                raise ValueError(f"{indicator.label} cannot be used to put the best first")
         return self
 
     def all_rules(self) -> list[Rule]:
@@ -126,6 +132,16 @@ class Definition(_Strict):
             if operand is not None
         }
         return [timeframe for timeframe in TIMEFRAMES if timeframe in used]
+
+    @property
+    def needs_company(self) -> bool:
+        """Whether a rule depends on company figures."""
+        return any(
+            INDICATORS[operand.indicator].needs_company
+            for rule in self.all_rules()
+            for operand in (rule.left, rule.right)
+            if operand is not None
+        )
 
     @property
     def is_intraday(self) -> bool:

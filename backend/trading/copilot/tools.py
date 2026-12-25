@@ -615,7 +615,8 @@ class _Share(_Input):
     "Looking at the share",
     """One NSE share, or Nifty 50: latest price, returns, moving averages, RSI, MACD, ADX,
     Supertrend, volatility, volume, strength against Nifty, one-year range, daily and weekly,
-    and which saved scans it matches now. Based on finished days, plus today's price.""",
+    which saved scans it matches now, and the company's figures if they were downloaded:
+    returns, growth, valuation and owners. Based on finished days, plus today's price.""",
     _Share,
 )
 def _share(desk_: Desk, given: _Share) -> Any:

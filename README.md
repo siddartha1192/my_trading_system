@@ -80,11 +80,26 @@ Each trading day after 16:05, live candles are compared with the Fyers record an
 
 ## Scan for shares
 
-Open **Scanner**. Start from a ready-made scan or build your own from about 40 filters, such as RSI, Supertrend, volume and breakouts. Rules can be grouped with all, any or none, and can mix timeframes from 3 minutes to a week.
+Open **Scanner**. Start from a ready-made scan or build your own from about 75 filters, such as RSI, volume, breakouts, return on capital, debt and profit growth. Rules can be grouped with all, any or none, and can mix timeframes from 3 minutes to a week.
 
 - **Try it now** shows today's matches and the value behind each rule.
-- **Test on the past** shows what happened 1, 5 and 20 trading days after each signal in the last 2 years, next to the average share in the same list. Costs are not included.
+- **Test on the past** shows what happened 1, 5, 20 and 60 trading days after each signal in the last 2 years, next to the average share in the same list. Costs are not included.
 - **Save** runs the scan again whenever new prices arrive. Turn on alerts to be told about new matches, on the dashboard or in Telegram.
+
+### Company figures and scores
+
+Filters on company figures need data that Fyers does not have. Add it under **Company figures** on the Scanner page, in either way or both:
+
+- **Upstox, free with an account:** on Upstox's Developer Apps page, open the Analytics tab, press **Generate Token**, and save the token in the scanner. It can read but cannot trade, and lasts a year. The first download takes about 6 hours, and every company is read again each week.
+- **A CSV file you exported,** such as a Screener.in result. It adds market value and pledged shares, which Upstox does not have. It needs a column called NSE Code, Symbol or ISIN.
+
+Then each share gets scores from 0 to 100 for **quality, value, growth and momentum**, and one **overall**. They show its place among the shares that trade at least ₹1 crore a day. A scan can show the highest scores first. [How the scores work](docs/COMPETITOR_ANALYSIS.md#how-the-scores-work).
+
+- **The scans are not proven.** They are starting points for your own reading, not advice to buy.
+- **Tests on the past** use company figures only from the day they first arrived, and need 20 trading days of them. Using today's figures for last year would make any test look good. **Momentum leaders** uses prices alone, so you can test it at once.
+- A figure that nobody confirmed for 100 days is no longer used.
+
+### Prices
 
 Daily prices come from Fyers and work on both plans:
 

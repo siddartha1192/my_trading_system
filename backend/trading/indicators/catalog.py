@@ -6,8 +6,10 @@ from typing import Literal
 
 import numpy as np
 
-from trading.indicators import core
-from trading.indicators.bars import NEVER, Bars, Floats
+from trading.fundamentals.figures import FIGURES
+from trading.indicators import core, scores
+from trading.indicators.bars import NEVER, Bars, Bools, Floats
+from trading.indicators.company import Companies
 from trading.market_data.calendar import OPEN
 
 Timeframe = Literal["3m", "15m", "30m", "60m", "day", "week"]
@@ -24,7 +26,7 @@ _ALL = frozenset(TIMEFRAMES)
 # The newest bars kept for each share: about three years of days.
 MAX_BARS = 750
 
-type Unit = Literal["price", "volume", "rupees", "number", "yes/no"]
+type Unit = Literal["price", "volume", "rupees", "number", "crore", "yes/no"]
 type Values = dict[str, float]
 
 
@@ -32,6 +34,10 @@ type Values = dict[str, float]
 class Context:
     bars: Bars
     benchmark: Bars | None  # Nifty 50, as a single column
+    # Only known when the whole market is loaded, for daily bars. Then values that need them
+    # can be calculated, and otherwise they are blank.
+    companies: Companies | None = None
+    shares: Bools | None = None  # which columns are shares and not an index
 
 
 @dataclass(frozen=True)
@@ -56,6 +62,8 @@ class Indicator:
     # Bars needed before the value is trustworthy. Smoothed averages carry their starting
     # point for a while, so they need more bars than their length.
     warm_up: Callable[[Values], int] = field(default=lambda _: 1)
+    # Needs company figures, which are only known from the day they were first downloaded.
+    needs_company: bool = False
 
 
 def _length(default: int, most: int = 250, label: str = "Length") -> Param:
@@ -162,6 +170,27 @@ def _macd(ctx: Context, v: Values, which: int) -> Floats:
     return (line, signal, line - signal)[which]
 
 
+def _figure(key: str) -> Callable[[Context, Values], Floats]:
+    def read(ctx: Context, _: Values) -> Floats:
+        if ctx.companies is None:
+            return np.full(ctx.bars.close.shape, np.nan)
+        return ctx.companies.figure(key)
+
+    return read
+
+
+def _score(name: str) -> Callable[[Context, Values], Floats]:
+    def calculate(ctx: Context, _: Values) -> Floats:
+        if ctx.companies is None or ctx.shares is None:
+            return np.full(ctx.bars.close.shape, np.nan)
+        return scores.Scores(ctx.bars, ctx.companies, ctx.shares).score(name)
+
+    return calculate
+
+
+_DAY: frozenset[Timeframe] = frozenset({"day"})
+_MOMENTUM_BARS = 274  # a year, the month that is left out, and one day to compare with
+
 _WIDTH = Param("width", "Width", 2, 0.1, 10, whole=False)
 _BANDS = (_length(20), _WIDTH)
 _MACD = (
@@ -177,6 +206,10 @@ _CLOUD = (
     Param("span", "Span", 52, 1, 250),
 )
 _OPENING = (Param("minutes", "Minutes", 15, 15, 120),)
+
+
+def _always(bars: int) -> Callable[[Values], int]:
+    return lambda _: bars
 
 
 def _plus_one(v: Values) -> int:
@@ -374,8 +407,17 @@ _LIST = [
         "number",
         _strength,
         (_length(20, label="Over days"),),
-        timeframes=frozenset({"day"}),
+        timeframes=_DAY,
         warm_up=_plus_one,
+    ),
+    Indicator(
+        "momentum",
+        "Steady momentum, 6 and 12 months",
+        "Momentum",
+        "number",
+        lambda c, _: scores.steady_momentum(c.bars),
+        timeframes=_DAY,
+        warm_up=_always(_MOMENTUM_BARS),
     ),
     Indicator(
         "atr",
@@ -394,6 +436,16 @@ _LIST = [
         lambda c, v: 100 * core.atr(c.bars, _n(v)) / c.bars.close,
         (_length(14, 100),),
         warm_up=_wilder,
+    ),
+    Indicator(
+        "volatility",
+        "Volatility, % a year",
+        "Volatility",
+        "number",
+        lambda c, v: scores.yearly_volatility(c.bars, _n(v)),
+        (_length(250, label="Over days"),),
+        timeframes=_DAY,
+        warm_up=_plus_one,
     ),
     Indicator(
         "band_upper",
@@ -467,6 +519,15 @@ _LIST = [
         lambda c, _: c.bars.volume * c.bars.close,
     ),
     Indicator(
+        "turnover_average",
+        "Average turnover (rupees)",
+        "Volume",
+        "rupees",
+        lambda c, v: core.sma(c.bars.volume * c.bars.close, _n(v)),
+        (_length(20),),
+        warm_up=_n,
+    ),
+    Indicator(
         "vwap", "VWAP", "Intraday", "price", lambda c, _: core.vwap(c.bars), timeframes=INTRADAY
     ),
     Indicator(
@@ -506,6 +567,37 @@ _LIST = [
     Indicator("hammer", "Hammer", "Patterns", "yes/no", _hammer),
     Indicator("doji", "Doji", "Patterns", "yes/no", _doji),
     Indicator("inside_bar", "Inside bar", "Patterns", "yes/no", _inside, warm_up=lambda _: 2),
+    *(
+        Indicator(
+            f"{name}_score",
+            f"{label} score, 0 to 100",
+            "Scores against other shares",
+            "number",
+            _score(name),
+            timeframes=_DAY,
+            warm_up=_always(bars),
+            needs_company=name != "momentum",
+        )
+        for name, label, bars in (
+            ("overall", "Overall", _MOMENTUM_BARS),
+            ("quality", "Quality", 20),
+            ("value", "Value", 20),
+            ("growth", "Growth", 20),
+            ("momentum", "Momentum", _MOMENTUM_BARS),
+        )
+    ),
+    *(
+        Indicator(
+            figure.key,
+            figure.label,
+            figure.group,
+            figure.unit,
+            _figure(figure.key),
+            timeframes=_DAY,
+            needs_company=True,
+        )
+        for figure in FIGURES
+    ),
 ]
 INDICATORS = {item.key: item for item in _LIST}
 

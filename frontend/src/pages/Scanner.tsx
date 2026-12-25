@@ -2,9 +2,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link } from "react-router";
 
-import { api, type Alert } from "../api";
+import { api, type Alert, type ScanCatalog } from "../api";
 import { formatCount, formatTime } from "../format";
 import { Title } from "../ui";
+import { CompanyFigures } from "./CompanyFigures";
 
 export function Scanner() {
   const scans = useQuery({ queryKey: ["scans"], queryFn: api.scans, refetchInterval: 5_000 });
@@ -69,8 +70,28 @@ export function Scanner() {
         {catalog.isError && (
           <p className="notice bad">These are unavailable. {catalog.error.message}</p>
         )}
-        <div className="grid">
-          {catalog.data?.templates.map((template, index) => (
+        {catalog.data && (
+          <>
+            <h3>From prices and company figures</h3>
+            <Templates catalog={catalog.data} company />
+            <h3 style={{ marginTop: "1.5rem" }}>From prices only</h3>
+            <Templates catalog={catalog.data} company={false} />
+          </>
+        )}
+      </section>
+      <CompanyFigures />
+      <Alerts />
+      <Telegram />
+    </>
+  );
+}
+
+function Templates({ catalog, company }: { catalog: ScanCatalog; company: boolean }) {
+  return (
+    <div className="grid" style={{ marginTop: "0.75rem" }}>
+      {catalog.templates.map(
+        (template, index) =>
+          template.needs_company === company && (
             <article className="card choice" key={template.name}>
               <h3>{template.name}</h3>
               <p className="muted small">{template.about}</p>
@@ -78,12 +99,9 @@ export function Scanner() {
                 Open
               </Link>
             </article>
-          ))}
-        </div>
-      </section>
-      <Alerts />
-      <Telegram />
-    </>
+          ),
+      )}
+    </div>
   );
 }
 

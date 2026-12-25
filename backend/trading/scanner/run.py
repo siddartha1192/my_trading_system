@@ -9,13 +9,15 @@ import numpy as np
 from trading.core.config import IST
 from trading.indicators.bars import NEVER, Bars, Bools, Floats
 from trading.indicators.catalog import INDICATORS, Timeframe
-from trading.scanner.data import PriceStore, chosen, date_of, newest_day
+from trading.scanner.data import PriceStore, Shares, chosen, date_of, day_number, newest_day
 from trading.scanner.engine import Evaluator, RuleValues, as_of
 from trading.scanner.rules import Definition, Rule
 
-HOLD_DAYS = (1, 5, 20)
+HOLD_DAYS = (1, 5, 20, 60)
 _TEST_DAYS = 500  # about two years
 _EXAMPLES = 50
+# Company figures need at least this many trading days before a test says anything.
+_LEAST_KNOWN = 20
 _COMPARE = {
     "above": "is above",
     "below": "is below",
@@ -34,6 +36,7 @@ class Match:
     price: float
     change: float | None
     values: list[dict[str, Any]]
+    score: float | None = None  # what the scan sorts by
 
 
 @dataclass(frozen=True)
@@ -56,7 +59,14 @@ def run_scan(store: PriceStore, definition: Definition, now: datetime) -> Result
         ids = {int(shares.ids[column]) for column in np.flatnonzero(listed)}
         return Result(None, 0, [], set(), ids)
 
-    evaluation = Evaluator(panels, nifty, live=True).evaluate(definition)
+    evaluation = Evaluator(
+        panels,
+        nifty,
+        live=True,
+        history=store.company(),
+        shares=_are_shares(shares),
+        today=day_number(now),
+    ).evaluate(definition)
     base = evaluation.base
     current = np.ones(len(shares.rows), dtype=np.bool_)
     for timeframe in timeframes:
@@ -74,10 +84,11 @@ def run_scan(store: PriceStore, definition: Definition, now: datetime) -> Result
             price=float(price[column]),
             change=_rounded(change[column]),
             values=[_describe(item, int(column)) for item in evaluation.values],
+            score=_rounded(evaluation.best[column]) if evaluation.best is not None else None,
         )
         for column in np.flatnonzero(matched)
     ]
-    matches.sort(key=lambda match: match.symbol)
+    matches.sort(key=lambda match: (match.score is None, -(match.score or 0), match.symbol))
     ends = base.last(base.ends)[listed & current & (base.count > 0)]
     return Result(
         prices_at=datetime.fromtimestamp(int(ends.max()), IST) if len(ends) else None,
@@ -86,6 +97,13 @@ def run_scan(store: PriceStore, definition: Definition, now: datetime) -> Result
         matched={match.instrument_id for match in matches},
         unknown={int(shares.ids[column]) for column in np.flatnonzero(listed & ~known)},
     )
+
+
+def _are_shares(shares: Shares) -> Bools:
+    marked = np.ones(len(shares.rows), dtype=np.bool_)
+    if shares.nifty is not None:
+        marked[shares.nifty] = False
+    return marked
 
 
 def _with_day(timeframes: list[Timeframe]) -> list[Timeframe]:
@@ -153,7 +171,25 @@ def try_on_past(store: PriceStore, definition: Definition, now: datetime) -> dic
     if not listed.any() or not len(base.day):
         raise ValueError("There is no price history for these shares yet")
 
-    evaluation = Evaluator(panels, nifty, live=False).evaluate(definition)
+    days = np.unique(daily.day[daily.day != NEVER])[-_TEST_DAYS:]
+    history = store.company()
+    if definition.needs_company:
+        # Today's figures would make a test of earlier days look better than it was.
+        first = history.first_day
+        days = days[days >= first] if first is not None else days[:0]
+        if len(days) < _LEAST_KNOWN:
+            since = (
+                f"known since {date_of(first):%d %b %Y}" if first is not None else "not known yet"
+            )
+            raise ValueError(
+                f"Company figures are {since}. A test needs at least {_LEAST_KNOWN} trading days"
+                " with them, because using today's figures for earlier days would flatter the"
+                " result. To test the price rules now, remove the company rules and scores"
+            )
+
+    evaluation = Evaluator(
+        panels, nifty, live=False, history=history, shares=_are_shares(shares)
+    ).evaluate(definition.model_copy(update={"best_first": None}))
     true, known = evaluation.verdict.true, evaluation.verdict.known
     signal = np.zeros(true.shape, dtype=np.bool_)
     signal[1:] = true[1:] & known[:-1] & ~true[:-1]
@@ -161,7 +197,6 @@ def try_on_past(store: PriceStore, definition: Definition, now: datetime) -> dic
     if timeframes[0] == "week":
         signal = _on_days(signal, base, daily)
 
-    days = np.unique(daily.day[daily.day != NEVER])[-_TEST_DAYS:]
     signal &= daily.day >= days[0]
     tested = listed & (daily.count > 0)
     return {

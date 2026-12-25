@@ -104,6 +104,18 @@ services:
       interval: 60s
       start_period: 5m
 
+  fundamentals: # downloads company figures, once the user has saved an Upstox token
+    <<: *backend
+    command: trading fundamentals
+    mem_limit: 256m
+    cpu_shares: 256
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: test -n "$$(find /tmp/fundamentals-heartbeat -mmin -5)"
+      interval: 60s
+      start_period: 5m
+
   backtester:
     <<: *backend
     command: trading backtester

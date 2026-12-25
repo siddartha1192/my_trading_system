@@ -42,6 +42,7 @@ class ScanMatch(Base):
     change: Mapped[float | None]
     values: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
     alerted_on: Mapped[date | None]
+    score: Mapped[float | None]  # what the scan puts first
 
 
 class ScanRun(Base):

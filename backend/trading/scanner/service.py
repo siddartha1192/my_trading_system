@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from trading.alerts.service import raise_alert, send_waiting
 from trading.core.config import IST
 from trading.core.service import run_until_stopped
+from trading.fundamentals import store
 from trading.market_data.calendar import OPEN, is_trading_day
 from trading.market_data.chains import current_slot
 from trading.market_data.models import DailyCoverage, MarketSnapshot
@@ -43,6 +44,8 @@ class News:
     today: bool  # today's daily candles moved
     history: bool  # more past days were downloaded
     minutes: bool  # new three-minute candles
+    company: bool = False  # a company's figures changed
+    companies: bool = False  # figures of more companies arrived
 
 
 class Scanner:
@@ -52,6 +55,8 @@ class Scanner:
         self._snapshot = 0
         self._coverage: object = None
         self._loaded_at = datetime.min.replace(tzinfo=UTC)
+        self._companies: tuple[int, object] = (0, None)
+        self._companies_at = datetime.min.replace(tzinfo=UTC)
         self._slot: datetime | None = None
         self._prepared: date | None = None
 
@@ -103,10 +108,15 @@ class Scanner:
         if history or finished:
             self._store.refresh()
             self._coverage, self._loaded_at = coverage, now
+        company = companies = False
+        if now - self._companies_at > _RELOAD_EVERY:
+            latest = store.version(self._engine)
+            company, companies = latest != self._companies, latest[0] > self._companies[0]
+            self._companies, self._companies_at = latest, now
         slot = current_slot(now - _SAVE_DELAY)
         minutes = slot is not None and slot != self._slot
         self._slot = slot
-        return News(finished=finished, today=today, history=history, minutes=minutes)
+        return News(finished, today, history, minutes, company, companies)
 
     def _answer_next(self, session: Session, now: datetime) -> bool:
         run = session.scalar(
@@ -144,13 +154,14 @@ class Scanner:
         started = time.perf_counter()
         try:
             definition = Definition.model_validate(stored)
-            if not (
-                never_ran
-                or news.finished
-                or news.history
+            changed = news.company and definition.needs_company
+            fresh = (
+                news.finished
                 or (news.today and definition.early)
                 or (news.minutes and definition.is_intraday)
-            ):
+                or (changed and not news.companies)
+            )
+            if not (never_ran or fresh or news.history or changed):
                 return
             result = run_scan(self._store, definition, now)
         except Exception:
@@ -178,9 +189,9 @@ class Scanner:
             session.rollback()  # edited or deleted meanwhile
             return
         new = _save_matches(session, scan_id, result, now)
-        # A first run, or more history, finds shares that already matched. That is not news.
-        only_history = news.history and not (news.finished or news.today or news.minutes)
-        if new and saved.alerts and not first and not only_history:
+        # A first run, more history, or the first figures of a company find shares that already
+        # matched. That is not news.
+        if new and saved.alerts and not first and fresh:
             _alert(session, scan_id, name, new, now)
         session.commit()
         log.info(
@@ -234,6 +245,7 @@ def _save_matches(session: Session, scan_id: int, result: Result, now: datetime)
                     "price": statement.excluded.price,
                     "change": statement.excluded.change,
                     "values": statement.excluded["values"],
+                    "score": statement.excluded.score,
                 },
             ),
             [
@@ -245,6 +257,7 @@ def _save_matches(session: Session, scan_id: int, result: Result, now: datetime)
                     "price": match.price,
                     "change": match.change,
                     "values": match.values,
+                    "score": match.score,
                 }
                 for match in result.matches
             ],

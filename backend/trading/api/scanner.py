@@ -37,6 +37,7 @@ class IndicatorOut(BaseModel):
     label: str
     group: str
     unit: str
+    needs_company: bool
     params: list[ParamOut]
     timeframes: list[str]
 
@@ -44,6 +45,7 @@ class IndicatorOut(BaseModel):
 class TemplateOut(BaseModel):
     name: str
     about: str
+    needs_company: bool
     definition: Definition
 
 
@@ -91,6 +93,7 @@ class MatchOut(BaseModel):
     price: Decimal
     change: float | None
     values: list[dict[str, Any]]
+    score: float | None
 
 
 class RunIn(BaseModel):
@@ -117,13 +120,19 @@ def catalog() -> Catalog:
                 label=item.label,
                 group=item.group,
                 unit=item.unit,
+                needs_company=item.needs_company,
                 params=[ParamOut.model_validate(param) for param in item.params],
                 timeframes=[name for name in TIMEFRAMES if name in item.timeframes],
             )
             for item in INDICATORS.values()
         ],
         templates=[
-            TemplateOut(name=name, about=about, definition=definition)
+            TemplateOut(
+                name=name,
+                about=about,
+                needs_company=definition.needs_company,
+                definition=definition,
+            )
             for name, about, definition in TEMPLATES
         ],
     )
@@ -225,7 +234,9 @@ def matches(db: Db, scan_id: int) -> list[MatchOut]:
         select(ScanMatch, Instrument.underlying, Instrument.name)
         .join(Instrument, Instrument.id == ScanMatch.instrument_id)
         .where(ScanMatch.scan_id == scan_id, ScanMatch.is_current)
-        .order_by(ScanMatch.since.desc(), Instrument.underlying)
+        .order_by(
+            ScanMatch.score.desc().nulls_last(), ScanMatch.since.desc(), Instrument.underlying
+        )
         .limit(500)
     )
     return [
@@ -237,6 +248,7 @@ def matches(db: Db, scan_id: int) -> list[MatchOut]:
             price=match.price,
             change=match.change,
             values=match.values,
+            score=match.score,
         )
         for match, symbol, name in rows
     ]

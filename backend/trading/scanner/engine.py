@@ -12,6 +12,7 @@ import numpy as np
 from trading.indicators import core
 from trading.indicators.bars import NEVER, Bars, Bools, Floats, Ints
 from trading.indicators.catalog import TIMEFRAMES, Context, Timeframe, compute
+from trading.indicators.company import Companies, CompanyHistory
 from trading.scanner.rules import Definition, Group, Operand, Rule
 
 
@@ -37,18 +38,32 @@ class Evaluation:
     base: Bars
     verdict: Verdict
     values: list[RuleValues]
+    best: Floats | None  # what to sort by, for every share
 
 
 class Evaluator:
     """Evaluates scans over one set of bars, reusing indicators that rules share."""
 
     def __init__(
-        self, panels: dict[Timeframe, Bars], benchmark: Bars | None, *, live: bool
+        self,
+        panels: dict[Timeframe, Bars],
+        benchmark: Bars | None,
+        *,
+        live: bool,
+        history: CompanyHistory | None = None,
+        shares: Bools | None = None,
+        today: int | None = None,
     ) -> None:
         self._panels = panels
         self._benchmark = benchmark
         # Live, the newest bar is judged as of now, so it may use anything known by now.
         self._live = live
+        self._shares = shares
+        self._companies: Companies | None = None
+        if history is not None:
+            daily = panels["day"]
+            days = _as_of_today(daily, today) if live and today is not None else daily.day
+            self._companies = Companies(history, days)
         self._indicators: dict[str, Floats] = {}
         self._positions: dict[tuple[Timeframe, Timeframe], Ints] = {}
 
@@ -56,8 +71,12 @@ class Evaluator:
         base = definition.timeframes[0]
         values: list[RuleValues] = []
         verdict = self._group(definition.rules, base, values)
+        best = None
+        if definition.best_first is not None:
+            daily = self._panels["day"]
+            best = _newest(daily, self._operand(definition.best_first, "day"))
         self._indicators.clear()
-        return Evaluation(self._panels[base], verdict, values)
+        return Evaluation(self._panels[base], verdict, values, best)
 
     def _group(self, group: Group, base: Timeframe, values: list[RuleValues]) -> Verdict:
         parts = [
@@ -103,7 +122,13 @@ class Evaluator:
         key = operand.model_dump_json(exclude={"ago"})
         values = self._indicators.get(key)
         if values is None:
-            context = Context(self._panels[operand.timeframe], self._benchmark)
+            daily = operand.timeframe == "day"
+            context = Context(
+                self._panels[operand.timeframe],
+                self._benchmark,
+                self._companies if daily else None,
+                self._shares if daily else None,
+            )
             values = compute(context, operand.indicator, operand.params)
             self._indicators[key] = values
         values = core.shift(values, operand.ago)
@@ -129,6 +154,16 @@ class Evaluator:
                 found[:count, column] = ends - 1
             self._positions[coarse, fine] = found
         return found
+
+
+def _as_of_today(bars: Bars, today: int) -> Ints:
+    """Date each share's newest bar today, since figures that came after it are known by now."""
+    days = bars.day.copy()
+    if len(days):
+        columns = np.flatnonzero(bars.count)
+        rows = bars.count[columns] - 1
+        days[rows, columns] = np.maximum(days[rows, columns], today)
+    return days
 
 
 def _pick[T: (Floats, Bools)](values: T, position: Ints, missing: float | bool) -> T:

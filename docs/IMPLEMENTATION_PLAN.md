@@ -90,7 +90,7 @@ flowchart LR
 
 ### Containers
 
-Built so far: `postgres`, `api`, `scheduler`, `scanner`, `backtester`, `simulator`, `strategy-runner`, `webhook`, `signal-worker`, `order-worker-paper`, `order-worker-delta`, `order-worker-fyers-live`, `order-worker-delta-live`, `risk-monitor`, `oi-watcher`, `web`, `backup`, and a one-time `migrate` step. Fyers market data is split into `feed` for live prices and `collector` for option chains and past candles, so a slow download can never delay live prices. The dashboard and HTTPS server share one container, `web`. The others are added in the phase that needs them.
+Built so far: `postgres`, `api`, `scheduler`, `scanner`, `backtester`, `simulator`, `strategy-runner`, `webhook`, `signal-worker`, `order-worker-paper`, `order-worker-delta`, `order-worker-fyers-live`, `order-worker-delta-live`, `risk-monitor`, `oi-watcher`, `web`, `backup`, `fundamentals`, and a one-time `migrate` step. Fyers market data is split into `feed` for live prices and `collector` for option chains and past candles, so a slow download can never delay live prices. The dashboard and HTTPS server share one container, `web`. The others are added in the phase that needs them.
 
 | Container | Job |
 |---|---|
@@ -105,6 +105,7 @@ Built so far: `postgres`, `api`, `scheduler`, `scanner`, `backtester`, `simulato
 | `backtest-worker` | Backtests, with CPU and memory caps |
 | `simulator` | Downloads past prices that the option simulator needs, once |
 | `oi-watcher` | Tells you when an open interest signal comes. Never orders |
+| `fundamentals` | Downloads company figures from Upstox, slowly and each week |
 | `scheduler` | Instrument download, reports, backups |
 | `copilot` | Answers questions and writes drafts. Looks things up through a read-only database connection |
 | `postgres`, `redis` | Storage, live cache |
@@ -222,6 +223,7 @@ I recommend keeping 1-minute candles as well as 3-minute. You can build 3, 5 or 
 | Backtests | `backtest_runs`, `backtest_trades`, `backtest_metrics` |
 | Simulator | `simulator_loads`, `simulations` |
 | Open interest | `oi_watches`; the signal behind a trade is saved with its day |
+| Company figures | `company_facts` (a new row for each change, so the past stays as it was known), `company_checks`, `company_link` |
 | Other | `webhook_events`, `charge_rates`, `copilot_chats`, `copilot_questions`, `copilot_drafts`, `audit_log` |
 
 Two details prevent expensive bugs:
@@ -276,6 +278,8 @@ Scanning every NSE stock on intraday bars needs a feed for about 3,600 equities.
 - **Left for later:** the F&O filters, sector and index lists, scan to trade (Phase 3 onwards) and AI help (Phase 8).
 - **Delisted stocks:** shares are kept from the day you start collecting. Earlier ones are missing, and the dashboard says so next to every past result.
 - **Speed:** on 3,600 simulated shares, a daily scan took about 1 second. A scan over five timeframes took 2 seconds once past prices were loaded, which happens before the market opens.
+- **Company figures and scores:** added in December 2026, after a [comparison of stock scanners](COMPETITOR_ANALYSIS.md#stock-scanners-in-detail). 25 figures and four scores can be mixed with price rules. On 2,200 simulated shares with two years of figures, the slowest ready-made scan took about 6 seconds.
+- **Not tried with a real Upstox token.** The download follows the documented replies. Without a valid token, only the refusal could be checked against the real service.
 - **Still open:** comparing values with TradingView for 20 stocks, which needs a real Fyers login.
 
 ---
@@ -517,7 +521,7 @@ flowchart LR
 | Webhooks | Each alert and what happened to it |
 | Settings and health | Limits, accounts, data gaps, system status |
 
-Fundamental data (earnings, ratios) is not part of the broker features reviewed here, so it would need a separate provider. Analysis starts with price, volume, OI and volatility.
+Fundamental data (earnings, ratios) comes from Upstox or a file and is used by the scanner. See section 5.
 
 ---
 

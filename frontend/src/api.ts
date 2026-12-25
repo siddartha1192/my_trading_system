@@ -1172,13 +1172,14 @@ export interface Candle {
 }
 
 export type Timeframe = "3m" | "15m" | "30m" | "60m" | "day" | "week";
-export type Unit = "price" | "volume" | "rupees" | "number" | "yes/no";
+export type Unit = "price" | "volume" | "rupees" | "number" | "crore" | "yes/no";
 
 export interface Indicator {
   key: string;
   label: string;
   group: string;
   unit: Unit;
+  needs_company: boolean;
   params: {
     key: string;
     label: string;
@@ -1225,12 +1226,19 @@ export interface ScanDefinition {
   symbols: string[];
   early: boolean;
   rules: RuleGroup;
+  /** Matches with the highest value of this come first. */
+  best_first?: Operand | null;
 }
 
 export interface ScanCatalog {
   timeframes: Record<Timeframe, string>;
   indicators: Indicator[];
-  templates: { name: string; about: string; definition: ScanDefinition }[];
+  templates: {
+    name: string;
+    about: string;
+    needs_company: boolean;
+    definition: ScanDefinition;
+  }[];
 }
 
 export interface ScanDraft {
@@ -1258,6 +1266,26 @@ export interface ScanMatch {
   price: string | number;
   change: number | null;
   values: { rule: string; unit: Unit; left: number | null; right: number | null }[];
+  score: number | null;
+}
+
+export interface CompanyFigures {
+  connected: boolean;
+  problem: string | null;
+  shares: number;
+  checked: number;
+  found: number;
+  first_day: string | null;
+  file_day: string | null;
+  figures: { label: string; upstox: number; file: number }[];
+}
+
+export interface CompanyFileResult {
+  companies: number;
+  unknown: string[];
+  unknown_count: number;
+  used: string[];
+  ignored: string[];
 }
 
 export interface TryResult {
@@ -1880,6 +1908,11 @@ export const api = {
   scanRun: (id: number) => request<ScanRun>(`/scanner/runs/${id}`),
   alerts: () => request<Alert[]>("/alerts"),
   telegram: () => request<TelegramLink>("/alerts/telegram"),
+  companyFigures: () => request<CompanyFigures>("/fundamentals"),
+  saveUpstoxToken: (token: string) => send<void>("PUT", "/fundamentals/upstox", { token }),
+  disconnectUpstox: () => request<void>("/fundamentals/upstox", { method: "DELETE" }),
+  addCompanyFile: (text: string) =>
+    send<CompanyFileResult>("POST", "/fundamentals/file", { text }),
   saveTelegramBot: (token: string) => send<void>("PUT", "/alerts/telegram", { token }),
   linkTelegram: () => request<TelegramLink>("/alerts/telegram/link", { method: "POST" }),
   disconnectTelegram: () => request<void>("/alerts/telegram", { method: "DELETE" }),
