@@ -875,7 +875,8 @@ def _crypto_chain(desk_: Desk, underlying: Underlying, expiry: date) -> dict[str
 class _Interest(_Input):
     underlying: Underlying
     strategy: Annotated[
-        Literal["wall", "flow"], Field(description="wall: OI wall break. flow: OI flow")
+        Literal["wall", "flow", "rsi"],
+        Field(description="wall: OI wall break. flow: OI flow. rsi: OI puts minus calls, with RSI"),
     ] = "wall"
 
 

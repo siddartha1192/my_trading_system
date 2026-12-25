@@ -8,7 +8,8 @@ import pytest
 
 from trading.backtest.definition import Underlying
 from trading.oi.flow import Flow
-from trading.oi.pcr_rsi import _HELP, Reading, Rule, Trade, changed, read, strength, trade
+from trading.oi.gap import Reading, read, strength
+from trading.oi.pcr_rsi import _HELP, Rule, Trade, changed, trade
 
 RULE = Rule()
 TURN = 12 * 60 + 1  # the row at which the price and the writers start to move

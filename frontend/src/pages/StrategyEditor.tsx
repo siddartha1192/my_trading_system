@@ -7,6 +7,7 @@ import {
   type BacktestOptions,
   type BacktestPeriod,
   type BacktestRun,
+  type OiRsi,
   type OiSignal,
   type SavedStrategy,
   type StrategyDefinition,
@@ -277,15 +278,20 @@ function Editor({
                 value={draft.signal?.setup ?? "time"}
                 onChange={(event) => {
                   const setup = event.target.value;
+                  const usual =
+                    setup === "rsi" ? { strikes: 5, min_score: 80 } : { strikes: 6, min_score: 60 };
+                  const isOther = (setup === "rsi") !== (draft.signal?.setup === "rsi");
                   change({
                     signal:
                       setup === "time"
                         ? undefined
                         : {
                             ...(draft.signal ?? {
-                              until: "14:00", lookback: 15, strikes: 6, min_score: 60,
+                              until: "14:00", lookback: 15, ...usual,
                             }),
+                            ...(isOther ? usual : {}),
                             setup: setup as OiSignal["setup"],
+                            rsi: setup === "rsi" ? USUAL_RSI : undefined,
                           },
                   });
                 }}
@@ -293,6 +299,7 @@ function Editor({
                 <option value="time">At a fixed time</option>
                 <option value="wall">When a wall of open interest breaks</option>
                 <option value="flow">When open interest and price agree</option>
+                <option value="rsi">When puts minus calls and RSI agree</option>
               </select>
             </label>
             <label>
@@ -306,6 +313,7 @@ function Editor({
             </label>
             {draft.signal && (
               <SignalFields
+                key={draft.signal.setup} // the fields keep what was typed, so start them anew
                 signal={draft.signal}
                 onChange={(part) =>
                   change({ signal: { ...(draft.signal as OiSignal), ...part } })
@@ -554,6 +562,8 @@ function Progress({ saved }: { saved: SavedStrategy }) {
   );
 }
 
+const USUAL_RSI: OiRsi = { min_push_pct: 2, length: 14, start: 55, stretched: 75, fresh: 15 };
+
 function SignalFields({
   signal,
   onChange,
@@ -572,17 +582,20 @@ function SignalFields({
           onChange={(event) => onChange({ until: event.target.value })}
         />
       </label>
-      <label>
-        Score needed, 30 to 95
-        <NumberField
-          value={signal.min_score}
-          least={30}
-          most={95}
-          whole
-          required
-          onChange={(value) => onChange({ min_score: value ?? 60 })}
-        />
-      </label>
+      {/* With RSI, a score is high enough whenever all conditions hold. */}
+      {!signal.rsi && (
+        <label>
+          Score needed, 30 to 95
+          <NumberField
+            value={signal.min_score}
+            least={30}
+            most={95}
+            whole
+            required
+            onChange={(value) => onChange({ min_score: value ?? 60 })}
+          />
+        </label>
+      )}
       <label>
         Compare with this long ago
         <select
@@ -608,6 +621,75 @@ function SignalFields({
           required
           onChange={(value) => onChange({ strikes: value ?? 6 })}
         />
+      </label>
+      {signal.rsi && (
+        <RsiFields
+          rsi={signal.rsi}
+          onChange={(part) => onChange({ rsi: { ...(signal.rsi as OiRsi), ...part } })}
+        />
+      )}
+    </>
+  );
+}
+
+function RsiFields({ rsi, onChange }: { rsi: OiRsi; onChange: (part: Partial<OiRsi>) => void }) {
+  return (
+    <>
+      <label>
+        Change of puts minus calls needed, %
+        <NumberField
+          value={rsi.min_push_pct}
+          least={0.1}
+          most={50}
+          required
+          onChange={(value) => onChange({ min_push_pct: value ?? USUAL_RSI.min_push_pct })}
+        />
+      </label>
+      <label>
+        RSI length, in steps of 3 minutes
+        <NumberField
+          value={rsi.length}
+          least={2}
+          most={50}
+          whole
+          required
+          onChange={(value) => onChange({ length: value ?? USUAL_RSI.length })}
+        />
+      </label>
+      <label>
+        Call when RSI crosses above (put: below {100 - rsi.start})
+        <NumberField
+          value={rsi.start}
+          least={51}
+          most={90}
+          required
+          onChange={(value) => onChange({ start: value ?? USUAL_RSI.start })}
+        />
+      </label>
+      <label>
+        No call when RSI is above (put: below {100 - rsi.stretched})
+        <NumberField
+          value={rsi.stretched}
+          least={Math.min(rsi.start + 1, 100)}
+          most={100}
+          required
+          onChange={(value) => onChange({ stretched: value ?? USUAL_RSI.stretched })}
+        />
+      </label>
+      <label>
+        RSI crossed at most this long ago
+        <select
+          value={rsi.fresh}
+          onChange={(event) => onChange({ fresh: Number(event.target.value) })}
+        >
+          {[...new Set([3, 6, 9, 15, 30, 45, 60, rsi.fresh])]
+            .sort((a, b) => a - b)
+            .map((minutes) => (
+              <option key={minutes} value={minutes}>
+                {minutes} minutes
+              </option>
+            ))}
+        </select>
       </label>
     </>
   );

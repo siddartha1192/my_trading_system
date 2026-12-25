@@ -172,7 +172,7 @@ Open **Open interest** and choose an index. BTC and ETH work without a login. In
 - **The signal** says Wait, or Setup to buy a call or a put. Each condition is listed with its figure. Move the time, or choose a past day, to see what it said then and what the option did next.
 - **The trade** shows the option, stop, target and how many lots fit the loss you allow. **Paper order** opens the ticket filled in. Nothing is sent until you place it.
 - **Tell me when it comes** sends an alert, also to Telegram if it is connected. At most one a day for each index, and it never places an order.
-- **Test it, or let it trade by itself** opens the strategy. There are three: "OI wall break", the same as a spread, and "OI flow". You can change them or add the signal to a strategy of your own.
+- **Test it, or let it trade by itself** opens the strategy. There are four: "OI wall break", the same as a spread, "OI flow", and "OI puts minus calls, with RSI". You can change them or add the signal to a strategy of your own.
 - **Ask what speaks against it** sends that question to the co-pilot.
 - **Your monthly goal** works out what a sum such as ₹20,000 a month would take, from your own test: the size, the capital and the bad months.
 

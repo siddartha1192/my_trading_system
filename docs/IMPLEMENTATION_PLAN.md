@@ -366,6 +366,8 @@ One rule reads open interest, in `backend/trading/oi/signal.py`. The page, the a
 | Risk | Stop at 25% of the premium, trailing, and target at 60%. The size comes from your limit for one trade |
 | Strategies | "OI wall break", "OI wall break, spread" and "OI flow", under **Backtests** |
 
+A fourth, "OI puts minus calls, with RSI", has conditions of its own, in `backend/trading/oi/gap.py`. It buys a call when puts minus calls within 5 strikes of the money grew by 2% of their open interest in 15 minutes, is up since the open, and RSI(14) on 3-minute prices has just crossed above 55 but not 75. A put is the mirror image. Every value can be changed in the strategy editor. The stop is 25% and the target 60%, without a trail.
+
 - **No looking ahead.** Each moment is worked out from what was known then. A test changes later figures and checks that no earlier signal moves.
 - **Missing figures mean no trade.** Old open interest stops the signal instead of being used again.
 - **Put-call ratio, max pain and gamma exposure are shown and not used,** because nothing we found shows that they help.

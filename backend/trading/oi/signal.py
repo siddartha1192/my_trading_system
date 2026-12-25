@@ -11,6 +11,8 @@ the moment in which a bought option can gain more than time takes from it.
 What the idea takes for granted: that a rise in open interest means somebody is selling the
 option. Every rise has a buyer too, so this is a habit of the market and not a fact. For that
 reason nothing counts unless the price itself agrees.
+
+The "rsi" setup is another idea with conditions of its own, which are in `trading/oi/gap.py`.
 """
 
 from dataclasses import dataclass
@@ -18,11 +20,13 @@ from typing import Any, Literal
 
 import numpy as np
 
-from trading.backtest.definition import OiSignal
+from trading.backtest.definition import OiRsi, OiSignal
+from trading.oi import gap
 from trading.oi.flow import STEP, Flow, heaviest
 
 type Direction = Literal["up", "down"]
 
+GAP, GAP_TODAY, RSI = 40, 20, 40  # points of the "rsi" setup. A trade has 80 or more.
 FLOW, TODAY, WALL, PRICE = 35, 20, 20, 25  # points, 100 together
 _BUSY_NOW, _BUSY_TODAY = 0.02, 0.10  # changes this large, as a share of all, count in full
 _CROSSED_ONLY = 8  # points for a wall that broke while its writers stayed
@@ -74,6 +78,8 @@ class Reading:
 
 def read(flow: Flow, row: int, rule: OiSignal) -> Reading | None:
     """What one moment says, or None if too little was known."""
+    if rule.rsi is not None:
+        return _with_rsi(flow, row, rule, rule.rsi)
     minute = int(flow.minutes[row])
     then = flow.row_at(minute - rule.lookback)
     if then is None or minute - int(flow.minutes[then]) > rule.lookback + 2 * STEP:
@@ -179,6 +185,100 @@ def read(flow: Flow, row: int, rule: OiSignal) -> Reading | None:
         next_wall=_strike(flow, following),
         straddle=straddle,
         move=move,
+    )
+
+
+def _with_rsi(flow: Flow, row: int, rule: OiSignal, asked: OiRsi) -> Reading | None:
+    values = gap.Values(
+        lookback=rule.lookback,
+        strikes=rule.strikes,
+        min_push=asked.min_push_pct / 100,
+        rsi_length=asked.length,
+        rsi_start=asked.start,
+        rsi_stretched=asked.stretched,
+        fresh=asked.fresh // STEP,
+    )
+    found = gap.read(flow, row, values, gap.strength(flow, values))
+    if found is None:
+        return None
+
+    def share(value: float) -> float:
+        return float(np.clip(value, -1, 1))
+
+    parts = (
+        Part(
+            "gap",
+            f"Puts minus calls, last {rule.lookback} minutes",
+            GAP * share(found.push / values.min_push),
+            GAP,
+            _told(found.call_change, found.put_change),
+        ),
+        Part(
+            "gap_today",
+            "Puts minus calls since the open",
+            GAP_TODAY * share(found.gap_today / values.min_push),
+            GAP_TODAY,
+            f"Changed by {found.gap_today:+.1%} of the open interest near the money",
+        ),
+        Part(
+            "rsi",
+            "RSI",
+            RSI * share((found.rsi - 50) / (values.rsi_start - 50)),
+            RSI,
+            f"It is {found.rsi:.0f}",
+        ),
+    )
+    score = round(sum(part.points for part in parts))
+    sign = -1 if score < 0 else 1
+    met = found.up if sign > 0 else found.down
+    level, limit = (50 + sign * (value - 50) for value in (values.rsi_start, values.rsi_stretched))
+    beyond, side = ("above", "Puts") if sign > 0 else ("below", "Calls")
+    gates = (
+        Gate(
+            "score",
+            f"Score of {rule.min_score} or more",
+            abs(score) >= rule.min_score,
+            f"It is {abs(score)}",
+        ),
+        Gate(
+            "gap",
+            f"{side} gain by {asked.min_push_pct:g}% or more",
+            met.pushed,
+            f"Puts minus calls changed by {found.push:+.1%} in {rule.lookback} minutes",
+        ),
+        Gate("gap_today", "The day agrees", met.day_agrees, parts[1].text),
+        Gate(
+            "rsi",
+            f"RSI has just gone {beyond} {level:g}",
+            met.crossed,
+            f"It is {found.rsi:.0f}, and has to have crossed within {asked.fresh} minutes",
+        ),
+        Gate("stretched", f"RSI is not {beyond} {limit:g}", met.not_stretched, parts[2].text),
+    )
+    # The walls and the usual move are shown with it, and decide nothing here.
+    middle = flow.at_the_money(row)
+    window = np.arange(max(middle - rule.strikes, 0), middle + rule.strikes + 1)
+    window = window[window < len(flow.strikes)]
+    ahead = window[(flow.strikes[window] - found.spot) * sign > 0]
+    straddle, (left_today, left) = _straddle(flow, row, middle), flow.left(row)
+    direction: Direction | None = "up" if score > 0 else "down" if score < 0 else None
+    return Reading(
+        row=row,
+        minute=found.minute,
+        spot=found.spot,
+        score=score,
+        direction=direction,
+        fires=direction is not None and all(gate.ok for gate in gates),
+        parts=parts,
+        gates=gates,
+        at_the_money=float(flow.strikes[middle]),
+        call_wall=_strike(flow, heaviest(flow.strikes, flow.calls[row], window)),
+        put_wall=_strike(flow, heaviest(flow.strikes, flow.puts[row], window)),
+        next_wall=_strike(
+            flow, heaviest(flow.strikes, (flow.calls if sign > 0 else flow.puts)[row], ahead)
+        ),
+        straddle=straddle,
+        move=straddle / _STRADDLE * float(np.sqrt(left_today / left)) if straddle else None,
     )
 
 

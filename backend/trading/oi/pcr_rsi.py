@@ -1,21 +1,7 @@
-"""Buy an option when open interest shifts to one side and RSI starts moving the same way.
+"""The puts minus calls strategy on past days, from the command line and without a database.
 
-The idea. Take the strikes around the money and subtract the open interest of the calls from
-that of the puts. This is the gap.
-
-- The gap grows when puts are written faster than calls, or call writers leave. Writers then
-  expect the price to hold or rise, so this speaks for a call.
-- The gap shrinks when calls are written faster than puts, or put writers leave. This speaks
-  for a put.
-
-A bought option loses to time every minute, so agreeing writers are not enough. The trade waits
-until RSI of the underlying has just crossed out of its middle, which says that the price has
-started to move, and it is skipped if RSI is already stretched.
-
-What it takes for granted: that a rise in open interest means somebody is selling the option.
-Every contract has a buyer too, so this is a habit of the market and not a fact.
-
-This is an experiment. It only reads and calculates, and nothing that places orders uses it.
+`trading/oi/gap.py` decides when to enter, here as in the app. This also leaves when RSI or the
+writers turn around, which the app's strategies do not, so the results differ.
 
     uv run python -m trading.oi.pcr_rsi BTC 2026-12-01 2026-12-20
     uv run python -m trading.oi.pcr_rsi BTC 2026-12-01 2026-12-20 --stop 0.3 --rsi-start 60
@@ -26,7 +12,6 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, fields, replace
 from datetime import date, time
-from typing import Literal
 
 import httpx
 import numpy as np
@@ -36,28 +21,20 @@ from trading.backtest.history import DayPrices, each_day, interest_symbol
 from trading.backtest.sources import DeltaSource
 from trading.backtest.terms import delta_option_charges, india_option_charges, lot_size
 from trading.core.db import get_engine
-from trading.indicators.core import rsi
 from trading.instruments.models import Market
 from trading.oi import flow as flows
 from trading.oi.book import _reached
-from trading.oi.flow import STEP, Floats, Flow
+from trading.oi.flow import Floats, Flow
+from trading.oi.gap import Direction, Values, read, strength
 from trading.simulator.tape import Recordings
 
-type Direction = Literal["up", "down"]
 type Fee = Callable[[str, float, float], float]  # side, premium and spot, for one unit
 
 _DELTA_RATE, _DELTA_CAP = 0.0001, 0.035  # used only if the contract does not state its own
 
 
 @dataclass(frozen=True, slots=True)
-class Rule:
-    lookback: int = 15  # minutes over which the change is measured
-    strikes: int = 5  # on each side of the money
-    min_push: float = 0.02  # change of the gap, as a share of all open interest looked at
-    rsi_length: int = 14  # rows of 3 minutes
-    rsi_start: float = 55.0  # a call needs RSI to cross above this, a put below 100 minus this
-    rsi_stretched: float = 75.0  # and not beyond this, or 100 minus this
-    fresh: int = 5  # rows within which RSI must have crossed
+class Rule(Values):
     start: int = 10 * 60  # minutes since midnight in India
     until: int = 14 * 60
     exit_at: int = 15 * 60 + 15
@@ -86,19 +63,6 @@ CRYPTO = Rule(start=9 * 60 + 30, until=15 * 60, exit_at=17 * 60)
 
 
 @dataclass(frozen=True, slots=True)
-class Reading:
-    minute: int
-    spot: float
-    put_change: float
-    call_change: float
-    gap: float  # puts minus calls, as a share of both. Above zero means more puts.
-    gap_today: float  # its change since the first row of the day, in the same strikes
-    push: float  # its change within the lookback
-    rsi: float
-    direction: Direction | None  # None: no trade
-
-
-@dataclass(frozen=True, slots=True)
 class Trade:
     day: date
     direction: Direction
@@ -114,73 +78,6 @@ class Trade:
     def result(self) -> float:
         """Profit or loss after costs, as a share of the premium paid."""
         return (self.got - self.paid - self.fees) / self.paid
-
-
-def strength(flow: Flow, rule: Rule) -> Floats:
-    """RSI of the underlying. It starts new each day, so the first rows have none."""
-    return rsi(flow.spot, rule.rsi_length)
-
-
-def read(flow: Flow, row: int, rule: Rule, power: Floats) -> Reading | None:
-    """What one moment says, or None if too little was known. `power` is from `strength`."""
-    minute = int(flow.minutes[row])
-    then = flow.row_at(minute - rule.lookback)
-    if then is None or minute - int(flow.minutes[then]) > rule.lookback + 2 * STEP:
-        return None
-    if row < rule.fresh or not np.isfinite(power[row - rule.fresh]):
-        return None
-    # The strikes are chosen by the price now, and the same ones are compared with earlier.
-    # Otherwise a moving price alone would look like a change in open interest.
-    middle = flow.at_the_money(row)
-    window = np.arange(max(middle - rule.strikes, 0), middle + rule.strikes + 1)
-    window = window[window < len(flow.strikes)]
-    window = window[
-        np.isfinite(
-            flow.calls[row, window]
-            + flow.puts[row, window]
-            + flow.calls[then, window]
-            + flow.puts[then, window]
-        )
-    ]
-    before = float((flow.calls[then, window] + flow.puts[then, window]).sum())
-    calls, puts = float(flow.calls[row, window].sum()), float(flow.puts[row, window].sum())
-    if len(window) < rule.strikes or before <= 0 or calls + puts <= 0:
-        return None
-    call_change = calls - float(flow.calls[then, window].sum())
-    put_change = puts - float(flow.puts[then, window].sum())
-    push = (put_change - call_change) / before
-    today = float(
-        np.nansum(
-            (flow.puts[row, window] - flow.puts[0, window])
-            - (flow.calls[row, window] - flow.calls[0, window])
-        )
-    )
-
-    now, recent = float(power[row]), power[row - rule.fresh : row]
-    direction: Direction | None = None
-    if (
-        push >= rule.min_push
-        and today > 0
-        and recent.min() <= rule.rsi_start < now < rule.rsi_stretched
-    ):
-        direction = "up"
-    elif (
-        push <= -rule.min_push
-        and today < 0
-        and recent.max() >= 100 - rule.rsi_start > now > 100 - rule.rsi_stretched
-    ):
-        direction = "down"
-    return Reading(
-        minute=minute,
-        spot=float(flow.spot[row]),
-        put_change=put_change,
-        call_change=call_change,
-        gap=(puts - calls) / (puts + calls),
-        gap_today=today / (puts + calls),
-        push=push,
-        rsi=now,
-        direction=direction,
-    )
 
 
 def trade(flow: Flow, rule: Rule, fee: Fee) -> Trade | None:

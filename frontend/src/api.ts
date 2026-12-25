@@ -83,11 +83,20 @@ export interface StrategyDefinition {
 
 /** When open interest says that an option is worth buying */
 export interface OiSignal {
-  setup: "wall" | "flow";
+  setup: "wall" | "flow" | "rsi";
   until: string;
   lookback: number; // minutes
   strikes: number; // on each side of the money
   min_score: number;
+  rsi?: OiRsi; // only for the setup "rsi", which needs it
+}
+
+export interface OiRsi {
+  min_push_pct: number; // change of puts minus calls, in % of open interest
+  length: number; // steps of 3 minutes
+  start: number; // a call needs RSI above this, a put below 100 minus this
+  stretched: number;
+  fresh: number; // minutes since RSI crossed
 }
 
 export interface OiRule {
