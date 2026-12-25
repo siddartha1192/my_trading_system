@@ -445,6 +445,8 @@ Stops held only in our memory die with the server. So Indian positions also get 
 
 **Built:** a stop-loss order at the broker for trades placed by hand in which every leg is bought (`orders/stops.py`). Delta's heartbeat is switched off while one waits, because it would cancel that order too when the server dies. Spreads, strategies and alerts still rely on the stop that this system watches.
 
+**Built:** intraday trades (`orders/intraday.py`). The choice belongs to the trade, so its entry, exit and stop order all use the same product. They are closed five minutes before the broker does it, and nothing is sent for them after the broker's time or once the broker no longer shows them as intraday.
+
 ---
 
 ## 8. AI co-pilot

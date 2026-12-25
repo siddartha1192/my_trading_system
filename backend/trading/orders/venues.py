@@ -351,7 +351,7 @@ def india_charges(
     """Brokerage and taxes on one order. The brokerage is that of Fyers, unless given.
 
     From https://fyers.in/charges-list on 22 December 2026, and the same at the other
-    brokers. Shares are charged as delivery, the dearer of the two rates.
+    brokers.
     """
     bse = contract.exchange in ("BSE", "BFO")
     percent = value / 100
@@ -370,8 +370,12 @@ def india_charges(
     else:
         exchange = percent * (Decimal("0.00375") if bse else Decimal("0.0030699"))
         clearing = Decimal(0)
-        tax = percent * Decimal("0.1")
-        stamp = Decimal("0.015")
+        if contract.is_intraday:
+            tax = percent * Decimal("0.025") if side == "sell" else Decimal(0)
+            stamp = Decimal("0.003")
+        else:
+            tax = percent * Decimal("0.1")
+            stamp = Decimal("0.015")
     sebi = percent * Decimal("0.0001")
     duty = percent * stamp if side == "buy" else Decimal(0)
     total = (brokerage + exchange + clearing + sebi) * _GST + tax + duty
@@ -381,7 +385,8 @@ def india_charges(
 def fyers_brokerage(contract: Contract, value: Decimal) -> Decimal:
     if contract.is_option:
         return Decimal(20)
-    percent = Decimal("0.03") if contract.kind == Kind.FUTURE else Decimal("0.3")
+    is_delivery = contract.kind == Kind.EQUITY and not contract.is_intraday
+    percent = Decimal("0.3") if is_delivery else Decimal("0.03")
     return min(Decimal(20), value / 100 * percent)
 
 

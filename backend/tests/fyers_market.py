@@ -148,6 +148,9 @@ class FyersExchange:
         crosses = limit >= price if body["side"] == 1 else limit <= price
         number = str(26122200000000 + len(self.orders))
         crosses = crosses and not body["stopPrice"]
+        if body["symbol"].endswith("-EQ") and body["productType"] == "CNC" and body["side"] < 0:
+            held = self.shares.get(body["symbol"], 0) + self._net(body["symbol"], "CNC")
+            assert body["qty"] <= held, "delivery shares are sold that are not there"
         status = 2 if crosses else 6 if body["validity"] == "DAY" else 1
         if event == "rejected later":
             status = 5
@@ -182,23 +185,43 @@ class FyersExchange:
             if order["triggered"] and price >= order["limit"]:
                 order |= {"status": 2, "filledQty": order["qty"], "tradedPrice": price}
 
-    def sell_by_hand(self, symbol: str, quantity: int) -> None:
+    def _net(self, symbol: str, product: str) -> int:
+        return sum(
+            order["filledQty"] * order["side"]
+            for order in self.orders
+            if order["symbol"] == symbol and order.get("productType") == product
+        )
+
+    def square_off(self) -> None:
+        """Fyers closes what is held as intraday, and cancels its orders."""
+        for order in self.orders:
+            if order["status"] == 6 and order.get("productType") == "INTRADAY":
+                order["status"] = 1
+        for symbol in {order["symbol"] for order in self.orders}:
+            if quantity := self._net(symbol, "INTRADAY"):
+                self.trade_by_hand(symbol, -quantity, "INTRADAY")
+
+    def sell_by_hand(self, symbol: str, quantity: int, product: str = "CNC") -> None:
         """The user sells in the Fyers app."""
+        self.trade_by_hand(symbol, -quantity, product)
+        if symbol in self.shares and product == "CNC":
+            self.shares[symbol] -= quantity
+
+    def trade_by_hand(self, symbol: str, quantity: int, product: str) -> None:
         self.orders.append(
             {
                 "id": str(9_000 + len(self.orders)),
                 "symbol": symbol,
-                "side": -1,
+                "side": 1 if quantity > 0 else -1,
                 "status": 2,
-                "qty": quantity,
-                "filledQty": quantity,
+                "qty": abs(quantity),
+                "filledQty": abs(quantity),
                 "tradedPrice": self.prices[symbol],
                 "orderTag": "",
+                "productType": product,
                 "at": self._clock(),
             }
         )
-        if symbol in self.shares:
-            self.shares[symbol] -= quantity
 
     def next_day(self) -> None:
         """Orders end. Shares bought become holdings, and contracts are carried over."""
@@ -221,24 +244,27 @@ class FyersExchange:
                 "tradePrice": order["tradedPrice"],
                 "orderDateTime": f"{order['at'].astimezone(IST):%d-%b-%Y %H:%M:%S}",
                 "segment": 10 if order["symbol"].endswith("-EQ") else 11,
+                "productType": order.get("productType"),
             }
             for order in self.orders
             if order["filledQty"] and "at" in order
         ]
 
     def _positions(self) -> list[dict[str, Any]]:
-        total = dict(self.carried)
+        total = {(symbol, "MARGIN"): quantity for symbol, quantity in self.carried.items()}
         for order in self.orders:
             change = order["filledQty"] * order["side"]
-            total[order["symbol"]] = total.get(order["symbol"], 0) + change
+            key = (order["symbol"], order.get("productType") or "MARGIN")
+            total[key] = total.get(key, 0) + change
         return [
             {
                 "symbol": symbol,
                 "netQty": quantity,
                 "netAvg": self.prices[symbol],
                 "segment": 10 if symbol.endswith("-EQ") else 11,
+                "productType": product,
             }
-            for symbol, quantity in total.items()
+            for (symbol, product), quantity in total.items()
         ]
 
     @property

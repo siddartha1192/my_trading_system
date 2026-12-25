@@ -226,23 +226,25 @@ class FyersLive:
         """Open futures and options, and every share in the account."""
         held: dict[str, Holding] = {}
 
-        def add(symbol: str, quantity: Decimal, price: Decimal) -> None:
-            before = held.get(symbol)
-            total = quantity + (before.quantity if before else 0)
-            if total:
-                held[symbol] = Holding(total, before.price if before else price)
-            else:
-                held.pop(symbol, None)
+        def add(symbol: str, quantity: Decimal, price: Decimal, intraday: Decimal) -> None:
+            before = held.get(symbol) or Holding(Decimal(0), price, Decimal(0))
+            held[symbol] = Holding(
+                before.quantity + quantity,
+                before.price,
+                (before.intraday or Decimal(0)) + intraday,
+            )
 
         for row in self.ask("GET", "/positions").get("netPositions") or []:
             quantity = Decimal(int(row.get("netQty") or 0))
+            intraday = quantity if row.get("productType") == "INTRADAY" else Decimal(0)
             # Shares sold today are already missing from the holdings below.
             if quantity > 0 or (quantity and row.get("segment") != _SHARES):
-                add(row["symbol"], quantity, Decimal(str(row.get("netAvg") or 0)))
+                add(row["symbol"], quantity, Decimal(str(row.get("netAvg") or 0)), intraday)
         for row in self.ask("GET", "/holdings").get("holdings") or []:
             quantity = Decimal(int(row.get("remainingQuantity") or 0))
             if quantity > 0:
-                add(row["symbol"], quantity, Decimal(str(row.get("costPrice") or 0)))
+                price = Decimal(str(row.get("costPrice") or 0))
+                add(row["symbol"], quantity, price, Decimal(0))
         return held
 
     def fills(self, since: datetime) -> list[OutsideFill]:
@@ -264,6 +266,7 @@ class FyersLive:
                     at=at,
                     kind="normal",
                     is_share=row.get("segment") == _SHARES,
+                    is_intraday=row.get("productType") == "INTRADAY",
                 )
             )
         return fills
@@ -313,7 +316,9 @@ class FyersAccountVenue(FyersVenue):
 
 
 def _product(contract: Contract) -> str:
-    """Kept overnight if need be: our own rules decide when to close, not the broker's clock."""
+    if contract.is_intraday:
+        return "INTRADAY"
+    # Kept overnight if need be: our own rules decide when to close, not the broker's clock.
     return "CNC" if contract.kind == Kind.EQUITY else "MARGIN"
 
 

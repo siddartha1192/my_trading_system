@@ -136,6 +136,31 @@ Then choose **New order**, add up to 8 contracts and press **Check order**. It s
 
 **Orders** shows each step of every order with its time.
 
+### Intraday or delivery
+
+For Indian accounts, **New order** asks how long to hold the trade. **Accounts and limits** sets what it starts with.
+
+| | Delivery | Intraday |
+|---|---|---|
+| Sent as | Delivery (CNC), or carry-forward for futures and options (NRML, MARGIN) | Intraday (MIS, INTRADAY) |
+| Ends | When you close it | On the same day, by itself |
+| Margin for shares | The full value | From 20% of the value. The broker decides per share |
+| Tax when shares are sold | 0.1%, and the same when buying | 0.025%, nothing when buying |
+
+| | This system closes at | The broker closes at |
+|---|---|---|
+| Fyers | 15:15 | [15:20](https://fyers.in/whats-new/revised-intraday-square-off-timings) |
+| Zerodha | 15:20 shares, 15:21 futures and options | [15:25 and 15:26](https://zerodha.com/z-connect/general/changes-to-closing-auction-session-cas) |
+| Kotak Neo | 15:00 shares, 15:20 futures and options | [15:05 and 15:25](https://www.kotakneo.com/support/what-are-the-auto-square-off-timings-for-open-intraday-positions/) |
+| Paper | 15:15 | |
+
+- **The five minutes** save the fee of about ₹59 per order that Fyers and Zerodha charge for closing it themselves. Fast markets can move those times, and they are written down in `backend/trading/orders/intraday.py`.
+- **From the broker's time on, nothing more is sent** for an intraday trade, even if you press **Close trade**. The broker has closed it, and a second sale would open a new position or sell your own shares. The broker's sale is recorded when it shows up.
+- **If this system was off until the next day,** the trade is recorded as closed at the last price it saw, and you get an alert to compare it with the contract note.
+- **Do not turn an intraday trade into a delivery in the broker's app.** This system then stops sending orders for it, withdraws its stop order, and you must close it at the broker.
+- It applies to **New order** only. Strategies and TradingView alerts trade as delivery or carry-forward. A draft of the co-pilot opens in **New order**, where you choose.
+- Shares still cannot be sold before they are bought.
+
 ### Stop-loss orders at the broker
 
 Tick **Also place a stop-loss order at the broker** in **New order**, and give a percentage below the buying price or an exact price. To have it ticked for every order, set a percentage for the account under **Accounts and limits**.
@@ -386,8 +411,9 @@ deploy/check-sandbox.sh
 
 - Margin for Indian trades is an estimate, and paper trades on Indian options settle at the average of the index from 15:00 to 15:30, which can differ a little from the official price.
 - Paper orders fill at the price on offer, but real orders also move the market and wait in line, so real results will be somewhat worse.
-- Live and paper trades in shares are charged as delivery trades, even when sold the same day. Tests in the strategy lab use the cheaper same-day charges for those.
-- Shares cannot be sold short for a day (intraday margin orders). Use the future.
+- Live and paper trades in shares are charged as delivery trades, even when sold the same day, unless you chose intraday. Tests in the strategy lab use the cheaper same-day charges for those.
+- Shares cannot be sold short for a day. Use the future.
+- Intraday trades have been tested against stand-ins that follow the brokers' documentation, not yet with real orders. Kotak's documentation does not say whether its positions show the intraday product. If they do not, turning such a trade into a delivery there is not noticed.
 - Fyers does not report its charges per order, so they are calculated from its published rates.
 - Zerodha and Kotak are used for orders only. Charts, backtests and signals use prices from Fyers or Delta.
 - Entries of a lab strategy that wait at a price (`long_at`, `short_at`) are watched by this system every few seconds and then sent as an order. They do not wait at the exchange, so live fills can be worse than in a test, which fills them at their price, and a touch of a second or two can be missed. You get an alert when that happens.

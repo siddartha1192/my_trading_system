@@ -1,6 +1,6 @@
 from collections import defaultdict
 from collections.abc import Iterator, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 from typing import Annotated, Literal, Self
 
@@ -24,7 +24,7 @@ from trading.core.audit import record
 from trading.core.crypto import encrypt
 from trading.core.db import get_engine
 from trading.instruments.models import Instrument, Market
-from trading.orders import contracts, risk, stops
+from trading.orders import contracts, intraday, risk, stops
 from trading.orders.broker import BrokerDown, NoPrice, Venue
 from trading.orders.ledger import summarise, unrealised
 from trading.orders.models import (
@@ -32,6 +32,7 @@ from trading.orders.models import (
     LIVE_KINDS,
     LIVE_ORDERS,
     LOGIN_KINDS,
+    OUTSIDE,
     Account,
     AccountKind,
     AccountProblem,
@@ -91,6 +92,7 @@ class LimitsOut(BaseModel):
     allow_naked_options: bool
     max_lots: int | None
     stop_order_pct: Decimal | None
+    prefers_intraday: bool
 
 
 Share = Annotated[Decimal, Field(gt=0, le=100, decimal_places=3)]
@@ -108,6 +110,7 @@ class LimitsIn(BaseModel):
     allow_naked_options: bool
     max_lots: Annotated[int, Field(ge=1, le=10_000)] | None = None
     stop_order_pct: Annotated[Decimal, Field(gt=0, lt=100, decimal_places=3)] | None = None
+    prefers_intraday: bool = False
 
 
 class ProblemOut(BaseModel):
@@ -337,6 +340,7 @@ class OrderIn(BaseModel):
     stop_loss: Money | None = None
     # Placed at the broker as a separate order, once what is bought has been bought.
     stop_order: StopOrderIn | None = None
+    is_intraday: bool = False
     on_incomplete: Literal["unwind", "keep"] = "unwind"
     # Only limit orders use this. Others are dropped if they cannot start within a minute.
     valid_minutes: Annotated[int, Field(ge=1, le=1440)] = 1
@@ -386,6 +390,7 @@ def _entry(body: OrderIn) -> EntryRequest:
         on_incomplete=body.on_incomplete,
         stop_order_pct=body.stop_order.percent if body.stop_order else None,
         stop_order_price=body.stop_order.price if body.stop_order else None,
+        is_intraday=body.is_intraday,
         valid_for=timedelta(
             minutes=body.valid_minutes if body.legs[0].limit_price is not None else 1
         ),
@@ -640,6 +645,9 @@ class TradeOut(BaseModel):
     stop_loss: Decimal | None
     stop_order_on: bool
     can_have_stop_order: bool
+    is_intraday: bool
+    # When this system closes it by itself, in India's time.
+    closes_at: time | None
     risk: Decimal | None
     margin: Decimal
     opened_at: datetime
@@ -682,6 +690,7 @@ def trades(
         positions[position.trade_id].append((position, key))
     by_hand = _placed_by_hand(db, ids)
     protection = {} if closed else _stop_orders(db, rows, positions)
+    closing_times = {} if closed else _closing_times(db, rows, positions)
     return [
         _trade_out(
             trade,
@@ -689,9 +698,26 @@ def trades(
             is_closing=trade.id in closing,
             by_hand=trade.id in by_hand,
             protection=protection,
+            closes_at=closing_times.get(trade.id),
         )
         for trade in rows
     ]
+
+
+def _closing_times(
+    db: Session, trades: Sequence[Trade], positions: dict[int, list[tuple[Position, str]]]
+) -> dict[int, time]:
+    """When each intraday trade is closed by this system. Those made outside it are not."""
+    found = {}
+    now = datetime.now(UTC)
+    for trade in trades:
+        if trade.is_intraday and trade.strategy != OUTSIDE:
+            held = [row.instrument_id for row, _ in positions[trade.id] if row.quantity]
+            kind = db.get_one(Account, trade.account_id).kind
+            closes_at = intraday.closes_at(kind, contracts.load(db, held, now).values())
+            if closes_at is not None:
+                found[trade.id] = closes_at
+    return found
 
 
 def _placed_by_hand(db: Session, ids: Sequence[int]) -> set[int]:
@@ -767,6 +793,7 @@ def _trade_out(
     is_closing: bool,
     by_hand: bool,
     protection: dict[tuple[int, int], StopOrderOut],
+    closes_at: time | None,
 ) -> TradeOut:
     fees = sum((position.fees for position, _ in held), Decimal(0))
     gains = {
@@ -782,6 +809,8 @@ def _trade_out(
         can_have_stop_order=by_hand
         and any(position.quantity > 0 for position, _ in held)
         and not any(position.quantity < 0 for position, _ in held),
+        is_intraday=trade.is_intraday,
+        closes_at=closes_at,
         risk=trade.risk,
         margin=trade.margin,
         opened_at=trade.opened_at,

@@ -48,6 +48,8 @@ class Contract:
     trading_session: str | None
     blocked: str | None
     max_order: Decimal | None = None
+    # How it is traded, not what it is: as intraday, which has its own margin and charges.
+    is_intraday: bool = False
 
     @property
     def is_option(self) -> bool:

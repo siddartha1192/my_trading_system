@@ -171,6 +171,8 @@ function Ticket({ account, start }: { account: Account; start: Start | undefined
   const [protect, setProtect] = useState(suggestedStop !== null);
   const [stopKind, setStopKind] = useState<"percent" | "price">("percent");
   const [stopAt, setStopAt] = useState(trimNumber(suggestedStop ?? "10"));
+  const indian = account.market === "india";
+  const [intraday, setIntraday] = useState(indian && account.limits.prefers_intraday);
   const [keep, setKeep] = useState(false);
   const [minutes, setMinutes] = useState("60");
   const money = account.currency;
@@ -199,6 +201,7 @@ function Ticket({ account, start }: { account: Account; start: Start | undefined
     })),
     stop_loss: stop || null,
     stop_order: !hasStopOrder ? null : byPrice ? { price: stopAt } : { percent: stopAt },
+    is_intraday: indian && intraday,
     on_incomplete: keep ? "keep" : "unwind",
     valid_minutes: Number(minutes) || 60,
   };
@@ -297,6 +300,18 @@ function Ticket({ account, start }: { account: Account; start: Start | undefined
       {legs.length > 0 && (
         <>
           <div className="fields" style={{ margin: 0 }}>
+            {indian && (
+              <label>
+                How long to hold it
+                <select
+                  value={intraday ? "intraday" : "delivery"}
+                  onChange={(event) => setIntraday(event.target.value === "intraday")}
+                >
+                  <option value="delivery">Delivery: can be kept overnight</option>
+                  <option value="intraday">Intraday: closed today</option>
+                </select>
+              </label>
+            )}
             <label>
               Stop loss for the whole trade ({money})
               <input
@@ -388,8 +403,8 @@ function Ticket({ account, start }: { account: Account; start: Start | undefined
                   )}
                 </div>
                 <p className="muted small">
-                  It is cancelled by itself when you close the trade, and placed again each morning
-                  while you hold it.
+                  It is cancelled by itself when you close the trade
+                  {intraday ? "." : ", and placed again each morning while you hold it."}
                 </p>
               </>
             )}

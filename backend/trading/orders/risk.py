@@ -12,8 +12,9 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from trading.core.config import IST
 from trading.instruments.models import Kind, Market
-from trading.orders import contracts
+from trading.orders import contracts, intraday
 from trading.orders.broker import Book, BrokerDown, NoPrice, Terms, Venue
 from trading.orders.contracts import INDICES, Contract
 from trading.orders.ledger import Figures, summarise
@@ -34,6 +35,8 @@ MAX_BOOK_AGE = timedelta(seconds=30)
 _WIDE_SPREAD_PCT = Decimal(10)
 # Rough shares of contract value to set aside where a loss has no fixed limit. Real brokers
 # work this out in more detail, and their own figure is used once orders go to them.
+# The least that SEBI allows for intraday shares. Brokers ask for more on some of them.
+_INTRADAY_SHARES = Decimal("0.20")
 MARGIN_RATES = {"crypto": Decimal("0.10"), "index": Decimal("0.15"), "share": Decimal("0.25")}
 
 
@@ -92,7 +95,12 @@ def assess(
             result.add("Price", False, f"{contract.key}: {exc}")
             continue
         # A testnet can use other sizes than the live exchange our contract list describes.
-        contract = replace(contract, tick=terms.tick, multiplier=terms.multiplier)
+        contract = replace(
+            contract,
+            tick=terms.tick,
+            multiplier=terms.multiplier,
+            is_intraday=request.is_intraday,
+        )
         signed = wanted.quantity if wanted.side == "buy" else -wanted.quantity
         _check_leg(session, account, contract, terms, signed, limits, result)
         if contract.is_near_delivery(now):
@@ -104,6 +112,8 @@ def assess(
         if price is not None:
             result.prices[contract.id] = price
             legs.append(Leg(contract, signed, price))
+    if request.is_intraday:
+        _check_intraday(account, [known[number] for number in known], now, result)
     if len(legs) == len(request.legs):
         quoted = None
         if not result.failures:
@@ -111,6 +121,22 @@ def assess(
                 quoted = venue.margin([(leg.contract, leg.quantity) for leg in legs])
         _check_money(session, account, request, limits, legs, now, result, adds_to, quoted)
     return result
+
+
+def _check_intraday(
+    account: Account, held: Sequence[Contract], now: datetime, result: Assessment
+) -> None:
+    if not all(intraday.is_offered(contract) for contract in held):
+        result.add("Intraday", False, "Only shares, futures and options in India can be intraday")
+    elif (ours := intraday.closes_at(account.kind, held)) is not None:
+        broker = min(intraday.broker_closes_at(account.kind, contract) for contract in held)
+        detail = f"Closed by this system at {ours:%H:%M}, before the broker does it"
+        if account.is_live:
+            detail += f" at {broker:%H:%M} for a fee"
+        is_late = now.astimezone(IST).time() >= ours
+        if is_late:
+            detail = f"Too late for today. Intraday trades are closed from {ours:%H:%M}"
+        result.add("Intraday", not is_late, detail)
 
 
 def _check_account(
@@ -224,6 +250,9 @@ def estimate_margin(legs: Sequence[Leg], worst: Decimal | None) -> Decimal:
     for leg in legs:
         contract = leg.contract
         value = abs(leg.size) * leg.price
+        if contract.kind == Kind.EQUITY and contract.is_intraday:
+            margin += value * _INTRADAY_SHARES
+            continue
         if contract.kind == Kind.EQUITY or (contract.is_option and leg.size > 0):
             margin += value
             continue
@@ -263,7 +292,7 @@ def _check_stop_order(
                 " this system has to sell the rest and must be running"
             )
             result.checks.append(Check("Stop order", "warn", detail))
-        elif contract.kind == Kind.EQUITY and account.is_live:
+        elif contract.kind == Kind.EQUITY and account.is_live and not contract.is_intraday:
             detail += (
                 ". From the next day on, your broker only sells delivery shares if you have"
                 " DDPI, or have authorised them that day with your TPIN"
@@ -280,7 +309,11 @@ def _already_in(session: Session, trade: Trade, now: datetime) -> tuple[list[Leg
     known = contracts.load(session, (item.instrument_id for item in positions), now)
     legs = [
         Leg(
-            replace(known[item.instrument_id], multiplier=item.multiplier),
+            replace(
+                known[item.instrument_id],
+                multiplier=item.multiplier,
+                is_intraday=trade.is_intraday,
+            ),
             item.quantity,
             item.average_price,
         )

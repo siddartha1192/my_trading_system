@@ -623,6 +623,7 @@ export interface Limits {
   max_lots: number | null;
   // How far below the buying price a new order's stop order starts. None: no tick.
   stop_order_pct: string | null;
+  prefers_intraday: boolean;
 }
 
 export interface Account {
@@ -878,6 +879,7 @@ export interface OrderDraft {
   stop_loss: string | null;
   // Waits at the broker as a separate order
   stop_order: { percent: string } | { price: string } | null;
+  is_intraday: boolean;
   on_incomplete: "unwind" | "keep";
   valid_minutes: number;
 }
@@ -1110,6 +1112,8 @@ export interface Trade {
   stop_loss: string | null;
   stop_order_on: boolean;
   can_have_stop_order: boolean;
+  is_intraday: boolean;
+  closes_at: string | null; // in India's time
   risk: string | null;
   margin: string;
   opened_at: string;

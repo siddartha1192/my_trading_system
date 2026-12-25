@@ -137,12 +137,15 @@ class OutsideFill:
     # The user's own investments are in the same account, so a trade in shares only matters
     # if something of ours is missing.
     is_share: bool = False
+    is_intraday: bool | None = None  # None if the broker does not say
 
 
 @dataclass(frozen=True, slots=True)
 class Holding:
     quantity: Decimal
     price: Decimal
+    # The part held as intraday, below zero if it was sold. None if the broker does not say.
+    intraday: Decimal | None = None
 
 
 class Broker(Protocol):

@@ -356,6 +356,8 @@ function OpenTrade({ trade, accounts }: { trade: Trade; accounts: Account[] }) {
           <h3>{trade.name}</h3>
           <p className="muted small">
             {account?.name} · {trade.strategy} · {formatTime(trade.opened_at)}
+            {trade.is_intraday &&
+              ` · Intraday${trade.closes_at ? `, closed by itself at ${trade.closes_at.slice(0, 5)}` : ""}`}
           </p>
         </div>
         <div style={{ textAlign: "right" }}>

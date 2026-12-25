@@ -15,6 +15,7 @@ import logging
 import secrets
 import threading
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 
@@ -26,10 +27,11 @@ from trading.alerts.service import raise_alert
 from trading.core.config import IST
 from trading.instruments.models import Broker as BrokerName
 from trading.instruments.models import BrokerSymbol, Instrument, Kind, Market
-from trading.orders import contracts, ledger, risk, stops
+from trading.orders import contracts, intraday, ledger, risk, stops
 from trading.orders.broker import (
     Broker,
     BrokerDown,
+    Holding,
     NoPrice,
     OutsideFill,
     Refused,
@@ -41,6 +43,7 @@ from trading.orders.contracts import Contract
 from trading.orders.models import (
     ACTIVE_GROUPS,
     LIVE_ORDERS,
+    OUTSIDE,
     UNCLEAR_ORDERS,
     Account,
     AccountProblem,
@@ -112,6 +115,9 @@ class AccountWorker:
         self._differences: dict[str, Decimal] = {}
         # Of what the broker holds less than we do, seen twice in a row.
         self._short: set[str] = set()
+        # Of what the broker no longer holds as intraday, and we do. Seen twice in a row too.
+        self._gone: set[str] = set()
+        self._going: set[str] = set()
         self._looked_at: dict[int, datetime] = {}  # stop orders
         self._withdrawn: dict[int, datetime] = {}  # when we last asked, by order
         self._safety_switch_failed = False
@@ -185,7 +191,7 @@ class AccountWorker:
                 order.state = OrderState.UNKNOWN
                 add_event(session, group, "unclear", "We stopped before the answer came", order.id)
                 session.commit()
-            contract = self._contract(order.instrument_id)
+            contract = self._contract(order.instrument_id, group.trade_id)
             try:
                 found = self._broker.find(order.reference, contract, order.submitted_at)
             except BrokerDown as exc:
@@ -226,7 +232,7 @@ class AccountWorker:
         unanswered = False
         for order in orders:
             leg, group = self._parents(order)
-            contract = self._contract(order.instrument_id)
+            contract = self._contract(order.instrument_id, group.trade_id)
             if group.purpose == Purpose.STOP:
                 answered = self._follow_stop_order(order, leg, group, contract)
                 session.commit()
@@ -432,6 +438,7 @@ class AccountWorker:
             stop_loss=trade.stop_loss,
             stop_order_pct=trade.stop_order_pct,
             stop_order_price=trade.stop_order_price,
+            is_intraday=trade.is_intraday,
         )
         traded = session.scalar(select(func.count()).where(Position.trade_id == trade.id))
         adds_to = trade if traded else None
@@ -583,12 +590,19 @@ class AccountWorker:
         """Send one order for what is left of a leg. Returns False if its fate is unclear."""
         session, now = self._session, self._clock()
         exiting = group.purpose == Purpose.EXIT
-        contract = self._contract(leg.instrument_id)
+        contract = self._contract(leg.instrument_id, trade.id)
         if closed := contract.closed_reason(now):
             if exiting:
                 leg.next_try_at = now + timedelta(seconds=15)
             else:
                 leg.failure = f"{contract.key}: {closed}"
+            return True
+        if gone := self._closed_by_broker(trade, contract):
+            if exiting:
+                leg.next_try_at = now + timedelta(seconds=15)
+                self._leave_to_broker(group, trade, contract, gone)
+            else:
+                leg.failure = f"{contract.key}: {gone}"
             return True
         try:
             terms = self._broker.venue.terms(contract)
@@ -710,6 +724,33 @@ class AccountWorker:
             add_event(self._session, group, "warning", detail)
             raise_alert(self._session, f"{trade.name}: could not be closed yet", detail)
 
+    def _closed_by_broker(self, trade: Trade, contract: Contract) -> str | None:
+        """Why nothing may be sent for an intraday trade any more, or None. An order would open
+        a new position the other way round. See intraday.py."""
+        account = self._session.get_one(Account, self._account_id)
+        if not contract.is_intraday or not account.is_live:
+            return None
+        closing = intraday.broker_closes_at(account.kind, contract)
+        if intraday.is_over(trade.opened_at, closing, self._clock()):
+            return f"The broker closes intraday positions itself from {closing:%H:%M}"
+        if contract.symbol in self._gone:
+            return "The broker no longer holds it as intraday"
+        return None
+
+    def _leave_to_broker(
+        self, group: OrderGroup, trade: Trade, contract: Contract, reason: str
+    ) -> None:
+        if group.warned_at is not None:
+            return
+        group.warned_at = self._clock()
+        detail = f"{contract.key}: {reason}, so this system sends nothing more for it"
+        add_event(self._session, group, "warning", detail)
+        raise_alert(
+            self._session,
+            f"{trade.name}: check it at your broker",
+            f"{detail}. Its result is recorded once the broker shows it, or on the next day.",
+        )
+
     def _shrinks_account(self, leg: OrderLeg, quantity: Decimal) -> bool:
         """Two trades can hold opposite sides of a contract. The broker only sees the sum,
         so closing one of them can look like opening a position."""
@@ -781,7 +822,9 @@ class AccountWorker:
             raise_alert(session, f"{trade.name}: stop order filled", detail)
         if order.state == OrderState.FILLED or contract.closed_reason(now):
             return True
-        if contract.symbol in self._short:
+        if contract.symbol in self._short or (
+            contract.is_intraday and contract.symbol in self._gone
+        ):
             # Placed again today, it might only be withdrawn again in the same way.
             reason = "The broker shows fewer than this trade holds, so it was withdrawn"
             self._stop_failed(trade, leg, contract, reason)
@@ -814,6 +857,7 @@ class AccountWorker:
             or position is None
             or position.quantity <= 0
             or contract.symbol in self._short
+            or self._closed_by_broker(trade, contract)
             or stops.is_closing(session, trade.id, order.instrument_id)
         ):
             return False
@@ -902,11 +946,12 @@ class AccountWorker:
         if not trade.stop_order_on or self._is_buying(trade):
             return True
         for position in bought:
-            contract = self._contract(position.instrument_id)
+            contract = self._contract(position.instrument_id, trade.id)
             if (
                 position.instrument_id in live
                 or contract.closed_reason(now)
                 or stops.is_closing(session, trade.id, position.instrument_id)
+                or self._closed_by_broker(trade, contract)
                 or not self._is_surely_held(account, trade, contract, now)
             ):
                 continue
@@ -1123,12 +1168,9 @@ class AccountWorker:
         for fill in traded:
             if not fill.is_share:
                 self._book_outside(account, fill)
+        self._close_past_days(account)
         session.commit()
-        self._compare(
-            account,
-            {symbol: holding.quantity for symbol, holding in held.items()},
-            [fill for fill in traded if fill.is_share],
-        )
+        self._compare(account, held, [fill for fill in traded if fill.is_share])
         problem = session.get(AccountProblem, (account.id, "difference"), populate_existing=True)
         if problem is not None and problem.accept_broker:
             for symbol, change in self._differences.items():
@@ -1166,7 +1208,7 @@ class AccountWorker:
                 )
 
     def _compare(
-        self, account: Account, held: dict[str, Decimal], sold: Sequence[OutsideFill]
+        self, account: Account, holdings: dict[str, Holding], sold: Sequence[OutsideFill]
     ) -> None:
         """Report a difference once two checks in a row have found the same one.
 
@@ -1203,6 +1245,10 @@ class AccountWorker:
                 .group_by(BrokerSymbol.symbol)
             )
         }
+        held = {symbol: holding.quantity for symbol, holding in holdings.items()}
+        missing = self._missing_intraday(account, holdings)
+        # Shares sold as intraday can be hidden behind the user's own.
+        self._book_sold_intraday(account, missing, sold, ours)
         differences = {
             symbol: change
             for symbol in ours.keys() | held.keys()
@@ -1242,6 +1288,97 @@ class AccountWorker:
             self._set_problem(account, "difference", "; ".join(lines))
         self._differences = differences
 
+    def _missing_intraday(
+        self, account: Account, holdings: dict[str, Holding]
+    ) -> dict[str, Decimal]:
+        """How much of our intraday positions the broker does not hold as intraday."""
+        ours: dict[str, Decimal] = {}
+        for symbol, quantity in self._session.execute(
+            select(BrokerSymbol.symbol, func.sum(Position.quantity))
+            .join(BrokerSymbol, BrokerSymbol.instrument_id == Position.instrument_id)
+            .join(Trade, Trade.id == Position.trade_id)
+            .where(
+                Position.account_id == account.id,
+                Position.quantity != 0,
+                BrokerSymbol.broker == BrokerName.FYERS,
+                Trade.is_intraday,
+            )
+            .group_by(BrokerSymbol.symbol)
+        ).tuples():
+            ours[symbol] = quantity
+        missing = {}
+        for symbol, quantity in ours.items():
+            holding = holdings.get(symbol)
+            shown = holding.intraday if holding is not None else ZERO
+            if shown is None:
+                continue  # this broker does not say
+            left = quantity - shown if quantity > 0 else shown - quantity
+            if left > 0:
+                missing[symbol] = min(left, abs(quantity))
+        gone = set(missing) & self._going  # a new position can take some seconds to be shown
+        self._going = set(missing)
+        for symbol in sorted(gone - self._gone):
+            log.warning("account %d: %s is no longer intraday at the broker", account.id, symbol)
+        self._gone = gone
+        return {symbol: missing[symbol] for symbol in gone}
+
+    def _book_sold_intraday(
+        self,
+        account: Account,
+        missing: dict[str, Decimal],
+        sold: Sequence[OutsideFill],
+        ours: dict[str, Decimal],
+    ) -> None:
+        for symbol, quantity in missing.items():
+            if symbol in ours and self._book_sold_shares(
+                account, symbol, quantity, sold, is_intraday=True
+            ):
+                ours[symbol] -= quantity
+                self._gone.discard(symbol)
+                self._going.discard(symbol)
+
+    def _close_past_days(self, account: Account) -> None:
+        """An intraday trade of an earlier day was closed by the broker, but it lists only the
+        trades of today. So the last price we saw has to do."""
+        session, now = self._session, self._clock()
+        if not account.is_live:
+            return
+        rows = session.execute(
+            select(Trade, Position)
+            .join(Position, Position.trade_id == Trade.id)
+            .where(Trade.account_id == account.id, Trade.is_intraday, Position.quantity != 0)
+        ).tuples()
+        for trade, position in rows.all():
+            if _day(trade.opened_at) >= _day(now):
+                continue
+            contract = self._contract(position.instrument_id, trade.id)
+            price = position.mark or position.average_price
+            ledger.add_fill(
+                session,
+                Fill(
+                    account_id=account.id,
+                    trade_id=trade.id,
+                    instrument_id=contract.id,
+                    fill_key=f"intraday:{contract.id}",
+                    source="matched",
+                    side="sell" if position.quantity > 0 else "buy",
+                    quantity=abs(position.quantity),
+                    price=price,
+                    fee=ZERO,
+                    at=now,
+                ),
+                position.multiplier,
+            )
+            ledger.close_if_done(session, trade, now)
+            raise_alert(
+                session,
+                f"{trade.name}: check it at your broker",
+                f"{contract.key} was intraday and still open when its day ended, so the broker"
+                f" has closed it. It is recorded at {price:.8g}, the last price seen here. The"
+                " contract note has the real price and the fee. If you still hold it at the"
+                " broker, it is yours to manage there.",
+            )
+
     def _book_outside(self, account: Account, fill: OutsideFill) -> None:
         """Record trades on the account that we did not make, such as a liquidation."""
         session = self._session
@@ -1268,6 +1405,7 @@ class AccountWorker:
             f"broker:{fill.key}",
             "outside",
             fill.at,
+            is_intraday=fill.is_intraday,
         )
         raise_alert(
             session,
@@ -1277,13 +1415,21 @@ class AccountWorker:
         )
 
     def _book_sold_shares(
-        self, account: Account, symbol: str, missing: Decimal, traded: Sequence[OutsideFill]
+        self,
+        account: Account,
+        symbol: str,
+        missing: Decimal,
+        traded: Sequence[OutsideFill],
+        *,
+        is_intraday: bool | None = None,
     ) -> bool:
         """Shares of ours are missing. If the user sold them at the broker, close the trade."""
         session = self._session
         theirs = []
         for fill in traded:
             if fill.symbol != symbol or fill.side != "sell":
+                continue
+            if is_intraday and not fill.is_intraday:
                 continue
             known = session.scalar(
                 select(
@@ -1308,7 +1454,17 @@ class AccountWorker:
                 break
             left -= quantity
             key = f"broker:{fill.key}"
-            self._spread(account, symbol, -quantity, fill.price, fill.fee, key, "outside", fill.at)
+            self._spread(
+                account,
+                symbol,
+                -quantity,
+                fill.price,
+                fill.fee,
+                key,
+                "outside",
+                fill.at,
+                is_intraday=fill.is_intraday,
+            )
         raise_alert(
             session,
             f"{account.name}: shares sold at the broker",
@@ -1322,7 +1478,15 @@ class AccountWorker:
     ) -> None:
         now = self._clock()
         self._spread(
-            account, symbol, change, price, ZERO, f"matched:{now.timestamp()}", "matched", now
+            account,
+            symbol,
+            change,
+            price,
+            ZERO,
+            f"matched:{now.timestamp()}",
+            "matched",
+            now,
+            is_intraday=True if symbol in self._gone else None,
         )
 
     def _spread(
@@ -1335,8 +1499,13 @@ class AccountWorker:
         key: str,
         source: str,
         at: datetime,
+        *,
+        is_intraday: bool | None = None,
     ) -> None:
-        """Take a change out of the trades it closes, oldest first. The rest is a new trade."""
+        """Take a change out of the trades it closes, oldest first. The rest is a new trade.
+
+        If it is known to be intraday or not, trades of the same kind come first.
+        """
         session = self._session
         name = BrokerName.DELTA if account.market == Market.CRYPTO else BrokerName.FYERS
         instrument_id = session.scalar(
@@ -1361,7 +1530,9 @@ class AccountWorker:
             .where(
                 Position.account_id == account.id, Position.instrument_id == instrument_id, opposite
             )
-            .order_by(Trade.id)
+            .order_by(
+                *([] if is_intraday is None else [Trade.is_intraday != is_intraday]), Trade.id
+            )
         ).tuples():
             taken = min(left, abs(position.quantity))
             if taken > 0:
@@ -1370,7 +1541,8 @@ class AccountWorker:
         if left > 0 and price is not None:
             trade = Trade(
                 account_id=account.id,
-                strategy="outside",
+                strategy=OUTSIDE,
+                is_intraday=bool(is_intraday),
                 name=f"{symbol} from outside this system"[:120],
                 margin=ZERO,
                 opened_at=at,
@@ -1410,7 +1582,7 @@ class AccountWorker:
             )
         ).tuples()
         for trade, position in rows.all():
-            contract = self._contract(position.instrument_id)
+            contract = self._contract(position.instrument_id, trade.id)
             try:
                 price = self._broker.venue.settlement_price(contract)
             except BrokerDown:
@@ -1442,8 +1614,12 @@ class AccountWorker:
 
     # Small helpers
 
-    def _contract(self, instrument_id: int) -> Contract:
-        return contracts.load(self._session, [instrument_id], self._clock())[instrument_id]
+    def _contract(self, instrument_id: int, trade_id: int | None = None) -> Contract:
+        """A contract, as the given trade trades it."""
+        contract = contracts.load(self._session, [instrument_id], self._clock())[instrument_id]
+        if trade_id is None or not self._session.get_one(Trade, trade_id).is_intraday:
+            return contract
+        return replace(contract, is_intraday=True)
 
     def _multiplier(self, contract: Contract) -> Decimal:
         try:

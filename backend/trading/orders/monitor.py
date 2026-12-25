@@ -10,7 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from trading.alerts.service import raise_alert
-from trading.orders import contracts, stops
+from trading.orders import contracts, intraday, stops
 from trading.orders.broker import Broker, BrokerDown, NoPrice
 from trading.orders.engine import clear_problem, set_problem
 from trading.orders.ledger import (
@@ -22,9 +22,14 @@ from trading.orders.ledger import (
     unrealised,
 )
 from trading.orders.models import (
+    ACTIVE_GROUPS,
+    OUTSIDE,
     Account,
     Halt,
+    OrderGroup,
+    OrderLeg,
     Position,
+    Purpose,
     RiskLimits,
     RiskSnapshot,
     Trade,
@@ -110,6 +115,7 @@ class Monitor:
             limits = session.get_one(RiskLimits, account_id)
             self._check_stops(session, account, now)
             self._avoid_delivery(session, account, now)
+            self._close_intraday(session, account, now)
             summary = summarise(session, account, now)
             if not summary.account.is_stale:
                 account.peak_equity = max(account.peak_equity, summary.account.equity)
@@ -205,6 +211,56 @@ class Monitor:
             )
             if is_new:
                 raise_alert(session, f"{trade.name}: closed before delivery", f"{note}.")
+
+    def _close_intraday(self, session: Session, account: Account, now: datetime) -> None:
+        """Close intraday trades before the broker does it for a fee.
+
+        Those that were traded outside this system are the user's own, so they are left alone.
+        """
+        trades = session.scalars(
+            select(Trade).where(
+                Trade.account_id == account.id,
+                Trade.is_intraday,
+                Trade.closed_at.is_(None),
+                Trade.strategy != OUTSIDE,
+            )
+        ).all()
+        for trade in trades:
+            held = session.scalars(
+                select(Position.instrument_id).where(
+                    Position.trade_id == trade.id, Position.quantity != 0
+                )
+            ).all()
+            asked = session.scalars(
+                select(OrderLeg.instrument_id)
+                .join(OrderGroup, OrderGroup.id == OrderLeg.group_id)
+                .where(
+                    OrderGroup.trade_id == trade.id,
+                    OrderGroup.purpose == Purpose.ENTRY,
+                    OrderGroup.state.in_(ACTIVE_GROUPS),
+                )
+            ).all()
+            known = contracts.load(session, {*held, *asked}, now).values()
+            ours = intraday.closes_at(account.kind, known)
+            if (
+                ours is None
+                or not intraday.is_over(trade.opened_at, ours, now)
+                or any(contract.closed_reason(now) for contract in known)
+            ):
+                continue
+            if account.is_live and all(
+                intraday.is_over(
+                    trade.opened_at, intraday.broker_closes_at(account.kind, contract), now
+                )
+                for contract in known
+            ):
+                continue  # the broker has closed it, which the account's worker finds out
+            note = f"Intraday trades are closed from {ours:%H:%M}"
+            _, is_new = request_exit(
+                session, trade, source="intraday", by="system", note=note, now=now
+            )
+            if is_new and held:
+                raise_alert(session, f"{trade.name}: closed for the day", f"{note}.")
 
     def _check_losses(
         self,

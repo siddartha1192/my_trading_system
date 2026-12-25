@@ -152,7 +152,7 @@ function AddAccount() {
   );
 }
 
-const FIELDS: [key: Exclude<keyof Limits, "allow_naked_options" | "max_lots" | "stop_order_pct">, label: string][] = [
+const FIELDS: [key: Exclude<keyof Limits, "allow_naked_options" | "max_lots" | "stop_order_pct" | "prefers_intraday">, label: string][] = [
   ["risk_per_trade_pct", "Most to risk on one trade (%)"],
   ["day_loss_pct", "Daily loss that stops new trades (%)"],
   ["strategy_day_loss_pct", "The same for one strategy (%)"],
@@ -178,6 +178,7 @@ function AccountSettings({ account }: { account: Account }) {
       max_entries_per_minute: Number(values.get("max_entries_per_minute")),
       allow_naked_options: values.has("allow_naked_options"),
       max_lots: values.get("max_lots") ? Number(values.get("max_lots")) : null,
+      prefers_intraday: values.get("prefers_intraday") === "intraday",
       stop_order_pct: values.get("stop_order_pct") ? String(values.get("stop_order_pct")) : null,
     } as Limits;
     const key = String(values.get("api_key") ?? "");
@@ -269,6 +270,18 @@ function AccountSettings({ account }: { account: Account }) {
                   defaultValue={account.limits.max_lots ?? ""}
                 />
               </label>
+              {account.market === "india" && (
+                <label>
+                  New orders start as
+                  <select
+                    name="prefers_intraday"
+                    defaultValue={account.limits.prefers_intraday ? "intraday" : "delivery"}
+                  >
+                    <option value="delivery">Delivery</option>
+                    <option value="intraday">Intraday</option>
+                  </select>
+                </label>
+              )}
               <label>
                 Tick a stop-loss order for what you buy (% below the price)
                 <input

@@ -42,6 +42,9 @@ LOGIN_KINDS = (AccountKind.FYERS_LIVE, AccountKind.ZERODHA_LIVE, AccountKind.KOT
 LIVE_KINDS = (AccountKind.DELTA_LIVE, *LOGIN_KINDS)
 
 
+OUTSIDE = "outside"  # the strategy of trades that were not made by this system
+
+
 class Purpose(StrEnum):
     ENTRY = "entry"
     EXIT = "exit"
@@ -157,6 +160,8 @@ class RiskLimits(Base):
     max_lots: Mapped[int | None]
     # How far below the buying price the order page suggests a stop order. None suggests none.
     stop_order_pct: Mapped[Decimal | None] = mapped_column(Percent)
+    # Whether the order page suggests intraday.
+    prefers_intraday: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
 
 
 class Trade(Base):
@@ -180,6 +185,8 @@ class Trade(Base):
     # What was bought is sold when its own price falls this far below the average paid, or to
     # this price. See stops.py.
     stop_order_pct: Mapped[Decimal | None] = mapped_column(Percent)
+    # Its orders go out as intraday, so the broker closes it on the same day. See intraday.py.
+    is_intraday: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     stop_order_price: Mapped[Decimal | None] = mapped_column(Money)
     # Whether an order waits at the broker for that. If not, only this system watches.
     stop_order_on: Mapped[bool] = mapped_column(default=False, server_default=text("false"))

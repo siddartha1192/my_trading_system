@@ -59,6 +59,7 @@ class EntryRequest:
     # price. See stops.py.
     stop_order_pct: Decimal | None = None
     stop_order_price: Decimal | None = None
+    is_intraday: bool = False
 
     @property
     def has_stop_order(self) -> bool:
@@ -127,6 +128,8 @@ class EntryRequest:
                     for number in (self.stop_order_pct, self.stop_order_price)
                 ]
             )
+        if self.is_intraday:
+            content.append("intraday")
         return hashlib.sha256(json.dumps(content).encode()).digest()
 
 
@@ -159,6 +162,7 @@ def request_entry(
                     stop_order_pct=request.stop_order_pct,
                     stop_order_price=request.stop_order_price,
                     stop_order_on=request.has_stop_order,
+                    is_intraday=request.is_intraday,
                     margin=Decimal(0),
                     opened_at=now,
                 )

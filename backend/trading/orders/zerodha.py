@@ -205,18 +205,19 @@ class ZerodhaLive:
 
     def holdings(self) -> dict[str, Holding]:
         """Open futures and options, and every share in the account."""
-        rows: list[tuple[tuple[str, str], Decimal, Decimal]] = []
+        rows: list[Row] = []
         for row in (self.ask("GET", "/portfolio/positions") or {}).get("net") or []:
             quantity = Decimal(int(row.get("quantity") or 0))
             # Shares sold today are already missing from the holdings below.
             if quantity > 0 or (quantity and row["exchange"] not in _SHARES):
                 name = (row["exchange"], row["tradingsymbol"])
-                rows.append((name, quantity, Decimal(str(row.get("average_price") or 0))))
+                price = Decimal(str(row.get("average_price") or 0))
+                rows.append((name, quantity, price, row.get("product") == "MIS"))
         for row in self.ask("GET", "/portfolio/holdings") or []:
             quantity = Decimal(int(row.get("quantity") or 0) + int(row.get("t1_quantity") or 0))
             if quantity > 0:
                 name = (row["exchange"], row["tradingsymbol"])
-                rows.append((name, quantity, Decimal(str(row.get("average_price") or 0))))
+                rows.append((name, quantity, Decimal(str(row.get("average_price") or 0)), False))
         return gather(self._names, rows, _SHARES)
 
     def fills(self, since: datetime) -> list[OutsideFill]:
@@ -242,6 +243,7 @@ class ZerodhaLive:
                 at=at,
                 kind="normal",
                 is_share=row["exchange"] in _SHARES,
+                is_intraday=row.get("product") == "MIS",
             )
             for row, at in rows
         ]
@@ -316,36 +318,42 @@ class ZerodhaLive:
         return None if total is None else max(Decimal(str(total)), Decimal(0))
 
 
+# Their name, the quantity, its price, and whether it is intraday, if the broker says so.
+Row = tuple[tuple[str, str], Decimal, Decimal, bool | None]
+
+
 def gather(
     names: Names,
-    rows: Sequence[tuple[tuple[str, str], Decimal, Decimal]],
+    rows: Sequence[Row],
     shares: tuple[str, ...],
 ) -> dict[str, Holding]:
     """Add up what a broker lists, under our names."""
-    ours = names.ours({name for name, _, _ in rows})
+    ours = names.ours({name for name, *_ in rows})
     held: dict[str, Holding] = {}
-    for name, quantity, price in rows:
+    for name, quantity, price, is_intraday in rows:
         symbol = ours.get(name)
         if symbol is None:
             if name[0] in shares:
                 continue  # the user's own, of a kind this system does not trade
             symbol = ":".join(name)
-        before = held.get(symbol)
-        total = quantity + (before.quantity if before else 0)
-        if total:
-            held[symbol] = Holding(total, before.price if before else price)
-        else:
-            held.pop(symbol, None)
+        before = held.get(symbol) or Holding(Decimal(0), price, Decimal(0))
+        intraday = None
+        if before.intraday is not None and is_intraday is not None:
+            intraday = before.intraday + (quantity if is_intraday else Decimal(0))
+        held[symbol] = Holding(before.quantity + quantity, before.price, intraday)
     return held
 
 
 def _brokerage(contract: Contract, value: Decimal) -> Decimal:
-    """Futures and options cost the same as at Fyers. Delivery is free."""
-    return Decimal(0) if contract.kind == Kind.EQUITY else fyers_brokerage(contract, value)
+    """The same as at Fyers, except that delivery is free."""
+    is_free = contract.kind == Kind.EQUITY and not contract.is_intraday
+    return Decimal(0) if is_free else fyers_brokerage(contract, value)
 
 
 def _product(contract: Contract) -> str:
-    """Kept overnight if need be: our own rules decide when to close, not the broker's clock."""
+    if contract.is_intraday:
+        return "MIS"
+    # Kept overnight if need be: our own rules decide when to close, not the broker's clock.
     return "CNC" if contract.kind == Kind.EQUITY else "NRML"
 
 
