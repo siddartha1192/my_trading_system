@@ -282,6 +282,13 @@ function TestReport({ run, report }: { run: FullBacktestRun; report: Report }) {
       )}
       <Trades runId={run.id} currency={currency} />
       {report.quiet ? <p className="muted">{quietDays(report)}</p> : null}
+      {report.requests !== undefined && (
+        <p className="muted">
+          {report.requests === 0
+            ? "Every price came from your own database. Nothing was downloaded."
+            : `This test asked for missing data ${report.requests === 1 ? "once" : `${formatCount(report.requests)} times`}. The prices are now kept in your database.`}
+        </p>
+      )}
       <Skipped report={report} />
       <Assumptions india={currency === "INR"} />
     </>

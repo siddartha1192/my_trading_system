@@ -370,3 +370,34 @@ def test_offline_never_downloads(engine: Engine, fyers: FakeFyers) -> None:
     offline.preload(options, day, day)
     assert [len(offline.option(option, day, day)[day]) for option in options] == [374] * 4
     assert fyers.calls.total() == before
+
+
+def test_another_entry_day_does_not_download_an_option_again(
+    engine: Engine, fyers: FakeFyers
+) -> None:
+    legs = [Leg(side="sell", option=option) for option in ("CE", "PE")]
+    last_day = Backtest(nifty(legs, days_to_expiry=[0]), PERIOD, history(engine, fyers)).run()
+    # One more, for the contracts of the 22nd, was answered by this system's own list.
+    assert last_day.requests == sum(fyers.calls.values()) + 1
+    [query] = {
+        (each["range_from"], each["range_to"])
+        for each in fyers.asked
+        if each["path"].endswith("historical-data")
+    }
+    assert query == ("2026-11-16", "2026-12-15")
+    asked = sum(fyers.calls.values())
+    # A day earlier, with other rules, and as a new test that shares only the database.
+    earlier = nifty(legs, days_to_expiry=[1], stop=500, limit_unit="money")
+    outcome = Backtest(earlier, PERIOD, history(engine, fyers)).run()
+    assert len(outcome.trades) == 1
+    assert outcome.requests == 0
+    assert sum(fyers.calls.values()) == asked
+
+
+def test_options_are_read_from_fixed_days_before_expiry(engine: Engine, fyers: FakeFyers) -> None:
+    source = history(engine, fyers).source
+    expiry = date(2026, 12, 15)
+    for before, days in ((0, 30), (29, 30), (30, 90), (60, 90), (95, 90)):
+        first = expiry - timedelta(days=before)
+        found = source.fetch("NSE:NIFTY26D1525900CE", first, expiry, expiry)
+        assert first in found and len(found) == days

@@ -128,6 +128,7 @@ class Outcome:
     calendar: list[date] = field(default_factory=list)  # every day the market was open
     unconfirmed_lots: int = 0
     quiet: int = 0  # days on which its open interest signal did not come
+    requests: int = 0  # for prices or lists that were not saved yet
 
 
 type Progress = Callable[[float, str], None]
@@ -162,6 +163,7 @@ class Backtest:
         """For a monthly cycle that had begun before this test, `after` is the last expiry
         that it is done with, and `ended` is why that trade was closed."""
         self._ended = ended
+        self._asked_before = history.downloads  # tests of nearby settings share one history
         self.strategy = strategy
         self._after = after
         self.is_india = strategy.underlying.market == Market.INDIA
@@ -211,6 +213,7 @@ class Backtest:
             if not terms.lot_is_confirmed(self._underlying, trade.expiry):
                 outcome.unconfirmed_lots += 1
         outcome.skipped.sort(key=lambda item: item.day)
+        outcome.requests = self._history.downloads - self._asked_before
         return outcome
 
     # Preparing
@@ -289,7 +292,9 @@ class Backtest:
 
         with ThreadPoolExecutor(self._history.source.threads) as pool:
             for done, _ in enumerate(pool.map(prepare, entries), 1):
-                doing = f"Reading option prices, {entries[done - 1]:%d %b %Y}"
+                asked = self._history.downloads - self._asked_before
+                how = f"{asked:,} requests for new data so far" if asked else "all saved already"
+                doing = f"Reading option prices, {entries[done - 1]:%d %b %Y} ({how})"
                 progress(0.2 + 0.7 * done / len(entries), doing)
 
     # Time

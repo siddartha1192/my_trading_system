@@ -189,6 +189,9 @@ INDIA_INDEX_KEYS = {
 # Year, then a month such as MAR or a day such as 327 or O09, then the strike.
 _FYERS_OPTION = re.compile(r"^\d\d(?:[A-Z]{3}|[1-9OND]\d\d)(\d+(?:\.\d+)?)(CE|PE)$")
 _FYERS_DAYS = 90  # it allows 100 in one call
+# Days before expiry from which an option is read, whichever day was asked for. So a test that
+# enters on another day finds it saved. It is one call either way.
+_OPTION_STARTS = (29, _FYERS_DAYS - 1)
 _ANSWERS_KEPT = 16
 
 
@@ -339,8 +342,8 @@ class FyersSource:
             first -= timedelta(days=first.toordinal() % _FYERS_DAYS)
             last = first + timedelta(days=_FYERS_DAYS - 1)
         else:
-            # Most tests need the last week of a contract, and it costs the same one call.
-            first = min(first, expiry - timedelta(days=6))
+            starts = [expiry - timedelta(days=days) for days in _OPTION_STARTS]
+            first = next((start for start in starts if start <= first), first)
             last = min(expiry, first + timedelta(days=_FYERS_DAYS - 1))
         last = min(last, yesterday)
         name, wants_interest = without_interest(symbol)

@@ -579,6 +579,7 @@ export interface BacktestReport {
   days: number;
   skipped: { day: string; reason: string }[];
   skipped_count: number;
+  requests?: number; // for data that was not saved yet
   quiet?: number; // days on which its open interest signal did not come
   versions_tried: number;
   warnings: string[];

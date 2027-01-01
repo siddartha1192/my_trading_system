@@ -268,7 +268,7 @@ Open **Backtests**, pick an example such as a short straddle or iron condor, cha
 | From | January 2024 (ETH: February) | October 2018 (Sensex: August 2023) |
 | What you need | Nothing | A Fyers login. Its Standard plan allows only about 10 past option prices a day, so longer tests need Prime |
 
-Prices are downloaded the first time and then kept. A year of a two-leg BTC strategy took 2 to 3 minutes the first time and 6 seconds after that, and uses about 40 MB.
+Prices are downloaded the first time and then kept in your own database, for every strategy and the simulator to share. They stay there until the database itself is deleted (`docker compose down -v` does that), and are part of the daily backup. The report says how often a test had to ask for missing data. A few are normal: new dates, strikes that were not read before, and a list of expiries that is refreshed while its year is not over. A year of a two-leg BTC strategy took 2 to 3 minutes the first time and 6 seconds after that, and uses about 40 MB.
 
 - **Legs:** up to 8. Pick strikes by steps from the money, distance, premium or delta. Each leg can have a stop, target, trailing stop and re-entries.
 - **Whole trade:** a stop and target after charges, in money or as a share of the premium.
