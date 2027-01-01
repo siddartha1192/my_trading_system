@@ -91,9 +91,7 @@ class PastBook:
         least = 1 if partly else FULL_DAY
         if recorded := sorted(expiry for expiry, times in found.items() if times >= least):
             return recorded
-        years = [day.year] + ([day.year + 1] if day.month >= 11 else [])
-        listed = [item for year in years for item in self._history.expiries(underlying, year)]
-        return [item for item in listed if item >= day][:3]
+        return self._history.upcoming(underlying, day)[:3]
 
     def flow(
         self,

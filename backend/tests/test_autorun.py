@@ -17,6 +17,8 @@ from trading.autorun.prices import Chain, LiveOption, NoPrices
 from trading.autorun.runner import StrategyRunner
 from trading.backtest.definition import Leg, Strategy, Strike, Underlying
 from trading.backtest.models import SavedStrategy
+from trading.backtest.rules import Missing
+from trading.backtest.templates import templates
 from trading.core.config import IST
 from trading.instruments.models import BrokerSymbol
 from trading.orders.models import (
@@ -589,3 +591,40 @@ def test_a_losing_trade_does_not_block_the_next_days(market: Market) -> None:
     assert second.state == "open", second.reason
     limit = market.db.get_one(Trade, second.trade_id).stop_loss
     assert limit is not None and 90 < limit < 99  # 1% of 10,000, less the loss and a little room
+
+
+@pytest.mark.parametrize(
+    ("reason", "expiry"),
+    [
+        ("overall stop", date(2027, 4, 27)),  # the next month at once, with 29 days left
+        ("expiry", None),  # back to the schedule: nothing is 30 to 40 days away
+    ],
+)
+def test_a_monthly_cycle_goes_on_from_its_last_trade(
+    market: Market, monkeypatch: pytest.MonkeyPatch, reason: str, expiry: date | None
+) -> None:
+    run = market.start(straddle(stop=5))
+    market.go("09:30")
+    market.set(CALL, 2000)
+    market.go("10:00")
+    assert market.day().state == "done"
+    # The same trade, as if it had been a Batman for March.
+    batman = next(rules for name, _, rules in templates(Underlying.NIFTY) if name == "Batman")
+    market.day().reason = reason
+    market.db.execute(update(AutoLeg).values(expiry=date(2027, 3, 30)))
+    market.db.execute(update(AutoRun).values(definition=batman.model_dump(mode="json")))
+    market.db.commit()
+    asked: list[Any] = []
+
+    def make_plan(prices: Any, strategy: Strategy, now: datetime, wanted: date | None) -> Any:
+        asked.append(wanted)
+        raise Missing("Enough was seen")
+
+    months = [date(2027, 3, 30), date(2027, 4, 27), date(2027, 6, 29)]
+    monkeypatch.setattr(market, "expiries", lambda _, first: [d for d in months if d >= first])
+    monkeypatch.setattr("trading.autorun.plan.make_plan", make_plan)
+    market.desk.clock.now = at("10:00", date(2027, 3, 9))
+    market.runner.step()
+    assert set(asked) == ({expiry} if expiry else set())
+    market.db.expire_all()
+    assert run.considered == (date(2027, 3, 9) if expiry is None else date(2027, 3, 8))

@@ -393,6 +393,61 @@ def test_the_margin_in_india(
     assert outlook["margin"] == pytest.approx(74_279, rel=0.01)
 
 
+class MovedExpiries(NiftySource):
+    """Fyers' list around the 24th of November 2026, a holiday. It still has the 31st of
+    December, on which the contracts of the 29th were first going to expire."""
+
+    DAYS = (
+        date(2026, 11, 17), date(2026, 11, 23), date(2026, 12, 1), date(2026, 12, 8),
+        date(2026, 12, 15), date(2026, 12, 22), date(2026, 12, 29), date(2026, 12, 31),
+        date(2027, 1, 5), date(2027, 1, 12), date(2027, 1, 19), date(2027, 1, 25),
+    )  # fmt: skip
+
+    def expiries(self, underlying: Underlying, first: date, last: date) -> list[date]:
+        return [day for day in self.DAYS if first <= day <= last]
+
+
+def test_the_expiries_of_the_exchange(
+    ask: Ask, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, day = MovedExpiries(), date(2026, 11, 23)
+    desk = Desk(engine, lambda *_: source)
+    monkeypatch.setattr("trading.api.simulator.desk", lambda: desk)
+
+    def look(expiry: date | None, held: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        more: dict[str, Any] = {"underlying": "NIFTY", "expiry": expiry, "load": False}
+        if ask(at("10:00", day), held, **more)["state"] == "loading":
+            assert Loader(engine, lambda *_: source).step(threading.Event())
+        found: dict[str, Any] = ask(at("10:00", day), held, **more)["view"]
+        return found
+
+    view = look(None)
+    assert view["expiries"] == [
+        "2026-11-23", "2026-12-01", "2026-12-08", "2026-12-15", "2026-12-22", "2026-12-29",
+        "2027-01-25",
+    ]  # fmt: skip
+    notes = {note["expiry"]: (note["monthly"], note["moved_from"]) for note in view["expiry_notes"]}
+    assert notes["2026-11-23"] == (True, "2026-11-24")
+    assert notes["2026-12-22"] == (False, None)
+    assert notes["2026-12-29"] == (True, None)
+    assert notes["2027-01-25"] == (True, "2027-01-26")
+    # A setup that was left at the day that is gone shows the one that took its place.
+    assert look(date(2026, 12, 31))["chain"]["expiry"] == "2026-12-29"
+    # What a position can be moved to is there even if another expiry is on the screen.
+    held = [
+        position(25_900, "PE", "sell", expiry=date(2026, 12, 8), lots=1, opened_at=at("09:30", day))
+    ]
+    strikes = look(None, held)["strikes"]
+    assert strikes == {"2026-12-08": dict.fromkeys(("CE", "PE"), list(range(24_500, 27_550, 50)))}
+
+
+def test_a_strike_is_offered_once_it_is_listed(ask: Ask, source: FakeSource) -> None:
+    source.listed_at = {55_000: midnight(MONDAY) + 11 * 60}
+    held = [position(50_000, "CE", "sell")]
+    before, after = (ask(at(clock), held)["strikes"][str(EXPIRY)] for clock in ("11:00", "11:01"))
+    assert (before["CE"][-1], after["CE"][-1]) == (54_000, 55_000)
+
+
 def test_closed_and_expired_positions(ask: Ask, source: FakeSource) -> None:
     source.prices[f"PE-50000-{MONDAY:%d%m}"] = flat(500, {12 * 60 - 1: 200.0})
     source.spot[MONDAY] = flat(50_000, {15 * 60: 50_700.0})

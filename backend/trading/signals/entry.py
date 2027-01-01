@@ -173,6 +173,10 @@ def strategy_now(
         raise CannotEnter(
             f"{saved.name} waits for open interest itself, so an alert cannot start it"
         )
+    if before.cycle is not None:
+        raise CannotEnter(
+            f"{saved.name} chooses its days by the monthly expiry, so an alert cannot start it"
+        )
     minute = local.time().replace(second=0, microsecond=0)
     if before.underlying.market == Market.INDIA:
         minute = max(minute, time(INDIA_OPENS.hour, INDIA_OPENS.minute + 1))

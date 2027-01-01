@@ -282,6 +282,13 @@ function TestReport({ run, report }: { run: FullBacktestRun; report: Report }) {
       )}
       <Trades runId={run.id} currency={currency} />
       {report.quiet ? <p className="muted">{quietDays(report)}</p> : null}
+      {report.requests !== undefined && (
+        <p className="muted">
+          {report.requests === 0
+            ? "Every price came from your own database. Nothing was downloaded."
+            : `This test asked for missing data ${report.requests === 1 ? "once" : `${formatCount(report.requests)} times`}. The prices are now kept in your database.`}
+        </p>
+      )}
       <Skipped report={report} />
       <Assumptions india={currency === "INR"} />
     </>
@@ -567,7 +574,9 @@ function Trades({ runId, currency }: { runId: number; currency: Currency }) {
                 <td className="small">
                   {trade.legs.map((leg, index) => (
                     <div key={index}>
-                      {leg.side === "sell" ? "Sell" : "Buy"} {leg.strike}{" "}
+                      {leg.side === "sell" ? "Sell" : "Buy"}{" "}
+                      {trade.legs.some((other) => other.lots !== leg.lots) && `${leg.lots} × `}
+                      {leg.strike}{" "}
                       {leg.kind === "CE" ? "call" : "put"},{" "}
                       {formatPrice(leg.opened_price.toFixed(2))} to{" "}
                       {formatPrice(leg.closed_price.toFixed(2))}

@@ -247,6 +247,9 @@ Open **Simulator** and pick a day and time. BTC and ETH work without a login.
 1. Press **B** or **S** beside an option, or add a ready-made strategy such as an iron condor. Press the lit button again to cancel it, or the other one to switch sides. A position from an earlier time is closed at the current price instead, so that its result still counts. **Undo** takes the last press back, and Shift + click adds more lots.
 2. Move the clock with the buttons, or press **Play**. At the end of a day it goes on with the next one.
 3. Close single positions, switch them on and off, change their lots, or add others at a later time.
+4. Change a strike with **−** and **+** beside it, or pick one from the list. A position opened at the time shown is only corrected. An older one is **rolled**: it is closed at the current price, and the new strike is opened. Its result so far and the charges of both trades stay in the total.
+
+- **Expiries** are those of the exchange: the next four weekly ones and the next two monthly ones. On the day a monthly one expires, it is shown as well. Each shows its weekday. One that was moved for a holiday says so, such as Monday 23 November 2026 in place of Tuesday the 24th.
 
 - **Payoff:** profit at expiry and now, breakevens, chance of profit, estimated margin and the usual range (σ). Profits and losses are also shown as a share of the margin, and prices as a distance from the price of now. Move the date and volatility to see what they would do.
 - **Also shown:** Greeks, profit over time, the straddle price, and open interest with max pain on recorded days.
@@ -265,10 +268,11 @@ Open **Backtests**, pick an example such as a short straddle or iron condor, cha
 | From | January 2024 (ETH: February) | October 2018 (Sensex: August 2023) |
 | What you need | Nothing | A Fyers login. Its Standard plan allows only about 10 past option prices a day, so longer tests need Prime |
 
-Prices are downloaded the first time and then kept. A year of a two-leg BTC strategy took 2 to 3 minutes the first time and 6 seconds after that, and uses about 40 MB.
+Prices are downloaded the first time and then kept in your own database, for every strategy and the simulator to share. They stay there until the database itself is deleted (`docker compose down -v` does that), and are part of the daily backup. The report says how often a test had to ask for missing data. A few are normal: new dates, strikes that were not read before, and a list of expiries that is refreshed while its year is not over. A year of a two-leg BTC strategy took 2 to 3 minutes the first time and 6 seconds after that, and uses about 40 MB.
 
 - **Legs:** up to 8. Pick strikes by steps from the money, distance, premium or delta. Each leg can have a stop, target, trailing stop and re-entries.
 - **Whole trade:** a stop and target after charges, in money or as a share of the premium.
+- **Batman** (Indian indexes): on each side, buys one option at delta 0.20 and sells two at 0.16, 40 trading days before a monthly expiry. Stop and target are each 100% of the premium received, which is the profit of the flat middle of the payoff. After a stop or target it goes on with the next month, even if fewer than 40 days are left. After an expiry it takes the first month with at least 30 left. Every number can be changed, and **Once for each monthly expiry** works for any legs. It sells more options than it buys, so a price that runs away or jumps can lose more than the stop.
 - **Report:** result after costs, deepest fall, results by month, weekday, days to expiry and way out, every trade, and a CSV file.
 - **Skill or luck?** compares the first 70% of the period with the rest, and draws the trades again at random. **Test nearby settings** repeats the test with small changes.
 

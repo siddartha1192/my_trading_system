@@ -321,6 +321,7 @@ All of the above, except the Python class, results by volatility and the steps i
 - **Dated terms:** lot sizes, transaction tax and exchange charges change on the days the exchanges announced. The sources are in `backend/trading/backtest/terms.py`.
 - **Checked** against results worked out by hand, and against a separate short calculation of 31 real days of a BTC short straddle, which gave the same result every day.
 - **Returns do not compound,** because the number of lots is fixed. The report shows a yearly rate instead of CAGR.
+- **One trade for each monthly expiry** (`MonthlyCycle`), added later for the Batman. The backtest and live trading share the rule that picks the month. These options trade rarely, so a strike whose delta is more than 0.03 off is refused. A day without a trade keeps the last price, and the report counts such days: leaving the trade out would use knowledge of the future.
 - **Still to do:** the AlgoTest comparison, the Python class, indicator entries and share options.
 
 ### Built after Phase 4: the option simulator
@@ -330,6 +331,7 @@ A past option chain with a clock, for practising by hand. The code is in `backen
 - **The page never causes a download by itself.** The `api` answers only from saved prices. If some are missing, it queues one download for the `simulator` container, and the page asks again only until that is done. The same request is never queued twice, and a failed one waits for you.
 - **The time of day is not part of what is downloaded.** So moving the clock within a day needs nothing new.
 - **Recorded chains come first.** They have open interest and need no login. A day that was recorded only in part is used only if the whole day cannot be downloaded.
+- **Replaced expiries are left out.** When NSE moved from Thursday to Tuesday in September 2025, contracts that were already listed moved too, and a broker's list can hold both days. Nifty's 31 December 2026 then hid the real 29 December, in the simulator and in backtests of the monthly expiry. `backtest/expiries.py` drops a day only if the one that took its place is also listed, so holidays and later rule changes are safe. Before September 2025 only Nifty is checked, because the other indices changed their day several times.
 - **No look-ahead:** a minute counts only once it is over, and the choice of strikes shown does not tell which way the price will go.
 - **One set of sums.** Charges, settlement and margin are those of the backtest and the order engine. Indian margins follow the scenarios of NSE Clearing (`orders/margin.py`) and are tested against its file. Strategies and alerts still choose their size with the older, higher rates. Greeks are checked against how the price really changes, and the chance of profit against 400,000 random outcomes.
 

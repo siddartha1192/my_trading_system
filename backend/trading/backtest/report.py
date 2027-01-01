@@ -38,6 +38,7 @@ def build(outcome: Outcome, strategy: Strategy, period: Period) -> dict[str, Any
         "chance": _chance(nets, period.capital),
         "days": outcome.days,
         "quiet": outcome.quiet,
+        "requests": outcome.requests,
         "skipped": [
             {"day": item.day.isoformat(), "reason": item.reason}
             for item in outcome.skipped[:_SKIPPED_LISTED]
@@ -251,6 +252,13 @@ def _warnings(outcome: Outcome, period: Period, report: dict[str, Any]) -> list[
         warnings.append(
             f"{report['skipped_count']} of {outcome.days} days were left out because prices were"
             f" missing. The most common reason: {common[0][0]}."
+        )
+    if untraded := sum(trade.untraded for trade in outcome.trades):
+        held = sum(trade.untraded > 0 for trade in outcome.trades)
+        warnings.append(
+            f"In {held} of {count} trades, an option had days without any trade or price,"
+            f" {untraded} in all. Its last price was used, so the stop and target of the whole"
+            " trade may have come later than they really would."
         )
     if outcome.unconfirmed_lots:
         warnings.append(

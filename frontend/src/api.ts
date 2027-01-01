@@ -78,7 +78,15 @@ export interface StrategyDefinition {
   limit_unit: "money" | "premium";
   trail: boolean;
   move_to_cost: boolean;
+  cycle?: MonthlyCycle; // one trade for each monthly expiry, in India
   signal?: OiSignal; // it waits for open interest instead of entering at a fixed time
+}
+
+/** Trading days before the expiry at which its trade is opened, at first and at the latest */
+export interface MonthlyCycle {
+  days_before: number;
+  at_least: number;
+  after_limit: "next_month" | "schedule"; // once a stop or target has closed the last trade
 }
 
 /** When open interest says that an option is worth buying */
@@ -365,6 +373,7 @@ export interface PositionGreeks {
 
 export interface SeenPosition extends Partial<PositionGreeks> {
   id: string;
+  strike: number; // the one these figures are for
   lot: number;
   state: "open" | "closed" | "expired" | "waiting" | "no price";
   units?: number;
@@ -402,6 +411,12 @@ export interface SimulatorView {
   day_open: number;
   previous_close: number | null;
   expiries: string[];
+  expiry_notes: {
+    expiry: string;
+    monthly: boolean | null; // null: not known
+    moved_from: string | null; // the usual day, which was a holiday
+  }[];
+  strikes: Record<string, Record<OptionKind, number[]>>; // of each expiry that is held
   chain: SimulatorChain | null;
   straddle: { at: string; price: number; strike: number }[];
   positions: SeenPosition[];
@@ -564,6 +579,7 @@ export interface BacktestReport {
   days: number;
   skipped: { day: string; reason: string }[];
   skipped_count: number;
+  requests?: number; // for data that was not saved yet
   quiet?: number; // days on which its open interest signal did not come
   versions_tried: number;
   warnings: string[];
@@ -744,6 +760,7 @@ export interface AutoRun {
   underlying: string;
   enter_at: string;
   enter_until: string | null; // it waits for a signal between the two
+  days_before: number | null; // it trades each monthly expiry once, this many days ahead
   is_on: boolean;
   is_running: boolean;
   is_outdated: boolean;

@@ -157,6 +157,14 @@ class StrategyRunner:
                 return
             account_id, tag, name, begun = run.account_id, run.tag, run.name, run.started_at
             max_loss = plan.loss_limit(session, account_id, run.max_loss, now)
+            last = session.execute(
+                select(AutoLeg.expiry, AutoDay.reason)
+                .join(AutoDay, AutoDay.id == AutoLeg.day_id)
+                .where(AutoDay.run_id == run_id, AutoLeg.opened_at.is_not(None))
+                .order_by(AutoLeg.id.desc())
+                .limit(1)
+            ).one_or_none()
+        expiry: date | None = None
         prices = self._prices(strategy.underlying)
         allowed = strategy.days_to_expiry
         problem = ""
@@ -167,12 +175,20 @@ class StrategyRunner:
             if allowed and plan.days_to_expiry(prices, strategy, moment) not in allowed:
                 self._note(run_id, None, considered=today)
                 return
+            if strategy.cycle is not None:
+                first_day = begun.astimezone(IST).date()
+                expiry = plan.cycle_expiry(
+                    prices, strategy, now, first_day, *(last or (None, None))
+                )
+                if expiry is None:
+                    self._note(run_id, None, considered=today)
+                    return
             if strategy.signal is not None:
                 reading = self._signal(run_id, prices, strategy, begun, now)
                 if reading is None:
                     return
                 strategy = strategy.pointing(reading.direction == "up")
-            chosen = plan.make_plan(prices, strategy, now)
+            chosen = plan.make_plan(prices, strategy, now, expiry)
             with Session(self._engine) as session:
                 known = plan.find_contracts(session, strategy, chosen.choices, now)
             request = plan.make_request(
@@ -297,7 +313,8 @@ class StrategyRunner:
             run.considered = day
             missed = plan.last_entry(strategy, day) >= run.started_at
             # Whether the days to expiry were right is no longer known, so nothing is said.
-            if missed and plan.trades_on(strategy, day) and not strategy.days_to_expiry:
+            only_some = strategy.days_to_expiry or strategy.cycle
+            if missed and plan.trades_on(strategy, day) and not only_some:
                 self._skip(session, run, day, f"The system was not running at {clock}")
         due, last = plan.entry_time(strategy, today), plan.last_entry(strategy, today)
         if now < due or (run.considered is not None and run.considered >= today):
@@ -580,7 +597,8 @@ class StrategyRunner:
                 try:
                     # A strategy that follows a signal may have been turned around.
                     way = strategy.pointing(leg.kind == strategy.legs[leg.leg].option)
-                    found[leg.id] = plan.choose(source, way, leg.leg, now)[0]
+                    expiry = leg.expiry if strategy.cycle else None
+                    found[leg.id] = plan.choose(source, way, leg.leg, now, expiry)[0]
                 except Missing:
                     found[leg.id] = None  # it can no longer be opened, so it stays closed
         return found

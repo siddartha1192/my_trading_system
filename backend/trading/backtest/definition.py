@@ -130,6 +130,29 @@ class OiSignal(_Strict):
         return self
 
 
+class MonthlyCycle(_Strict):
+    """One trade for each monthly expiry in India, opened weeks ahead.
+
+    Only one trade is open at a time, and the next one is always for a later expiry. It is
+    opened `days_before` trading days before that expiry. If that day has passed:
+
+    - After a stop or target, the next month is taken at once (`after_limit`).
+    - Otherwise, such as after an expiry, a month with fewer than `at_least` days left is
+      passed over. Or every later trade would be opened when the last one expired, which is
+      never `days_before` ahead.
+    """
+
+    days_before: int = Field(default=40, ge=2, le=50)
+    at_least: int = Field(default=30, ge=1, le=50)
+    after_limit: Literal["next_month", "schedule"] = "next_month"
+
+    @model_validator(mode="after")
+    def _in_order(self) -> Self:
+        if self.at_least > self.days_before:
+            raise ValueError("The latest entry cannot come before the usual one")
+        return self
+
+
 class Strategy(_Strict):
     underlying: Underlying
     legs: list[Leg] = Field(min_length=1, max_length=8)
@@ -152,6 +175,23 @@ class Strategy(_Strict):
     move_to_cost: bool = False
     # Left out when there is none, so that strategies saved before it existed stay the same.
     signal: OiSignal | None = Field(default=None, exclude_if=lambda signal: signal is None)
+
+    cycle: MonthlyCycle | None = Field(default=None, exclude_if=lambda cycle: cycle is None)
+
+    @model_validator(mode="after")
+    def _cycle_fits(self) -> Self:
+        if self.cycle is None:
+            return self
+        if self.underlying.market != Market.INDIA:
+            raise ValueError("One trade for each monthly expiry is only possible in India")
+        if any(leg.expiry != "monthly" for leg in self.legs):
+            raise ValueError("With one trade for each monthly expiry, every leg must be monthly")
+        if self.signal is not None or self.days_to_expiry:
+            raise ValueError(
+                "One trade for each monthly expiry sets the day of the entry, so it cannot be"
+                " combined with a signal or with other days before expiry"
+            )
+        return self
 
     @model_validator(mode="after")
     def _fits_together(self) -> Self:

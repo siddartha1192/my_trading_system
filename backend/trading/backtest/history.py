@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from trading.backtest.definition import Underlying
+from trading.backtest.expiries import without_replaced
 from trading.backtest.models import PastList, PastPrices
 from trading.core.config import IST
 
@@ -253,7 +254,15 @@ class History:
             lambda: [day.isoformat() for day in self.source.expiries(underlying, first, last)],
             until=last,
         )
-        return [date.fromisoformat(item) for item in items]
+        # Cleaned here and not where it is saved, so that lists from before are cleaned as well.
+        return without_replaced(underlying, (date.fromisoformat(item) for item in items))
+
+    def upcoming(self, underlying: Underlying, day: date) -> list[date]:
+        """The expiries of India from a day on, for the next months at least."""
+        years = [day.year] + ([day.year + 1] if day.month >= 11 else [])
+        found = [item for year in years for item in self.expiries(underlying, year)]
+        # Once more, for a day at the end of a year whose replacement is in the next.
+        return [item for item in without_replaced(underlying, found) if item >= day]
 
     def contracts(self, underlying: Underlying, expiry: date) -> list[Option]:
         def ask() -> list[Any]:

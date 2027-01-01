@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from trading.autorun.prices import LiveOption, LivePrices
 from trading.backtest import pricing, rules
 from trading.backtest.definition import Leg, Strategy
+from trading.backtest.expiries import without_replaced
 from trading.backtest.rules import Missing
 from trading.core.config import IST
 from trading.instruments.models import Broker, BrokerSymbol, Market
@@ -90,20 +91,71 @@ def _expiry(prices: LivePrices, strategy: Strategy, leg: Leg, now: datetime) -> 
     return rules.india_expiry(leg, prices.expiries(strategy.underlying, first))
 
 
-def days_to_expiry(prices: LivePrices, strategy: Strategy, now: datetime) -> int:
+def _monthly(prices: LivePrices, strategy: Strategy, now: datetime) -> list[date]:
+    local = now.astimezone(IST)
+    first = rules.first_india_expiry(local.date(), local.hour * 60 + local.minute)
+    listed = prices.expiries(strategy.underlying, first)
+    return rules.monthly(without_replaced(strategy.underlying, listed))
+
+
+def cycle_expiry(
+    prices: LivePrices,
+    strategy: Strategy,
+    now: datetime,
+    began: date,
+    last: date | None,
+    ended: str | None,
+) -> date | None:
+    """The monthly expiry to open a trade for now, if it is time to.
+
+    `last` is the expiry of the last trade, or None if there was none since the day it `began`,
+    and `ended` is why that trade was closed.
+    """
+    assert strategy.cycle is not None
+    today, upcoming = now.astimezone(IST).date(), _monthly(prices, strategy, now)
+    if last is None:
+        last = rules.cycle_start(
+            strategy.cycle, upcoming, lambda expiry: rules.trading_days_until(began, expiry)
+        )
+    return rules.cycle_expiry(
+        strategy.cycle,
+        upcoming,
+        lambda expiry: rules.trading_days_until(today, expiry),
+        last,
+        ended,
+    )
+
+
+def _closest(prices: LivePrices, strategy: Strategy, now: datetime) -> date:
+    """To show what a monthly cycle would trade, on a day on which it would not."""
+    assert strategy.cycle is not None
+    today, wanted = now.astimezone(IST).date(), strategy.cycle.days_before
+    found = _monthly(prices, strategy, now)
+    if not found:
+        raise Missing("No expiry was found")
+    return min(found, key=lambda item: abs(rules.trading_days_until(today, item) - wanted))
+
+
+def days_to_expiry(
+    prices: LivePrices, strategy: Strategy, now: datetime, expiry: date | None = None
+) -> int:
     today = now.astimezone(IST).date()
-    expiry = _expiry(prices, strategy, strategy.legs[0], now)
+    expiry = expiry or _expiry(prices, strategy, strategy.legs[0], now)
     if is_india(strategy):
         return rules.trading_days_until(today, expiry)
     return (expiry - today).days
 
 
 def choose(
-    prices: LivePrices, strategy: Strategy, index: int, now: datetime
+    prices: LivePrices,
+    strategy: Strategy,
+    index: int,
+    now: datetime,
+    expiry: date | None = None,
 ) -> tuple[Choice, float]:
     """Pick the option for one leg, and return the underlying's price it was picked by."""
     leg = strategy.legs[index]
-    expiry = _expiry(prices, strategy, leg, now)
+    expiry = expiry or _expiry(prices, strategy, leg, now)
     expires_at = _expires_at(strategy, expiry)
     chain = prices.chain(strategy.underlying, expiry)
     options = sorted(
@@ -117,14 +169,19 @@ def choose(
     if not options:
         raise Missing(f"No {leg.option} contracts were found for {expiry:%d %b %Y}")
     if leg.strike.by in ("premium", "delta"):
-        chosen = _by_price(prices, leg, options, chain.spot, expires_at - now)
+        chosen = _by_price(prices, strategy, leg, options, chain.spot, expires_at - now)
     else:
         chosen = options[rules.pick_strike(leg, [option.strike for option in options], chain.spot)]
     return Choice(index, chosen, expires_at), chain.spot
 
 
 def _by_price(
-    prices: LivePrices, leg: Leg, options: list[LiveOption], spot: float, left: timedelta
+    prices: LivePrices,
+    strategy: Strategy,
+    leg: Leg,
+    options: list[LiveOption],
+    spot: float,
+    left: timedelta,
 ) -> LiveOption:
     near = sorted(options, key=lambda option: abs(option.strike - spot))[:_MOST_PRICED]
     known = prices.prices(near)
@@ -138,15 +195,22 @@ def _by_price(
             found.append((abs(value - leg.strike.value), option))
     if not found:
         raise Missing(f"No {leg.option} price was found")
-    return min(found, key=lambda item: item[0])[1]
+    off, chosen = min(found, key=lambda item: item[0])
+    if rules.is_other_delta(strategy, leg, leg.strike.value + off):
+        raise Missing(f"No {leg.option} has a delta near {leg.strike.value:g}")
+    return chosen
 
 
-def make_plan(prices: LivePrices, strategy: Strategy, now: datetime) -> Plan:
+def make_plan(
+    prices: LivePrices, strategy: Strategy, now: datetime, expiry: date | None = None
+) -> Plan:
     """Choose every leg. Raises Missing or NoPrices if that is not possible now."""
-    picked = [choose(prices, strategy, index, now) for index in range(len(strategy.legs))]
+    if strategy.cycle is not None and expiry is None:
+        expiry = _closest(prices, strategy, now)
+    picked = [choose(prices, strategy, index, now, expiry) for index in range(len(strategy.legs))]
     return Plan(
         spot=picked[0][1],
-        days_to_expiry=days_to_expiry(prices, strategy, now),
+        days_to_expiry=days_to_expiry(prices, strategy, now, expiry),
         choices=tuple(choice for choice, _ in picked),
     )
 

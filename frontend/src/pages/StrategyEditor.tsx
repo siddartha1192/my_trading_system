@@ -7,6 +7,7 @@ import {
   type BacktestOptions,
   type BacktestPeriod,
   type BacktestRun,
+  type MonthlyCycle,
   type OiRsi,
   type OiSignal,
   type SavedStrategy,
@@ -93,12 +94,16 @@ export function StrategyEditor() {
   );
 }
 
-function defaultPeriod(options: BacktestOptions, underlying: string): BacktestPeriod {
+function defaultPeriod(
+  options: BacktestOptions,
+  underlying: string,
+  months = 6,
+): BacktestPeriod {
   const chosen = options.underlyings.find((item) => item.key === underlying);
   const last = new Date(`${todayInIndia()}T00:00:00Z`);
   last.setUTCDate(last.getUTCDate() - 1);
   const first = new Date(last);
-  first.setUTCMonth(first.getUTCMonth() - 6);
+  first.setUTCMonth(first.getUTCMonth() - months);
   const day = (moment: Date) => moment.toISOString().slice(0, 10);
   const earliest = chosen?.first_day ?? day(first);
   return {
@@ -130,7 +135,9 @@ function Editor({
   const [draft, setDraft] = useState(start);
   const [legs, setLegs] = useState(() => start.legs.map(withId));
   const [period, setPeriod] = useState<BacktestPeriod>(
-    () => runs[0]?.period ?? defaultPeriod(options, start.underlying),
+    // With about one trade a month, half a year says nothing.
+    () =>
+      runs[0]?.period ?? defaultPeriod(options, start.underlying, start.cycle ? 24 : undefined),
   );
   const chosen = options.underlyings.find((item) => item.key === draft.underlying);
   const india = chosen?.market === "india";
@@ -147,6 +154,7 @@ function Editor({
         underlying: key,
         enter_at: example.enter_at,
         exit_at: example.exit_at,
+        cycle: undefined,
         ...(draft.limit_unit === "money" ? { stop: null, target: null, trail: false } : {}),
       });
       setLegs((now) =>
@@ -163,6 +171,16 @@ function Editor({
       capital: next.currency === currency ? now.capital : usual.capital,
       first_day: now.first_day < next.first_day ? next.first_day : now.first_day,
     }));
+  };
+
+  /** Trade each monthly expiry once. Everything else that chooses a day gives way to that. */
+  const setCycle = (cycle: MonthlyCycle | undefined) => {
+    change(
+      cycle
+        ? { cycle, signal: undefined, days_to_expiry: [], hold_to_expiry: true }
+        : { cycle: undefined },
+    );
+    if (cycle) setLegs((now) => now.map((leg) => ({ ...leg, expiry: "monthly" })));
   };
 
   const save = useMutation({
@@ -243,6 +261,7 @@ function Editor({
                 leg={leg}
                 number={index + 1}
                 india={india}
+                monthly={draft.cycle !== undefined}
                 onChange={(part) =>
                   setLegs((now) =>
                     now.map((item) => (item.id === leg.id ? { ...item, ...part } : item)),
@@ -272,7 +291,27 @@ function Editor({
         <section>
           <h2>When to trade</h2>
           <div className="fields">
-            <label>
+            {india && (
+              <label>
+                How often
+                <select
+                  value={draft.cycle ? "cycle" : "days"}
+                  onChange={(event) =>
+                    setCycle(event.target.value === "cycle" ? USUAL_CYCLE : undefined)
+                  }
+                >
+                  <option value="days">On every day that fits</option>
+                  <option value="cycle">Once for each monthly expiry</option>
+                </select>
+              </label>
+            )}
+            {draft.cycle && (
+              <CycleFields
+                cycle={draft.cycle}
+                onChange={(part) => change({ cycle: { ...(draft.cycle as MonthlyCycle), ...part } })}
+              />
+            )}
+            {!draft.cycle && <label>
               Enter
               <select
                 value={draft.signal?.setup ?? "time"}
@@ -301,7 +340,7 @@ function Editor({
                 <option value="flow">When open interest and price agree</option>
                 <option value="rsi">When puts minus calls and RSI agree</option>
               </select>
-            </label>
+            </label>}
             <label>
               {draft.signal ? "Look from" : "Enter at"} (India time)
               <input
@@ -353,14 +392,24 @@ function Editor({
                 </label>
               </>
             )}
-            <label>
+            {!draft.cycle && <label>
               Only this many days before expiry
               <DaysField
                 value={draft.days_to_expiry}
                 onChange={(days) => change({ days_to_expiry: days })}
               />
-            </label>
+            </label>}
           </div>
+          {draft.cycle && (
+            <p className="muted small">
+              One trade is open at a time, {draft.cycle.days_before} trading days before its
+              monthly expiry.{" "}
+              {draft.cycle.after_limit === "next_month" &&
+                `After a stop or target it goes on with the next month: on its usual day, or the next time it is ${draft.enter_at.slice(0, 5)} if that day has passed. `}
+              {draft.cycle.after_limit === "next_month" ? "After an expiry" : "After each trade"}, a
+              month with fewer than {draft.cycle.at_least} trading days left is passed over.
+            </p>
+          )}
           {draft.signal && (
             <p className="muted small">
               Write the legs for a rising market. When the signal points down, calls and puts change
@@ -424,6 +473,13 @@ function Editor({
               />
             </label>
           </div>
+          {draft.limit_unit === "premium" && (
+            <p className="muted small">
+              100% is all the premium paid or received when the trade is opened. For a Batman,
+              strangle or condor, that is the profit of the flat middle of its payoff at expiry,
+              before charges.
+            </p>
+          )}
           <label className="check">
             <input
               type="checkbox"
@@ -558,6 +614,59 @@ function Progress({ saved }: { saved: SavedStrategy }) {
         <TradeLinks to={start} />
         <span className="muted small">They use the rules as they were last saved.</span>
       </p>
+    </>
+  );
+}
+
+const USUAL_CYCLE: MonthlyCycle = {
+  days_before: 40,
+  at_least: 30,
+  after_limit: "next_month",
+};
+
+function CycleFields({
+  cycle,
+  onChange,
+}: {
+  cycle: MonthlyCycle;
+  onChange: (part: Partial<MonthlyCycle>) => void;
+}) {
+  return (
+    <>
+      <label>
+        Trading days before expiry
+        <NumberField
+          value={cycle.days_before}
+          least={2}
+          most={50}
+          whole
+          required
+          onChange={(value) => onChange({ days_before: value ?? USUAL_CYCLE.days_before })}
+        />
+      </label>
+      <label>
+        Pass over a month with fewer than
+        <NumberField
+          value={cycle.at_least}
+          least={1}
+          most={cycle.days_before}
+          whole
+          required
+          onChange={(value) => onChange({ at_least: value ?? 1 })}
+        />
+      </label>
+      <label>
+        After a stop or target
+        <select
+          value={cycle.after_limit}
+          onChange={(event) =>
+            onChange({ after_limit: event.target.value as MonthlyCycle["after_limit"] })
+          }
+        >
+          <option value="next_month">Go on with the next month</option>
+          <option value="schedule">Wait for the usual day</option>
+        </select>
+      </label>
     </>
   );
 }
@@ -748,12 +857,14 @@ function LegFields({
   leg,
   number,
   india,
+  monthly,
   onChange,
   onRemove,
 }: {
   leg: StrategyLeg;
   number: number;
   india: boolean;
+  monthly: boolean; // it has to be
   onChange: (part: Partial<StrategyLeg>) => void;
   onRemove: (() => void) | undefined;
 }) {
@@ -795,6 +906,7 @@ function LegFields({
         Expiry
         <select
           value={leg.expiry}
+          disabled={monthly}
           onChange={(event) => onChange({ expiry: event.target.value as StrategyLeg["expiry"] })}
         >
           <option value="nearest">{india ? "Nearest" : "Same day"}</option>

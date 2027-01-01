@@ -42,6 +42,12 @@ from trading.orders.margin import estimate_margin
 from trading.simulator.tape import Recordings
 
 STILL_OPEN = "It would still be open today"
+
+
+class StillOpen(Missing):
+    """The trade would end on a day that is not over."""
+
+
 _FRESH = 5  # minutes. Older prices do not count as the price now.
 _FEWEST_MINUTES = 300  # fewer in a day means that index prices are missing
 _INDIA_TICK = 0.05
@@ -89,6 +95,7 @@ class Trade:
     margin: float
     spot: float
     legs: list[LegResult]
+    untraded: int = 0  # days on which an option it held did not trade
 
     @property
     def net(self) -> float:
@@ -121,6 +128,7 @@ class Outcome:
     calendar: list[date] = field(default_factory=list)  # every day the market was open
     unconfirmed_lots: int = 0
     quiet: int = 0  # days on which its open interest signal did not come
+    requests: int = 0  # for prices or lists that were not saved yet
 
 
 type Progress = Callable[[float, str], None]
@@ -137,13 +145,27 @@ class Entry:
     start: int  # minutes since the epoch
     strategy: Strategy
     signal: Reading | None = None
+    expiry: date | None = None  # given by a monthly cycle, or else each leg finds its own
 
 
 class Backtest:
     """Finds the days to trade, and the contracts and costs of each."""
 
-    def __init__(self, strategy: Strategy, period: Period, history: History) -> None:
+    def __init__(
+        self,
+        strategy: Strategy,
+        period: Period,
+        history: History,
+        *,
+        after: date | None = None,
+        ended: str | None = None,
+    ) -> None:
+        """For a monthly cycle that had begun before this test, `after` is the last expiry
+        that it is done with, and `ended` is why that trade was closed."""
+        self._ended = ended
+        self._asked_before = history.downloads  # tests of nearby settings share one history
         self.strategy = strategy
+        self._after = after
         self.is_india = strategy.underlying.market == Market.INDIA
         self._period = period
         self._history = history
@@ -157,14 +179,23 @@ class Backtest:
         outcome = Outcome()
         entries = self._load_days(progress, outcome)
         self._download(entries, progress)
-        busy_until = 0
-        for day in entries:
+        busy_until, after, ended = 0, date.min, self._ended
+        if self.strategy.cycle and entries:
+            after = self._after or self._cycle_start(entries[0])
+        for done, day in enumerate(entries):
             if self._history.stopped.is_set():
                 raise Stopped
+            expiry: date | None = None
+            if self.strategy.cycle:
+                if self._start(day) < busy_until:
+                    continue
+                if (expiry := self._cycle_expiry(day, after, ended)) is None:
+                    continue
+                progress(0.9 + 0.1 * done / len(entries), f"Testing the trade of {day:%d %b %Y}")
             try:
                 if not self._wants(day):
                     continue
-                entry = self.entry(day)
+                entry = self.entry(day, expiry)
                 if entry is None:
                     outcome.quiet += 1
                     continue
@@ -173,12 +204,16 @@ class Backtest:
                 trade = Replay(self, day, entry).run()
             except Missing as exc:
                 outcome.skipped.append(Skipped(day, str(exc)))
+                if expiry is not None and isinstance(exc, StillOpen):
+                    after = expiry  # the same on every other day before it
                 continue
             outcome.trades.append(trade)
+            after, ended = trade.expiry, trade.reason
             busy_until = trade.exited_at
             if not terms.lot_is_confirmed(self._underlying, trade.expiry):
                 outcome.unconfirmed_lots += 1
         outcome.skipped.sort(key=lambda item: item.day)
+        outcome.requests = self._history.downloads - self._asked_before
         return outcome
 
     # Preparing
@@ -224,6 +259,9 @@ class Backtest:
 
     def _longest_trade(self) -> int:
         """Calendar days, on the safe side."""
+        if (cycle := self.strategy.cycle) is not None:
+            # Also how far ahead trading days are counted, so it reaches the expiry.
+            return cycle.days_before * 7 // 5 + 14
         if not self.strategy.hold_to_expiry:
             return self.strategy.exit_after_days * 2 + 7 if self.strategy.exit_after_days else 0
         longest = {"nearest": 40, "next": 70, "weekly": 40, "monthly": 40}
@@ -238,17 +276,25 @@ class Backtest:
         def prepare(day: date) -> None:
             if self._history.stopped.is_set():
                 return
+            expiry = None
+            if (cycle := self.strategy.cycle) is not None:
+                # Later entries depend on how the trade before went, so they are read as needed.
+                expiry = self._cycle_expiry(day, date.min, None)
+                if expiry is None or self.days_to_expiry(day, expiry) != cycle.days_before:
+                    return
             try:
-                if self._wants(day) and (entry := self.entry(day)) is not None:
+                if self._wants(day) and (entry := self.entry(day, expiry)) is not None:
                     for leg in entry.strategy.legs:
-                        option = self.choose(leg, day, entry.start)
+                        option = self.choose(leg, day, entry.start, expiry)
                         self.candles(option, day, self.exit_minute(option, day))
             except Missing:
                 pass  # reported when the day is tested
 
         with ThreadPoolExecutor(self._history.source.threads) as pool:
             for done, _ in enumerate(pool.map(prepare, entries), 1):
-                doing = f"Reading option prices, {entries[done - 1]:%d %b %Y}"
+                asked = self._history.downloads - self._asked_before
+                how = f"{asked:,} requests for new data so far" if asked else "all saved already"
+                doing = f"Reading option prices, {entries[done - 1]:%d %b %Y} ({how})"
                 progress(0.2 + 0.7 * done / len(entries), doing)
 
     # Time
@@ -256,11 +302,34 @@ class Backtest:
     def _start(self, day: date) -> int:
         return _at(day, self.strategy.enter_at)
 
-    def entry(self, day: date) -> Entry | None:
+    def _upcoming(self, day: date) -> list[date]:
+        first = rules.first_india_expiry(day, self._start(day) - midnight(day))
+        return self._history.upcoming(self._underlying, first)
+
+    def _cycle_expiry(self, day: date, after: date, ended: str | None) -> date | None:
+        """The expiry to open a trade for on this day, if it is time to."""
+        assert self.strategy.cycle is not None
+        return rules.cycle_expiry(
+            self.strategy.cycle,
+            self._upcoming(day),
+            lambda expiry: self.days_to_expiry(day, expiry),
+            after,
+            ended,
+        )
+
+    def _cycle_start(self, day: date) -> date:
+        assert self.strategy.cycle is not None
+        return rules.cycle_start(
+            self.strategy.cycle,
+            self._upcoming(day),
+            lambda expiry: self.days_to_expiry(day, expiry),
+        )
+
+    def entry(self, day: date, expiry: date | None = None) -> Entry | None:
         """None if the strategy waits for a signal that did not come."""
         rule = self.strategy.signal
         if rule is None:
-            return Entry(self._start(day), self.strategy)
+            return Entry(self._start(day), self.strategy, expiry=expiry)
         if day not in self._entries:
             expiry = self._expiry(self.strategy.legs[0], day, self._start(day))
             flow = self._book.flow(
@@ -282,9 +351,9 @@ class Backtest:
         allowed = self.strategy.days_to_expiry
         return not allowed or self.days_to_expiry(day) in allowed
 
-    def days_to_expiry(self, day: date) -> int:
+    def days_to_expiry(self, day: date, expiry: date | None = None) -> int:
         """Until the first leg expires. In India only trading days count."""
-        expiry = self._expiry(self.strategy.legs[0], day, self._start(day))
+        expiry = expiry or self._expiry(self.strategy.legs[0], day, self._start(day))
         if not self.is_india:
             return (expiry - day).days
         known = sum(day < item <= expiry for item in self._days)
@@ -301,10 +370,10 @@ class Backtest:
                 index = bisect_right(self._days, day) - 1 + after
                 end_day = self._days[index] if index < len(self._days) else None
             if end_day is None:
-                raise Missing(STILL_OPEN)
+                raise StillOpen(STILL_OPEN)
             end = min(_at(end_day, self.strategy.exit_at), option.expires_at)
         if day_of(end) > self._history.last_day:
-            raise Missing(STILL_OPEN)
+            raise StillOpen(STILL_OPEN)
         return end
 
     def minutes(self, start: int, end: int) -> list[int]:
@@ -340,19 +409,12 @@ class Backtest:
         if not self.is_india:
             return rules.crypto_expiry(leg, day, since)
         first = rules.first_india_expiry(day, since)
-        years = [first.year] + ([first.year + 1] if first.month >= 11 else [])
-        upcoming = [
-            item
-            for year in years
-            for item in self._history.expiries(self._underlying, year)
-            if item >= first
-        ]
-        return rules.india_expiry(leg, upcoming)
+        return rules.india_expiry(leg, self._history.upcoming(self._underlying, first))
 
-    def choose(self, leg: Leg, day: date, minute: int) -> Option:
+    def choose(self, leg: Leg, day: date, minute: int, expiry: date | None = None) -> Option:
         """Pick a contract with what was known just before `minute`, for the trade of `day`."""
         spot = self.spot(minute)
-        expiry = self._expiry(leg, day_of(minute), minute)
+        expiry = expiry or self._expiry(leg, day_of(minute), minute)
         options = sorted(
             (
                 option
@@ -405,13 +467,27 @@ class Backtest:
                 low, high = (middle + 3, high) if middle < money else (low, middle - 3)
         if not found:
             raise Missing(f"No {leg.option} price was found at {clock(minute)}")
-        return options[min(found, key=lambda at: abs(found[at] - wanted))]
+        best = min(found, key=lambda at: abs(found[at] - wanted))
+        if rules.is_other_delta(self.strategy, leg, found[best]):
+            raise Missing(f"No {leg.option} with a delta near {wanted:g} traded at the entry")
+        return options[best]
+
+    def untraded(self, leg: LegResult, traded: set[date]) -> int:
+        """Days on which an option was held without a single trade in it."""
+        first, last = day_of(leg.opened_at), day_of(leg.closed_at)
+        return sum(first < day <= last and day not in traded for day in self._days)
 
     def candles(self, option: Option, day: date, end: int) -> dict[int, Candle]:
-        """Every minute of a contract from a day until the end of the trade."""
+        """Every minute of a contract from a day until the end of the trade.
+
+        Options that are weeks from expiry have days without a trade. That cannot be known when
+        a trade is opened, so leaving such trades out would be peeking. Their last price stays,
+        and the report says how often that was.
+        """
         candles: dict[int, Candle] = {}
         for each, prices in self._history.option(option, day, day_of(end)).items():
-            if not len(prices) and len(self._spots.get(each, ())):
+            may_be_empty = self.strategy.cycle is not None and each > day
+            if not len(prices) and len(self._spots.get(each, ())) and not may_be_empty:
                 raise Missing(f"No prices for {_name(option)} on {each:%d %b %Y}")
             candles |= prices.candles(midnight(each))
         return candles
@@ -462,6 +538,8 @@ class Replay:
         self._strategy = entry.strategy
         self._day = day
         self._start = entry.start
+        self._expiry = entry.expiry
+        self._traded: dict[str, set[date]] = {}  # the days on which each option traded
         self._open: list[_Open] = []
         self._waiting: list[_Open] = []  # stopped, and to be opened again
         self._closed: list[LegResult] = []
@@ -469,7 +547,12 @@ class Replay:
     def run(self) -> Trade:
         test, strategy = self._test, self._strategy
         for index, leg in enumerate(strategy.legs):
-            option = test.choose(leg, self._day, self._start)
+            option = test.choose(leg, self._day, self._start, self._expiry)
+            if self._strategy.cycle is not None and any(
+                each.option.symbol == option.symbol and each.result.side != leg.side
+                for each in self._open
+            ):
+                raise Missing(f"Two legs would buy and sell the same option, {_name(option)}")
             end = test.exit_minute(option, self._day)
             candles = test.candles(option, self._day, end)
             soon = range(self._start, min(self._start + FILL_WITHIN, end))
@@ -509,7 +592,7 @@ class Replay:
         return Trade(
             day=self._day,
             expiry=expiry,
-            days_to_expiry=test.days_to_expiry(self._day),
+            days_to_expiry=test.days_to_expiry(self._day, self._expiry),
             entered_at=entered,
             exited_at=final.closed_at,
             reason=final.reason,
@@ -517,6 +600,7 @@ class Replay:
             margin=float(margin.total),
             spot=spot,
             legs=closed,
+            untraded=sum(test.untraded(leg, self._traded[leg.symbol]) for leg in closed),
         )
 
     def _results(self) -> list[LegResult]:
@@ -535,6 +619,7 @@ class Replay:
         midway: bool = False,
     ) -> None:
         leg = self._strategy.legs[index]
+        self._traded.setdefault(option.symbol, set()).update(map(day_of, candles))
         paid, lost = self._test.slip(price, leg.side, minute)
         units = leg.lots * option.size
         result = LegResult(
@@ -636,7 +721,7 @@ class Replay:
             option, candles, ends_at = old.option, old.candles, old.ends_at
             if rule.reenter == "now":
                 try:
-                    option = self._test.choose(rule, self._day, minute)
+                    option = self._test.choose(rule, self._day, minute, self._expiry)
                     ends_at = min(self._test.exit_minute(option, self._day), old.ends_at)
                     candles = self._test.candles(option, day_of(minute), ends_at)
                 except Missing:

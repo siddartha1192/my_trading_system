@@ -3,7 +3,15 @@
 from datetime import time
 from typing import Any
 
-from trading.backtest.definition import Leg, OiRsi, OiSignal, Strategy, Strike, Underlying
+from trading.backtest.definition import (
+    Leg,
+    MonthlyCycle,
+    OiRsi,
+    OiSignal,
+    Strategy,
+    Strike,
+    Underlying,
+)
 from trading.instruments.models import Market
 
 
@@ -36,7 +44,7 @@ def templates(underlying: Underlying) -> list[tuple[str, str, Strategy]]:
     """Return a name, an explanation and the strategy of each."""
     found = _all(underlying)
     if underlying.market == Market.INDIA:
-        return found
+        return [*found, _batman(underlying)]
     # One Delta lot is only 0.001 BTC or 0.01 ETH.
     lots = 100
     return [
@@ -49,6 +57,28 @@ def templates(underlying: Underlying) -> list[tuple[str, str, Strategy]]:
         )
         for name, about, strategy in found
     ]
+
+
+def _batman(underlying: Underlying) -> tuple[str, str, Strategy]:
+    """A ratio spread on each side. Its payoff has two peaks with a flat part between them,
+    and that part is worth the premium received. Stop and target are measured against it."""
+    near, far = Strike(by="delta", value=0.20), Strike(by="delta", value=0.16)
+    return (
+        "Batman",
+        "On each side, buys one option at delta 0.20 and sells two at 0.16, 40 trading days"
+        " before a monthly expiry. Stop and target are each the profit of the flat middle. Then"
+        " it goes on with the next month. Losses can be large when the price runs away.",
+        _strategy(
+            underlying,
+            _pair("buy", near, expiry="monthly") + _pair("sell", far, lots=2, expiry="monthly"),
+            enter_at=time(10, 0),  # these options hardly trade in the first minutes
+            hold_to_expiry=True,
+            stop=100,
+            target=100,
+            limit_unit="premium",
+            cycle=MonthlyCycle(),
+        ),
+    )
 
 
 def _all(underlying: Underlying) -> list[tuple[str, str, Strategy]]:

@@ -4,15 +4,18 @@ A backtest and a strategy running on live prices both make them here, so that a 
 past prices says something about what the same strategy does next.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Self
 
-from trading.backtest.definition import Leg, Strategy
+from trading.backtest.definition import Leg, MonthlyCycle, Strategy
 from trading.market_data.calendar import is_trading_day
 
 FILL_WITHIN = 5  # minutes. An entry that takes longer is missed.
+DELTA_WITHIN = 0.03  # further from the delta that was asked for, it is another trade
+SOONEST = 10  # trading days that the month after a stop or target must have left
+LIMITS = ("stop", "target", "overall stop", "overall target")  # reasons to have closed
 FURTHEST = 0.4  # strikes further from the money than this are never looked at
 INDIA_EXPIRES = 15 * 60 + 30  # minutes since midnight in India
 CRYPTO_EXPIRES = 17 * 60 + 30
@@ -44,10 +47,47 @@ def first_india_expiry(day: date, minute: int) -> date:
     return day if minute < INDIA_EXPIRES else day + timedelta(days=1)
 
 
+def monthly(upcoming: Sequence[date]) -> list[date]:
+    """The last expiry of each month."""
+    return sorted({(item.year, item.month): item for item in sorted(upcoming)}.values())
+
+
+def cycle_expiry(
+    cycle: MonthlyCycle,
+    upcoming: Sequence[date],
+    left: Callable[[date], int],
+    after: date,
+    ended: str | None,
+) -> date | None:
+    """The monthly expiry to open a trade for today. None if it is not time.
+
+    `left` counts the trading days until an expiry. `after` is the last one that is done with,
+    and `ended` is why its trade was closed.
+    """
+    fewest = cycle.at_least
+    if ended in LIMITS and cycle.after_limit == "next_month":
+        fewest = min(fewest, SOONEST)
+    return next(
+        (
+            expiry
+            for expiry in monthly(upcoming)
+            if expiry > after and fewest <= left(expiry) <= cycle.days_before
+        ),
+        None,
+    )
+
+
+def cycle_start(cycle: MonthlyCycle, upcoming: Sequence[date], left: Callable[[date], int]) -> date:
+    """The last expiry whose day to enter had passed when it all began. It is left alone, so
+    that the first trade is opened as early as it should be."""
+    passed = [expiry for expiry in monthly(upcoming) if left(expiry) < cycle.days_before]
+    return max(passed, default=date.min)
+
+
 def india_expiry(leg: Leg, upcoming: Sequence[date]) -> date:
     """Pick from the listed expiries that are still to come, in order."""
     if leg.expiry == "monthly":
-        upcoming = sorted({(item.year, item.month): item for item in upcoming}.values())
+        upcoming = monthly(upcoming)
     index = 1 if leg.expiry == "next" else 0
     if len(upcoming) <= index:
         raise Missing("No expiry was found")
@@ -70,6 +110,16 @@ def pick_strike(leg: Leg, strikes: Sequence[float], spot: float) -> int:
     if not 0 <= chosen < len(strikes):
         raise Missing(f"No strike was listed {abs(int(rule.value))} steps away")
     return chosen
+
+
+def is_other_delta(strategy: Strategy, leg: Leg, found: float) -> bool:
+    """Is the closest delta too far from the one wanted? Weeks from expiry, few strikes trade
+    at a time, and the next best one can make a very different trade."""
+    return (
+        strategy.cycle is not None
+        and leg.strike.by == "delta"
+        and abs(found - leg.strike.value) > DELTA_WITHIN
+    )
 
 
 def trading_days_until(day: date, expiry: date) -> int:
