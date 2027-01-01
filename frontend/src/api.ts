@@ -78,7 +78,15 @@ export interface StrategyDefinition {
   limit_unit: "money" | "premium";
   trail: boolean;
   move_to_cost: boolean;
+  cycle?: MonthlyCycle; // one trade for each monthly expiry, in India
   signal?: OiSignal; // it waits for open interest instead of entering at a fixed time
+}
+
+/** Trading days before the expiry at which its trade is opened, at first and at the latest */
+export interface MonthlyCycle {
+  days_before: number;
+  at_least: number;
+  after_limit: "next_month" | "schedule"; // once a stop or target has closed the last trade
 }
 
 /** When open interest says that an option is worth buying */
@@ -751,6 +759,7 @@ export interface AutoRun {
   underlying: string;
   enter_at: string;
   enter_until: string | null; // it waits for a signal between the two
+  days_before: number | null; // it trades each monthly expiry once, this many days ahead
   is_on: boolean;
   is_running: boolean;
   is_outdated: boolean;

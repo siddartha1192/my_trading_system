@@ -30,6 +30,15 @@ def nearby(strategy: Strategy) -> dict[str, Strategy]:
             f"Exit {_MINUTES} minutes earlier": {"exit_at": _shift(strategy.exit_at, -_MINUTES)},
             f"Exit {_MINUTES} minutes later": {"exit_at": _shift(strategy.exit_at, _MINUTES)},
         }
+    if strategy.cycle is not None:
+        for words, days in (("earlier", 5), ("later", -5)):
+            cycle = strategy.cycle
+            changes[f"Enter 5 days {words}"] = {
+                "cycle": {
+                    "days_before": cycle.days_before + days,
+                    "at_least": cycle.at_least + days,
+                }
+            }
     for words, share in (("tighter", 0.8), ("wider", 1.2)):
         moved: dict[str, object] = {}
         if any(leg.stop_pct for leg in strategy.legs):

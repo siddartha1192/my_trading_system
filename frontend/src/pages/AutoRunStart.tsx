@@ -47,7 +47,7 @@ export function AutoRunStart() {
       <p className="muted">
         {saved.data.definition.signal
           ? `It waits for its open interest signal from ${saved.data.definition.enter_at.slice(0, 5)} to ${saved.data.definition.signal.until.slice(0, 5)} India time, enters by itself when it comes,`
-          : `It enters at ${saved.data.definition.enter_at.slice(0, 5)} India time by itself`}{" "}
+          : `It enters at ${saved.data.definition.enter_at.slice(0, 5)} India time by itself${saved.data.definition.cycle ? `, ${saved.data.definition.cycle.days_before} trading days before each monthly expiry, with one trade at a time` : ""}`}{" "}
         and follows the same rules as the backtest, at live prices. The next day, its result is shown beside a
         backtest of the same day.
       </p>

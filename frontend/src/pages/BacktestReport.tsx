@@ -567,7 +567,9 @@ function Trades({ runId, currency }: { runId: number; currency: Currency }) {
                 <td className="small">
                   {trade.legs.map((leg, index) => (
                     <div key={index}>
-                      {leg.side === "sell" ? "Sell" : "Buy"} {leg.strike}{" "}
+                      {leg.side === "sell" ? "Sell" : "Buy"}{" "}
+                      {trade.legs.some((other) => other.lots !== leg.lots) && `${leg.lots} × `}
+                      {leg.strike}{" "}
                       {leg.kind === "CE" ? "call" : "put"},{" "}
                       {formatPrice(leg.opened_price.toFixed(2))} to{" "}
                       {formatPrice(leg.closed_price.toFixed(2))}

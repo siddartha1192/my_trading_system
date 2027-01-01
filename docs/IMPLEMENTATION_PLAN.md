@@ -321,6 +321,7 @@ All of the above, except the Python class, results by volatility and the steps i
 - **Dated terms:** lot sizes, transaction tax and exchange charges change on the days the exchanges announced. The sources are in `backend/trading/backtest/terms.py`.
 - **Checked** against results worked out by hand, and against a separate short calculation of 31 real days of a BTC short straddle, which gave the same result every day.
 - **Returns do not compound,** because the number of lots is fixed. The report shows a yearly rate instead of CAGR.
+- **One trade for each monthly expiry** (`MonthlyCycle`), added later for the Batman. The backtest and live trading share the rule that picks the month. These options trade rarely, so a strike whose delta is more than 0.03 off is refused. A day without a trade keeps the last price, and the report counts such days: leaving the trade out would use knowledge of the future.
 - **Still to do:** the AlgoTest comparison, the Python class, indicator entries and share options.
 
 ### Built after Phase 4: the option simulator

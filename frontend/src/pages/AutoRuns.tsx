@@ -71,6 +71,12 @@ function Status({ run }: { run: AutoRun }) {
         Waiting for a signal, {run.enter_at} to {run.enter_until}
       </>
     );
+  if (run.days_before)
+    return (
+      <>
+        Waiting for {run.enter_at}, {run.days_before} trading days before a monthly expiry
+      </>
+    );
   return <>Waiting for {run.enter_at}</>;
 }
 

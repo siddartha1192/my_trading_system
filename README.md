@@ -272,6 +272,7 @@ Prices are downloaded the first time and then kept. A year of a two-leg BTC stra
 
 - **Legs:** up to 8. Pick strikes by steps from the money, distance, premium or delta. Each leg can have a stop, target, trailing stop and re-entries.
 - **Whole trade:** a stop and target after charges, in money or as a share of the premium.
+- **Batman** (Indian indexes): on each side, buys one option at delta 0.20 and sells two at 0.16, 40 trading days before a monthly expiry. Stop and target are each 100% of the premium received, which is the profit of the flat middle of the payoff. After a stop or target it goes on with the next month, even if fewer than 40 days are left. After an expiry it takes the first month with at least 30 left. Every number can be changed, and **Once for each monthly expiry** works for any legs. It sells more options than it buys, so a price that runs away or jumps can lose more than the stop.
 - **Report:** result after costs, deepest fall, results by month, weekday, days to expiry and way out, every trade, and a CSV file.
 - **Skill or luck?** compares the first 70% of the period with the rest, and draws the trades again at random. **Test nearby settings** repeats the test with small changes.
 

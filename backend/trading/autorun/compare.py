@@ -2,13 +2,13 @@
 
 import logging
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Engine, or_, select
+from sqlalchemy import Engine, func, or_, select
 from sqlalchemy.orm import Session
 
-from trading.autorun.models import DONE, SKIPPED, AutoDay, AutoRun
+from trading.autorun.models import DONE, SKIPPED, AutoDay, AutoLeg, AutoRun
 from trading.backtest import report
 from trading.backtest.definition import Period, Strategy
 from trading.backtest.engine import STILL_OPEN, Backtest
@@ -53,6 +53,10 @@ def compare_next(
             return False
         day, run, capital = row
         day_id, definition = day.id, run.definition
+        # A monthly cycle that starts on this day has to begin with the expiry that was traded,
+        # however few days it had left, as if after a stop.
+        traded = session.scalar(select(func.min(AutoLeg.expiry)).where(AutoLeg.day_id == day.id))
+        after = traded - timedelta(days=1) if traded else date.min
         period = Period(
             first_day=day.day,
             last_day=day.day,
@@ -63,7 +67,8 @@ def compare_next(
     failure = ""
     try:
         strategy = Strategy.model_validate(definition)
-        outcome = Backtest(strategy, period, History(engine, make_source(strategy, now), today))
+        history = History(engine, make_source(strategy, now), today)
+        outcome = Backtest(strategy, period, history, after=after, ended="stop")
         found = _describe(outcome)
     except (HistoryError, ValueError) as exc:
         failure = str(exc)

@@ -97,6 +97,7 @@ class RunOut(BaseModel):
     underlying: str
     enter_at: str
     enter_until: str | None  # it waits for a signal between the two
+    days_before: int | None  # it trades each monthly expiry once, this many days ahead
     is_on: bool
     is_running: bool  # the process that trades it is alive
     is_outdated: bool  # the strategy was edited after this was started
@@ -240,6 +241,7 @@ def _describe(db: Session, runs: list[AutoRun]) -> list[RunOut]:
             name=run.name,
             underlying=run.definition["underlying"],
             enter_at=run.definition["enter_at"][:5],
+            days_before=(run.definition.get("cycle") or {}).get("days_before"),
             enter_until=(run.definition.get("signal") or {}).get("until", "")[:5] or None,
             is_on=run.is_on,
             is_running=run.seen_at is not None
