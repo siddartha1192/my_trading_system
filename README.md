@@ -249,7 +249,7 @@ Open **Simulator** and pick a day and time. BTC and ETH work without a login.
 3. Close single positions, switch them on and off, change their lots, or add others at a later time.
 4. Change a strike with **−** and **+** beside it, or pick one from the list. A position opened at the time shown is only corrected. An older one is **rolled**: it is closed at the current price, and the new strike is opened. Its result so far and the charges of both trades stay in the total.
 
-- **Expiries** are those of the exchange: the next four weekly ones and the next three monthly ones. Each shows its weekday. One that was moved for a holiday says so, such as Monday 23 November 2026 in place of Tuesday the 24th.
+- **Expiries** are those of the exchange: the next four weekly ones and the next two monthly ones. On the day a monthly one expires, it is shown as well. Each shows its weekday. One that was moved for a holiday says so, such as Monday 23 November 2026 in place of Tuesday the 24th.
 
 - **Payoff:** profit at expiry and now, breakevens, chance of profit, estimated margin and the usual range (σ). Profits and losses are also shown as a share of the margin, and prices as a distance from the price of now. Move the date and volatility to see what they would do.
 - **Also shown:** Greeks, profit over time, the straddle price, and open interest with max pain on recorded days.

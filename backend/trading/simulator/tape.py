@@ -347,7 +347,7 @@ class Tape:
             return crypto_expiries(day)
         if recorded := self._recorded_expiries(underlying, day, partly):
             return recorded
-        return offered(self._history.upcoming(underlying, day))
+        return offered(self._history.upcoming(underlying, day), day)
 
     def _chain(
         self,

@@ -44,7 +44,22 @@ def test_days_without_a_known_rule_are_kept() -> None:
     assert without_replaced(Underlying.BTC, days) == days
 
 
-def test_four_weeks_and_three_months() -> None:
-    later = [date(2027, 1, 5), date(2027, 1, 12), date(2027, 1, 25), date(2027, 2, 23)]
-    found = offered([*TUESDAYS, *later])
-    assert found == [*TUESDAYS, date(2027, 1, 25), date(2027, 2, 23)]
+def test_four_weeks_and_two_months() -> None:
+    december, january = date(2026, 12, 29), date(2027, 1, 25)
+    weeks = [*TUESDAYS[:4], date(2027, 1, 5), date(2027, 1, 12), date(2027, 1, 19)]
+    listed = sorted([date(2026, 11, 23), *weeks, december, january, date(2027, 2, 23)])
+
+    def on(day: date) -> list[date]:
+        return offered([item for item in listed if item >= day], day)
+
+    first_four = weeks[:4]
+    assert on(date(2026, 11, 20)) == [date(2026, 11, 23), *first_four, december]
+    # It expires today, and the next two months are there too.
+    assert on(date(2026, 11, 23)) == [date(2026, 11, 23), *first_four, december, january]
+    assert on(date(2026, 11, 25)) == [*first_four, december, january]
+    assert on(december) == [december, *weeks[4:], january, date(2027, 2, 23)]
+
+
+def test_an_index_without_weekly_expiries() -> None:
+    months = [date(2026, 12, 29), date(2027, 1, 25), date(2027, 2, 23), date(2027, 3, 30)]
+    assert offered(months, date(2026, 12, 1)) == months[:2]

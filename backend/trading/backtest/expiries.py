@@ -69,9 +69,16 @@ def without_replaced(underlying: Underlying, listed: Iterable[date]) -> list[dat
     return sorted(day for day in days if not is_replaced(day))
 
 
-def offered(upcoming: Sequence[date], *, weeklies: int = 4, months: int = 3) -> list[date]:
-    """What the exchange lists at a time: the next weekly expiries and the next monthly ones."""
+def offered(
+    upcoming: Sequence[date], today: date, *, weeklies: int = 4, months: int = 2
+) -> list[date]:
+    """The next weekly expiries and the next monthly ones.
+
+    A monthly one that expires today can still be traded, so it is shown as well, but it is
+    not one of the next. Weekly ones count today, because the exchange lists only four.
+    """
     monthly = sorted({(day.year, day.month): day for day in upcoming}.values())
+    months += today in monthly
     weekly = [day for day in upcoming if day not in monthly]
     return sorted([*weekly[:weeklies], *monthly[:months]])
 
