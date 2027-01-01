@@ -63,6 +63,41 @@ export function click<T extends Leg>(
   };
 }
 
+/** Move a position to another strike.
+ *
+ * One that was opened at this very moment is only corrected. Anything older is rolled, as at a
+ * broker: it is closed at the price of now, and the new strike is opened. Its result so far
+ * stays, because a new strike cannot undo what was made or lost.
+ */
+export function moveStrike<T extends Leg>(
+  all: T[],
+  id: string,
+  strike: number,
+  {
+    isNew,
+    leave,
+    enter,
+  }: { isNew: (leg: T) => boolean; leave: (leg: T) => T; enter: (leg: T) => T },
+): { legs: T[]; undo: Undo<T> } | null {
+  const index = all.findIndex((item) => item.id === id);
+  const old = all[index];
+  if (!old || old.strike === strike) return null;
+  const next = { ...old, strike };
+  const fresh = isNew(old) ? [] : [enter(next)];
+  const here = fresh.length > 0 ? [leave(old), ...fresh] : [next];
+  return {
+    legs: [...all.slice(0, index), ...here, ...all.slice(index + 1)],
+    undo: {
+      text:
+        fresh.length > 0
+          ? `Rolled ${nameOf(old)} to ${strike}. The old one was closed at the price of now.`
+          : `Changed ${nameOf(old)} to ${strike}.`,
+      before: [[index, old]],
+      added: fresh.map((item) => item.id),
+    },
+  };
+}
+
 export function takeBack<T extends Leg>(all: T[], undo: Undo<T>): T[] {
   const back = all.filter((item) => !undo.added.includes(item.id));
   for (const [index, leg] of undo.before) {

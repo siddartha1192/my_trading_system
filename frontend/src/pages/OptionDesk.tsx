@@ -84,6 +84,10 @@ export interface GivenStrategy {
 const DAY = 24 * 60 * MINUTE;
 const plusDays = (day: string, days: number) =>
   new Date(new Date(`${day}T00:00:00Z`).getTime() + days * DAY).toISOString().slice(0, 10);
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+/** "Tue 1 Dec": the day of the week shows at once which expiry it is. */
+const dayName = (day: string) =>
+  `${WEEKDAYS[weekday(day)]} ${formatDate(day).replace(/ \d{4}$/, "")}`;
 const weekday = (day: string) => new Date(`${day}T00:00:00Z`).getUTCDay();
 
 /** The rule that would have chosen each expiry, looking from the first one on. */
@@ -274,15 +278,31 @@ export function Chain({
   return (
     <section className="card">
       <div className="tabs" role="group" aria-label="Expiry">
-        {view.expiries.map((expiry) => (
-          <button
-            key={expiry}
-            aria-pressed={expiry === chain?.expiry}
-            onClick={() => onExpiry(expiry)}
-          >
-            {formatDate(expiry).replace(/ \d{4}$/, "")}
-          </button>
-        ))}
+        {view.expiries.map((expiry) => {
+          const note = view.expiry_notes.find((item) => item.expiry === expiry);
+          const kind = note?.monthly == null ? "" : note.monthly ? "Monthly" : "Weekly";
+          return (
+            <button
+              key={expiry}
+              className="expiry"
+              aria-pressed={expiry === chain?.expiry}
+              title={
+                note?.moved_from
+                  ? `${kind} expiry. Moved from ${dayName(note.moved_from)}, because the exchange is closed that day.`
+                  : undefined
+              }
+              onClick={() => onExpiry(expiry)}
+            >
+              {dayName(expiry)}
+              {kind && (
+                <span className="muted small">
+                  {kind}
+                  {note?.moved_from && ", holiday"}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
       <div className="what-if">
         <label>

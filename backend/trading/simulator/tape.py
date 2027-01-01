@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from trading.backtest import rules
 from trading.backtest.definition import Leg, Underlying
+from trading.backtest.expiries import offered
 from trading.backtest.history import (
     DayPrices,
     History,
@@ -249,6 +250,7 @@ class Chain:
     prices: dict[tuple[float, str], DayPrices]
     interest: dict[tuple[float, str], DayPrices]
     more: bool  # are there strikes further away?
+    listed: tuple[Option, ...] = ()  # all of them, however far from the money
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,9 +286,13 @@ class Tape:
         expiries = self._expiries(need.underlying, day, partly)
         late = need.late and day == need.day
         wanted = need.expiry
+        later = [item for item in expiries if item > day or not late]
         if wanted is None or wanted < day or (late and wanted == day):
-            later = [item for item in expiries if item > day or not late]
             wanted = later[0] if later else None
+        elif not self._is_listed(need.underlying, day, wanted, later, partly):
+            # It was chosen on another day, or its contracts were moved to another one.
+            chosen = wanted
+            wanted = min(later, key=lambda item: abs(item - chosen))
         chain = self._chain(need.underlying, day, wanted, spot, need.around, partly)
         held = {
             item.contract: self._held(need.underlying, item, day, spots, partly)
@@ -299,6 +305,14 @@ class Tape:
                 few = self._chain(need.underlying, day, expiry, spot, 0, partly)
                 middles |= {expiry: few} if few else {}
         return Scene(day, recorded, spots, expiries, chain, held, middles)
+
+    def _is_listed(
+        self, underlying: Underlying, day: date, expiry: date, expiries: list[date], partly: bool
+    ) -> bool:
+        if underlying.market == Market.CRYPTO or not expiries or expiry in expiries:
+            return True
+        # A recorded day shows what was recorded, which is not all that was listed.
+        return bool(self._recorded_expiries(underlying, day, partly))
 
     def _recorded(self, underlying: Underlying, day: date, expiry: date, partly: bool) -> bool:
         times = self._recordings.expiries(underlying, day).get(expiry, 0)
@@ -333,12 +347,7 @@ class Tape:
             return crypto_expiries(day)
         if recorded := self._recorded_expiries(underlying, day, partly):
             return recorded
-        years = [day.year] + ([day.year + 1] if day.month >= 11 else [])
-        found = [item for year in years for item in self._history.expiries(underlying, year)]
-        upcoming = [item for item in found if item >= day]
-        # The nearest ones, and the last of each of the next three months.
-        monthly = sorted({(item.year, item.month): item for item in upcoming}.values())[:3]
-        return sorted({*upcoming[:4], *monthly})
+        return offered(self._history.upcoming(underlying, day))
 
     def _chain(
         self,
@@ -354,7 +363,8 @@ class Tape:
         interest: dict[tuple[float, str], DayPrices] = {}
         if self._recorded(underlying, day, expiry, partly):
             book = self._recordings.load(underlying, day, expiry)
-            chosen, more = near(book.options.values(), spot, around)
+            listed = list(book.options.values())
+            chosen, more = near(listed, spot, around)
             prices = {key: book.prices[key] for key in chosen}
             interest = book.interest
         else:
@@ -367,7 +377,7 @@ class Tape:
             prices = self._prices(chosen, day)
         if not chosen:
             return None
-        return Chain(expiry, chosen, prices, interest, more)
+        return Chain(expiry, chosen, prices, interest, more, tuple(listed))
 
     def _prices(
         self, options: dict[tuple[float, str], Option], day: date

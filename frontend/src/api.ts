@@ -365,6 +365,7 @@ export interface PositionGreeks {
 
 export interface SeenPosition extends Partial<PositionGreeks> {
   id: string;
+  strike: number; // the one these figures are for
   lot: number;
   state: "open" | "closed" | "expired" | "waiting" | "no price";
   units?: number;
@@ -402,6 +403,12 @@ export interface SimulatorView {
   day_open: number;
   previous_close: number | null;
   expiries: string[];
+  expiry_notes: {
+    expiry: string;
+    monthly: boolean | null; // null: not known
+    moved_from: string | null; // the usual day, which was a holiday
+  }[];
+  strikes: Record<string, Record<OptionKind, number[]>>; // of each expiry that is held
   chain: SimulatorChain | null;
   straddle: { at: string; price: number; strike: number }[];
   positions: SeenPosition[];

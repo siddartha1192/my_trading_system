@@ -4,7 +4,7 @@ Nothing here comes from after that moment. A price at 10:05 is the last one up t
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import date
 from typing import Any
 
@@ -13,6 +13,7 @@ import numpy as np
 from trading.backtest import terms
 from trading.backtest.definition import Underlying
 from trading.backtest.engine import as_payoff, settle
+from trading.backtest.expiries import describe
 from trading.backtest.history import DayPrices, Option, day_of, from_minute, midnight
 from trading.backtest.rules import Missing
 from trading.instruments.models import Market
@@ -126,6 +127,10 @@ def build(
         "day_open": float(day_spot.open[0]),
         "previous_close": next((float(p.close[-1]) for p in reversed(before) if len(p)), None),
         "expiries": scene.expiries,
+        "expiry_notes": [asdict(note) for note in describe(underlying, scene.expiries)],
+        "strikes": {
+            expiry.isoformat(): _strikes(chain, minute) for expiry, chain in scene.middles.items()
+        },
         "chain": None,
         "straddle": [],
         "positions": [],
@@ -140,6 +145,18 @@ def build(
         out["positions"] = [book.describe(item) for item in positions]
         out["totals"] = book.totals(positions, vol_shift, target)
     return out
+
+
+def _strikes(chain: Chain, minute: int) -> dict[str, list[float]]:
+    """What a position of this expiry can be moved to."""
+    return {
+        kind: sorted(
+            option.strike
+            for option in chain.listed
+            if option.kind == kind and (option.listed_at is None or option.listed_at < minute)
+        )
+        for kind in ("CE", "PE")
+    }
 
 
 def _chain(chain: Chain, smile: _Smile, spot: float, minute: int, since: int) -> dict[str, Any]:
@@ -353,7 +370,12 @@ class _Book:
     def describe(self, item: Position) -> dict[str, Any]:
         figures = self._figures(item)
         option = self._scene.held[item.contract][0]
-        out: dict[str, Any] = {"id": item.id, "lot": option.size, "state": "open"}
+        out: dict[str, Any] = {
+            "id": item.id,
+            "strike": item.contract.strike,
+            "lot": option.size,
+            "state": "open",
+        }
         if figures is None:
             out["state"] = "waiting" if item.opened_at > self._minute else "no price"
             return out

@@ -340,14 +340,7 @@ class Backtest:
         if not self.is_india:
             return rules.crypto_expiry(leg, day, since)
         first = rules.first_india_expiry(day, since)
-        years = [first.year] + ([first.year + 1] if first.month >= 11 else [])
-        upcoming = [
-            item
-            for year in years
-            for item in self._history.expiries(self._underlying, year)
-            if item >= first
-        ]
-        return rules.india_expiry(leg, upcoming)
+        return rules.india_expiry(leg, self._history.upcoming(self._underlying, first))
 
     def choose(self, leg: Leg, day: date, minute: int) -> Option:
         """Pick a contract with what was known just before `minute`, for the trade of `day`."""

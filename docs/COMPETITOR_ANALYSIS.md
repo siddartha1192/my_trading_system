@@ -158,6 +158,26 @@ Compared in December 2026 from published pages, before building ours. We did not
 
 **The hard part is option buying itself.** SEBI's study of 2025-26, [as reported by Open](https://openthemagazine.com/business/sebi-fo-loss-study-explained-why-9-in-10-retail-traders-lost-91685-crore-in-fy26), found that 87.7% of individuals in futures and options lost money. Nearly 97% of them mainly bought options, and buyers did clearly worse than sellers. No tool changes that by showing the same data more nicely.
 
+## Option simulators in detail
+
+Compared on 1 January 2027 from published pages, without using the products. **StockMock's own site could not be read**, so its column rests on what its competitor AlgoTest writes about it.
+
+| | StockMock | AlgoTest | StockMojo | **Ours** |
+|---|---|---|---|---|
+| Price | From about ₹349 a month (AlgoTest) | Free | Free, saving is paid | Your server and Fyers plan |
+| Past days | From January 2021 | Not stated | Not stated | Nifty from October 2018, if Fyers has the prices |
+| Change a position during the replay | Yes, legs can be edited | Yes | Yes, also roll | Yes |
+| Change the strike with one click | Not stated | Not stated | Not stated | **Yes, − and + or a list** |
+| What a new strike does to the result so far | Not stated | Not stated | Not stated | **Stays, with the charges of both trades** |
+| Expiries | Not stated | Not stated | Weekly and monthly | Weekly and monthly, with weekday and holidays |
+| Play by itself | Steps through the day | Yes | Yes, and steps of 1 minute to 1 day | Yes, the same steps |
+| Payoff and Greeks | Yes | Yes | Yes, with margin | Yes, with margin |
+| Stop-loss and target on a position | Not stated | Not stated | Yes, for a leg or all | **No** |
+| Close a part of a position | Not stated | Not stated | Yes | **No** |
+| Shares and Bankex | "Other indices" | Yes | Yes, over 200 shares | **No** |
+
+**What we concluded:** stops and targets, and closing a part of a position, are the two gaps that matter most for practising.
+
 ## Stock scanners in detail
 
 Compared on 25 December 2026 from each product's own pages, before adding company figures to ours. We did not use the products. Prices marked **(Tapetide)** come from that vendor's comparison pages, which it writes about its rivals.
@@ -236,6 +256,7 @@ Hosted products cost a few hundred to a few thousand rupees a month. Building ta
 - AI strategy builders: [TradingView AI Copilot](https://www.tradingview.com/support/solutions/43000795135/), [AlgoTest and Tradetron AI tools](https://algotest.in/blog/3-best-ai-trading-tools-in-india/) (written by AlgoTest), [QuantConnect Mia](https://www.quantconnect.com/docs/v2/ai-assistance/predefined-agents/mia.md) and [its launch](https://www.quantconnect.com/announcements/19846/your-ai-quant-developer/), [Composer's AI](https://help.composer.trade/article/217-9-creating-a-new-composer-symphony-with-ai) and [its notes on overfitting](https://www.composer.trade/learn/9-proven-strategies-to-dodge-overfitting-in-algorithmic-trading)
 - AI co-pilots: [Zerodha Kite MCP](https://support.zerodha.com/category/trading-and-markets/kite-web-and-mobile/articles/connect-zerodha-ai-assistant), [FYERS MCP](https://fyers.in/mcp), [Robinhood Cortex](https://robinhood.com/us/en/support/articles/cortex/), [Ask IBKR, by NerdWallet](https://www.nerdwallet.com/investing/learn/ai-trading-brokers), [which Indian brokers' AI connections can order](https://onetradejournal.com/ai-trading/indian-broker-mcp-servers)
 - Open interest tools: [StockMojo multi-strike](https://stockmojo.in/multistrike-oi) and [home](https://stockmojo.in/), [OIData's comparison](https://www.oidata.in/blog/best-oi-analysis-tools-in-india-2026-compared) (written by OIData), Quantsapp [open interest](https://www.quantsapp.com/open-interest) and [sample strategies](https://www.quantsapp.com/backtesting/strategies), [NiftyTrader](https://www.niftytrader.in/banknifty-live-oi-tracker), [Sensibull on multi-strike charts](https://blog.sensibull.com/2023/01/13/live-options-charts-multi-straddle-strangle-charts/)
+- Option simulators: AlgoTest's [comparison with StockMock](https://algotest.in/blog/stockmock-vs-algotest-option-simulator/) and [list of simulators](https://algotest.in/blog/best-options-simulator-india/) (both written by AlgoTest), [StockMojo](https://stockmojo.in/option-simulator.md)
 - Stock scanners: [Screener.in exports](https://support.screener.in/article/28-export-screen-results), [Trendlyne's scores](https://trendlyne.com/score-details/), [Chartink's company filters](https://chartink.com/articles/screener/fundamental-filters-now-avaliable), [StockEdge on pledged shares](https://blog.stockedge.com/promoter-pledge/), Tapetide on [Screener, Tickertape and Trendlyne](https://tapetide.com/compare/screener-vs-tickertape-vs-trendlyne) and on [Chartink](https://tapetide.com/compare/chartink-vs-screener), NSE's [momentum](https://www.niftyindices.com/docs/default-source/indices/nifty200-momentum-30/nifty200_momentum_30_index_whitepaper_sep_20.pdf) and [quality](https://archives.nseindia.com/content/indices/Method_NIFTY200_Quality30.pdf) indices
 - User experience: [AlgoTest blog review](https://aseemjuneja.in/algotest/), [Techjockey reviews](https://www.techjockey.com/reviews/algotest1)
 - [NautilusTrader](https://pypi.org/project/nautilus_trader/), [Zerodha Kite MCP](https://zerodha.com/products/mcp/)

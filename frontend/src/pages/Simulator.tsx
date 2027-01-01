@@ -21,7 +21,7 @@ import {
   gainClass,
 } from "../format";
 import { Loading } from "../ui";
-import { click, type NewLeg, takeBack, type Undo, useUndo } from "./oneClick";
+import { click, moveStrike, type NewLeg, takeBack, type Undo, useUndo } from "./oneClick";
 import { asStrategy, Chain, ChainFacts, greek, percent, price, Results } from "./OptionDesk";
 
 const MINUTE = 60_000;
@@ -242,6 +242,15 @@ function Desk({
     trade(legs, back);
   };
 
+  const changeStrike = (id: string, strike: number) => {
+    const done = moveStrike(setup.positions, id, strike, {
+      isNew: (item) => timeOf(item.opened_at) === timeOf(at),
+      leave: (item) => ({ ...item, closed_at: at }),
+      enter: (item) => ({ ...item, id: newId(), opened_at: at, closed_at: null }),
+    });
+    if (done) trade(done.legs, done.undo);
+  };
+
   const ahead = useAhead(setup, around, settled ? view : null);
 
   // While it plays, the picture after this one is fetched before its turn comes.
@@ -451,6 +460,8 @@ function Desk({
               currency={currency}
               underlying={setup.underlying}
               onChange={changePosition}
+              onStrike={changeStrike}
+              busy={!settled && (waiting !== null || failed !== null)}
               onClear={(keep) => change({ positions: keep })}
               onCloseAll={() =>
                 change({
@@ -548,13 +559,74 @@ const STATES: Record<SeenPosition["state"], string> = {
   "no price": "No price",
 };
 
+/** The strikes a position can move to, without those known to have no price yet. */
+function strikesFor(view: SimulatorView, { expiry, strike, kind }: SimulatorPosition): number[] {
+  const listed = view.strikes[expiry]?.[kind] ?? [];
+  const rows = view.chain?.expiry === expiry ? view.chain.rows : [];
+  const priced = new Set(
+    rows.filter((row) => (kind === "CE" ? row.call : row.put)).map((row) => row.strike),
+  );
+  const [low, high] = [rows[0]?.strike ?? Infinity, rows[rows.length - 1]?.strike ?? -Infinity];
+  const found = listed.filter((each) => each < low || each > high || priced.has(each));
+  return [...new Set([...found, strike])].sort((one, two) => one - two);
+}
+
+function Strike({
+  position,
+  strikes,
+  rolls,
+  disabled,
+  onPick,
+}: {
+  position: SimulatorPosition;
+  strikes: number[];
+  rolls: boolean;
+  disabled: boolean;
+  onPick: (strike: number) => void;
+}) {
+  const { strike, kind } = position;
+  const place = strikes.indexOf(strike);
+  const how = rolls ? "Closes this one at the price of now and opens" : "Changes it to";
+  const step = (sign: "−" | "+", to: number | undefined) => (
+    <button
+      className="quiet"
+      disabled={disabled || to === undefined}
+      aria-label={`${sign === "+" ? "Higher" : "Lower"} strike than ${strike} ${kind}`}
+      title={to === undefined ? "There is no other strike" : `${how} ${to} ${kind}`}
+      onClick={() => to !== undefined && onPick(to)}
+    >
+      {sign}
+    </button>
+  );
+  return (
+    <span className="strike-picker">
+      {step("−", strikes[place - 1])}
+      <select
+        aria-label={`Strike of ${strike} ${kind}`}
+        title={rolls ? "Another strike closes this one at the price of now" : "Change the strike"}
+        disabled={disabled}
+        value={strike}
+        onChange={(event) => onPick(Number(event.target.value))}
+      >
+        {strikes.map((each) => (
+          <option key={each}>{each}</option>
+        ))}
+      </select>
+      {step("+", strikes[place + 1])}
+      <strong>{kind}</strong>
+    </span>
+  );
+}
+
 function Positions({
   positions,
   view,
   currency,
   underlying,
   at,
+  busy,
   onChange,
+  onStrike,
   onClear,
   onCloseAll,
 }: {
@@ -563,7 +635,9 @@ function Positions({
   currency: Currency;
   underlying: string;
   at: string;
+  busy: boolean; // these prices are of another time than the clock
   onChange: (id: string, part: Partial<SimulatorPosition>) => void;
+  onStrike: (id: string, strike: number) => void;
   onClear: (keep: SimulatorPosition[]) => void;
   onCloseAll: () => void;
 }) {
@@ -635,8 +709,11 @@ function Positions({
           </thead>
           <tbody>
             {positions.map((item) => {
-              const seen = found.get(item.id);
-              const state = item.opened_at > at ? "waiting" : (seen?.state ?? "waiting");
+              const known = found.get(item.id);
+              // Until the prices of a new strike are there, show none and not those of the old.
+              const seen = known?.strike === item.strike ? known : undefined;
+              const state = item.opened_at > at ? "waiting" : (known?.state ?? "waiting");
+              const isNew = timeOf(item.opened_at) === timeOf(at) && !item.closed_at;
               const name = `${item.strike} ${item.kind}`;
               return (
                 <tr key={item.id} data-off={!item.counts || state !== "open" || undefined}>
@@ -661,7 +738,18 @@ function Positions({
                     </button>
                   </td>
                   <td>
-                    <strong>{name}</strong>{" "}
+                    {isNew || (state === "open" && !item.closed_at) ? (
+                      <Strike
+                        position={item}
+                        strikes={strikesFor(view, item)}
+                        rolls={!isNew}
+                        // A new one can still be changed when its prices could not be had.
+                        disabled={busy && !isNew}
+                        onPick={(strike) => onStrike(item.id, strike)}
+                      />
+                    ) : (
+                      <strong>{name}</strong>
+                    )}{" "}
                     <span className="muted small">
                       {formatDate(item.expiry).replace(/ \d{4}$/, "")}
                     </span>{" "}

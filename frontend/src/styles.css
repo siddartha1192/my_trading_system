@@ -519,6 +519,8 @@ main:has(.simulator) { max-width: 1760px; padding: 1.25rem; }
 .desk .card { padding: 0.75rem; margin: 0; min-width: 0; }
 .tabs { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-bottom: 0.5rem; }
 .tabs button { background: none; color: var(--muted); padding: 0.3rem 0.75rem; font-weight: 500; }
+.tabs .expiry { display: grid; justify-items: start; line-height: 1.25; }
+.tabs .expiry .small { font-size: 0.7rem; font-weight: 400; }
 .tabs button:hover:not(:disabled) { background: var(--raised); color: var(--text); }
 .tabs button[aria-pressed="true"], .tabs button[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--hue) 14%, transparent); color: var(--hue); font-weight: 600; }
 .chain { container-type: inline-size; max-height: 44rem; overflow: auto; position: relative; font-size: 0.875rem; }
@@ -552,6 +554,10 @@ main:has(.simulator) { max-width: 1760px; padding: 1.25rem; }
 .tiles { grid-auto-flow: row; }
 .held th, .held td { padding: 0.3rem 0.4rem; vertical-align: middle; white-space: nowrap; }
 .held input[type="number"] { width: 4.2rem; padding: 0.15rem 0.35rem; }
+.strike-picker { display: inline-flex; align-items: center; gap: 0.2rem; }
+.strike-picker button { padding: 0 0.45rem; line-height: 1.5rem; }
+.strike-picker select { padding: 0.15rem 0.25rem; font-weight: 600; }
+.strike-picker strong { margin-left: 0.15rem; }
 .held tr[data-off] { opacity: 0.55; }
 .held tfoot td { font-weight: 600; border-bottom: 0; }
 .what-if { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.25rem; margin: 0.5rem 0; }
